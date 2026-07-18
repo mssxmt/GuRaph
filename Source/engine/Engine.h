@@ -49,6 +49,37 @@ public:
         voice_.prepare(sampleRate);
     }
 
+    // One-shot pattern setup (Task 8): stamps the Phase 1 demo groove —
+    // 4-on-the-floor kick + off-beat metallic hits carrying an FM-index
+    // plock. Call ONCE from a non-audio thread before audio starts (the
+    // PluginProcessor ctor does this). Not RT-safe: it mutates seq_ state
+    // with no synchronization.
+    void loadDefaultPattern() {
+        seq_.setLength(16);
+        for (int s : {0, 4, 8, 12})
+            seq_.setStep(s, true, 1.0f, 36, 1.0f);            // kick
+        for (int s : {2, 7, 10}) {
+            seq_.setStep(s, true, 0.6f, 60, 0.8f);            // metallic hit
+            seq_.setPlock(s, FmVoice::kFmIndex, 0.8f);
+        }
+    }
+
+    // RT-safe setters (Task 8): call from the audio thread (processBlock)
+    // with values the host read from its atomics. The Engine itself owns no
+    // atomics — keeping it JUCE-free — so the PluginProcessor mediates the
+    // cross-thread handoff and calls these at the block boundary. Each
+    // routes to one already-RT-safe leaf (Transport/FmVoice).
+    void requestPlay(bool play) {
+        if (play) transport_.play(); else transport_.stop();
+    }
+    void setBpm(double bpm)                  { transport_.setBpm(bpm); }
+    void setVoiceParam(uint32_t id, float v) { voice_.setParam(id, v); }
+
+    // Setup/test accessors. Single-thread (ctor/test) use only — once the
+    // audio callback is running, reach the engine through the RT-safe
+    // setters above rather than these, or you race process(). These stay
+    // non-const deliberately: full const& + param FIFO is a Phase 2 concern,
+    // and unit tests need to mutate seq_/voice_ off the audio thread.
     Transport& transport() { return transport_; }
     RhythmSeq& seq()       { return seq_; }
     FmVoice&   voice()     { return voice_; }

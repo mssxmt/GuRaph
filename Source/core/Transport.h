@@ -1,11 +1,17 @@
 #pragma once
+#include <algorithm>
 namespace guraph {
 struct BeatRange { double startBeat = 0.0, endBeat = 0.0; };
 
 class Transport {
 public:
     void prepare(double sampleRate) { sampleRate_ = sampleRate; positionBeats_ = 0.0; }
-    void setBpm(double bpm) { bpm_ = bpm; }
+    // Clamp guards the divisions in advance()/beatToSampleOffset(): an
+    // out-of-range bpm (0, negative, or absurdly high) arriving from an
+    // uninitialized host or UI widget would otherwise propagate inf/nan
+    // through every beat<->sample conversion. Musical range only — Phase 1's
+    // UI maps its BPM drag to [60, 200].
+    void setBpm(double bpm) { bpm_ = std::clamp(bpm, 20.0, 300.0); }
     double bpm() const { return bpm_; }
     void play() { playing_ = true; }
     void stop() { playing_ = false; positionBeats_ = 0.0; }

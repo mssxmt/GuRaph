@@ -96,3 +96,46 @@ TEST_CASE("in-flight voice tail rings out after transport stops") {
     for (float s : tail) tailPeak = std::max(tailPeak, std::abs(s));
     REQUIRE(tailPeak > 0.0f);
 }
+
+TEST_CASE("loadDefaultPattern stamps a non-silent rhythmic pattern") {
+    Engine e;
+    e.prepare(48000.0, 512);
+    e.loadDefaultPattern();
+    e.requestPlay(true);
+    std::vector<float> out(96000);   // 2 seconds — enough for several hits
+    render(e, out.data(), (int)out.size(), 512);
+    float peak = 0.0f;
+    for (float s : out) peak = std::max(peak, std::abs(s));
+    REQUIRE(peak > 0.05f);
+}
+
+TEST_CASE("RT setters mirror transport state without crashing audio") {
+    Engine e;
+    e.prepare(48000.0, 512);
+    e.requestPlay(true);
+    REQUIRE(e.transport().isPlaying());
+    e.requestPlay(false);
+    REQUIRE_FALSE(e.transport().isPlaying());
+    // setVoiceParam routes to the voice; the voice exposes no direct getter,
+    // so verify indirectly by rendering under extreme params without breaking
+    // the bounded-output contract.
+    e.setVoiceParam(FmVoice::kDrive, 1.0f);
+    e.setVoiceParam(FmVoice::kFmIndex, 1.0f);
+    e.requestPlay(true);
+    e.seq().setStep(0, true, 1.0f, 36, 1.0f);
+    std::vector<float> out(4800);
+    render(e, out.data(), (int)out.size(), 512);
+    for (float s : out) REQUIRE(std::abs(s) <= 1.0f);
+}
+
+TEST_CASE("setBpm survives out-of-range values without non-finite output") {
+    Engine e;
+    e.prepare(48000.0, 512);
+    e.setBpm(0.0);       // would divide-by-zero in beatsPerSample unclamped
+    e.setBpm(-10.0);
+    e.setBpm(100000.0);
+    e.requestPlay(true);
+    std::vector<float> out(2048);
+    render(e, out.data(), (int)out.size(), 512);
+    for (float s : out) REQUIRE(std::isfinite(s));
+}

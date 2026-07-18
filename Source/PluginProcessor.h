@@ -1,12 +1,17 @@
 #pragma once
 
+#include <atomic>
+#include <vector>
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "engine/Engine.h"
+#include "dsp/FmVoice.h"
 
 //==============================================================================
 // GuRaph - glitchcore groovebox (semi-modular synth, node-canvas UI).
 //
-// Task 1: minimal skeleton — silent stereo output, no parameters/state yet.
-// DSP engine and node graph land in later Phase 1 tasks.
+// Hosts the Engine (RhythmSeq -> FmVoice -> master gain) and bridges the UI
+// and audio threads with a small set of std::atomic channels. No APVTS in
+// Phase 1 — the canvas UI drives raw atomics directly (design doc §5).
 //==============================================================================
 class GuRaphAudioProcessor : public juce::AudioProcessor
 {
@@ -42,6 +47,28 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
+    //==========================================================================
+    // UI <-> audio parameter channel (lock-free). The canvas UI writes from
+    // the message thread; processBlock reads and forwards to the engine's
+    // RT-safe setters at each block boundary. outputRms flows the other way
+    // and drives the canvas's pulse animation.
+    std::atomic<bool>  playRequest  { true  };  // auto-play on launch (Phase 1 brief)
+    std::atomic<float> bpmValue     { 140.0f };
+    std::atomic<float> fmIndexValue { 0.5f };
+    std::atomic<float> driveValue   { 0.0f };
+    std::atomic<float> outputRms    { 0.0f };
+
 private:
+    // engine_ stays private on purpose: reaching into Transport/Seq/Voice
+    // from the UI thread while audio runs is a data race. All UI -> audio
+    // influence flows through the atomics above into the engine's RT
+    // setters inside processBlock. Exposing Engine& publicly would
+    // reintroduce the race HANDOVER Task 8 M1 warns about; grow a proper
+    // param FIFO in Phase 2 if more direct access is ever needed.
+    guraph::Engine engine_;
+    // Reused across blocks; resized once in prepareToPlay (never in
+    // processBlock) so no allocation touches the audio thread.
+    std::vector<float> monoBuffer_;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(GuRaphAudioProcessor)
 };
