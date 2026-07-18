@@ -236,3 +236,106 @@ TEST_CASE("dejavu at prob > 0 is blockSize-independent") {
         REQUIRE(renderAt(bs) == ref);
     }
 }
+
+// --- Task C1b: multi-slot mix ------------------------------------------------
+
+TEST_CASE("C1b: two active slots sum louder than one") {
+    auto renderWith = [](bool slot1On) {
+        Engine e;
+        e.prepare(48000.0, 512);
+        e.transport().setBpm(140.0);
+        e.seq(0).setLength(4);
+        e.seq(0).setStep(0, true, 1.0f, 36, 1.0f);   // Slot 0: low kick
+        if (slot1On) {
+            e.seq(1).setLength(4);
+            e.seq(1).setStep(0, true, 1.0f, 48, 1.0f);   // Slot 1: higher note, same beat
+            e.setActive(1, true);
+        }
+        e.transport().play();
+        std::vector<float> out(48000);
+        render(e, out.data(), (int)out.size(), 512);
+        return out;
+    };
+    const auto one = renderWith(false);
+    const auto two = renderWith(true);
+    float peak1 = 0.0f, peak2 = 0.0f;
+    for (float s : one) peak1 = std::max(peak1, std::abs(s));
+    for (float s : two) peak2 = std::max(peak2, std::abs(s));
+    REQUIRE(peak2 > peak1);   // summed voices are louder at the hit
+}
+
+TEST_CASE("C1b: inactive slot contributes nothing even with a pattern") {
+    Engine e;
+    e.prepare(48000.0, 512);
+    e.transport().setBpm(140.0);
+    e.seq(0).setLength(4);
+    e.seq(0).setStep(0, true, 1.0f, 36, 1.0f);
+    e.setActive(0, false);   // Slot 0 off
+    e.transport().play();
+    std::vector<float> out(8192);
+    render(e, out.data(), (int)out.size(), 512);
+    float peak = 0.0f;
+    for (float s : out) peak = std::max(peak, std::abs(s));
+    REQUIRE(peak == 0.0f);
+}
+
+TEST_CASE("C1b: multi-slot render is deterministic (a==b)") {
+    auto renderOnce = []() {
+        Engine e;
+        e.prepare(48000.0, 512);
+        e.transport().setBpm(140.0);
+        e.seq(0).setLength(4);
+        e.seq(0).setStep(0, true, 1.0f, 36, 1.0f);
+        e.seq(1).setLength(3);                                  // polymeter against slot 0
+        e.seq(1).setStep(0, true, 1.0f, 48, 0.8f);
+        e.setActive(1, true);
+        e.transport().play();
+        std::vector<float> out(48000);
+        render(e, out.data(), (int)out.size(), 512);
+        return out;
+    };
+    REQUIRE(renderOnce() == renderOnce());
+}
+
+TEST_CASE("C1b: multi-slot render is blockSize-independent") {
+    auto renderAt = [](int blockSize) {
+        Engine e;
+        e.prepare(48000.0, blockSize);
+        e.transport().setBpm(140.0);
+        e.seq(0).setLength(4);
+        e.seq(0).setStep(0, true, 1.0f, 36, 1.0f);
+        e.seq(1).setLength(3);
+        e.seq(1).setStep(0, true, 1.0f, 48, 0.8f);
+        e.setActive(1, true);
+        e.transport().play();
+        std::vector<float> out(48000);
+        render(e, out.data(), (int)out.size(), blockSize);
+        return out;
+    };
+    const auto ref = renderAt(512);
+    for (int bs : { 1, 64, 128, 256, 1000, 1024, 2048 }) {
+        INFO("blockSize = " << bs);
+        REQUIRE(renderAt(bs) == ref);
+    }
+}
+
+TEST_CASE("C1b: per-slot gain scales a slot's contribution") {
+    auto renderAtGain = [](float g) {
+        Engine e;
+        e.prepare(48000.0, 512);
+        e.transport().setBpm(140.0);
+        e.seq(0).setLength(4);
+        e.seq(0).setStep(0, true, 1.0f, 36, 1.0f);
+        e.setGain(0, g);
+        e.transport().play();
+        std::vector<float> out(48000);
+        render(e, out.data(), (int)out.size(), 512);
+        return out;
+    };
+    const auto loud = renderAtGain(1.0f);
+    const auto quiet = renderAtGain(0.25f);
+    float peakL = 0.0f, peakQ = 0.0f;
+    for (float s : loud)  peakL = std::max(peakL, std::abs(s));
+    for (float s : quiet) peakQ = std::max(peakQ, std::abs(s));
+    REQUIRE(peakQ < peakL);
+}

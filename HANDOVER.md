@@ -39,10 +39,19 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - テスト: **64 ケース / 167818 assertions 全パス**（CanvasGeometry 単体 10 追加、既存 54 は変更なし）
 - **ハマり**: CanvasView は `juce::Component` 継承のため、unqualified `hitTest` が `juce::Component::hitTest(int,int)` に隠される。`guraph::canvas::hitTest` の完全修飾で解決
 
+### Phase 2 Task C1（マルチスロット化完了）
+- **C1a**: `Slot` 構造体（seq + voice + gain + active + carry/plock-revert 状態）に単一 voice ロジックを抽出。`kNumSlots=1` で**振る舞い不変**（既存テスト全 PASS で検証、blockSize 非依存含む）
+- **C1b**: `kNumSlots=8`、複数スロットのミックス、per-slot アクセサ（`seq(int)`/`voice(int)`/`setActive`/`setGain`/`numSlots()`）。`loadDefaultPattern` は Slot 0 のみアクティブ
+- **設計判断**: Slot は non-copyable（RhythmSeq の `Dejavu&` 参照）のため `std::array<std::unique_ptr<Slot>, N>` で保持。`make_unique` で Engine ctor に直接構築（初期化時のみのアロケーション、RT 非関連。毎サンプルの間接参照は FM/tanh に比べ微小）
+- 設計 doc: `docs/plans/2026-07-18-guraph-phase2-task-c1-slots.md`
+- テスト: **69 ケース / 167829 assertions 全パス**（C1b で5テスト追加: 複数スロット和、inactive 無音、a==b、blockSize 非依存、per-slot gain）
+
 ## 次にやること（優先度順）
 
-1. **C: 8スロット + パッチング + mod マトリクス** — セミモジュラー本体。最大規模。**この中で Engine const& 化 / param FIFO を改めて設計**（スロット毎パラメータ配信の実態が見えてから — A2 で推測導入を避けた所以）。ノードサイズのウィンドウ追従スケールもここで再考（A6 で見送った）
-2. その他 Phase 2 項目（設計 doc §7）: Melody/Pulse シーケンサー（**Dejavu channel 1+ を使用**）、FX バス、サンプラー/グラニュラー、グループ化ランダマイザー
+1. **C2: FX バス** — フィルター/ディレイ等のFX + voice→FX→マスター接続。C1 のスロットミックスの上に積む
+2. **C3: パッチングモデル** — slot→FX bus→master 接続のデータ構造・UI状態。**Engine const& 化 / param FIFO はここで**（スロット毎パラメータ配信の実態が見えてから — A2 で推測導入を避けた所以）。ノードサイズ追従等の UI 改善も C3 のパッチング UI と合わせて
+3. **C4: mod マトリクス** — モジュレーター（LFO/S&H）→ パラメータ
+4. その他 Phase 2 項目（設計 doc §7）: Melody/Pulse シーケンサー（**Dejavu channel 1+ を使用**）、サンプラー/グラニュラー、グループ化ランダマイザー
 
 ## A4 で残した申し送り
 
@@ -57,7 +66,7 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - core/seq/dsp/engine はヘッダオンリー・JUCE 非依存・namespace `guraph`。全セッター入力クランプ必須
 - コミット: 日本語・conventional prefix・**Co-Authored-By 禁止**
 - 実行方式: メインスレッド実装 + レビュー2件を並行サブエージェント(Opus)
-- **Engine API（Phase 2-B 更新）**: `prepare(sampleRate, blockSize)`、`loadDefaultPattern()`、RT セッター（requestPlay/setBpm/setVoiceParam/**setDejavuProbability**）、cross-block carry-over キュー、plock revert（baseParams_ + reverted_）。seq/transport/voice/**dejavu** アクセサは setup/test 専用（const& 化は A2/C で）。Engine は `Dejavu dejavu_` を値で保持し RhythmSeq は参照で受ける（コピー安全性は A2 で）
+- **Engine API（Phase 2-C1 更新）**: `prepare(sampleRate, blockSize)`、`loadDefaultPattern()`（Slot 0 のみ）、RT セッター（requestPlay/setBpm/setVoiceParam/setDejavuProbability、当面 Slot 0 delegate）。**per-slot アクセサ（C1b）**: `seq(int)`/`voice(int)`/`setActive(int,bool)`/`setGain(int,float)`/`numSlots()`。内部は `std::array<std::unique_ptr<Slot>, 8>`（各 Slot = seq+voice+carry+plock-revert）。const& 化 / param FIFO は C3 で
 - **M1(data race)**: engine_ を private に封じ UI を atomic 経由のみ。const& 化 + param FIFO は A2 で
 
 ## ハマりどころ（Phase 2）
@@ -77,6 +86,8 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 ## 関連ファイル
 
 - 設計: `docs/plans/2026-07-18-guraph-design.md`（§3 シーケンサー、§4 エンジン、§7 フェーズ計画）
+- Phase 2 Task B 設計: `docs/plans/2026-07-18-guraph-phase2-task-b-dejavu.md`
+- Phase 2 Task C1 設計: `docs/plans/2026-07-18-guraph-phase2-task-c1-slots.md`
 - Phase 1 実装計画: `docs/plans/2026-07-18-guraph-phase1-implementation.md`
 - 実装済み（Phase 1 + Phase 2-A/B/A6）: `Source/core/{Rng,Dejavu,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice}.h`, `Source/engine/Engine.h`, `Source/ui/{CanvasGeometry.h,CanvasView.{h,cpp}}`, `Source/Plugin{Processor,Editor}.{h,cpp}`
 - テスト: `Source/core/tests/`(CMakeLists 集約), `Source/seq/tests/`, `Source/dsp/tests/`, `Source/engine/tests/`
