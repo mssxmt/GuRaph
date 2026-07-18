@@ -139,3 +139,20 @@ TEST_CASE("setBpm survives out-of-range values without non-finite output") {
     render(e, out.data(), (int)out.size(), 512);
     for (float s : out) REQUIRE(std::isfinite(s));
 }
+
+TEST_CASE("render is bit-identical across block sizes (blockSize-independent determinism)") {
+    auto renderAt = [](int blockSize) {
+        Engine e;
+        e.prepare(48000.0, blockSize);
+        e.loadDefaultPattern();
+        e.requestPlay(true);
+        std::vector<float> out(96000);   // 2 seconds — covers many grid steps
+        render(e, out.data(), (int)out.size(), blockSize);
+        return out;
+    };
+    const auto ref = renderAt(512);
+    for (int bs : { 1, 64, 128, 256, 1000, 1024, 2048 }) {
+        INFO("blockSize = " << bs);
+        REQUIRE(renderAt(bs) == ref);
+    }
+}

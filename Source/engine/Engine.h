@@ -1,5 +1,4 @@
 #pragma once
-#include <algorithm>
 #include <array>
 #include "../core/Event.h"
 #include "../core/Transport.h"
@@ -87,47 +86,48 @@ public:
     void process(float* mono, int n) {
         if (n <= 0) return;
 
-        // Steps 1-2: collect this block's events into a fixed buffer. The
-        // lambda captures by reference and only writes through eventCount,
-        // so a flood of events saturates at kMaxEventsPerBlock instead of
+        // Collect this block's events into a fixed buffer. The lambda
+        // captures by reference and only writes through eventCount, so a
+        // flood of events saturates at kMaxEventsPerBlock instead of
         // allocating — remaining hits in an over-dense block are dropped,
         // which is musically preferable to an audio-thread allocation.
         std::array<NoteEvent, kMaxEventsPerBlock> events{};
         int eventCount = 0;
         const BeatRange range = transport_.advance(n);
         seq_.process(range, transport_, [&](const NoteEvent& e) {
-            if (eventCount >= kMaxEventsPerBlock) return;
-            events[eventCount] = e;
-            // beatToSampleOffset can round a step sitting just inside the
-            // half-open window [startBeat, endBeat) up to n: its +0.5
-            // rounding beats RhythmSeq's epsilon guard at the block edge
-            // (see the Transport handoff notes / RhythmSeq regression test
-            // for the boundary case). Clamp to the last in-block sample
-            // rather than dropping the hit — a one-sample-early trigger is
-            // inaudible, a dropped downbeat is not.
-            //
-            // Why clamp here and not in Transport/RhythmSeq: the principled
-            // fix (sample-accurate carry-over to the next block) is a
-            // cross-block concern that belongs to the engine layer, and
-            // editing Transport.h would expand this task past its
-            // single-file scope. Carry-over is deferred to Phase 2; the
-            // clamp keeps Phase 1 sample-safe today.
-            events[eventCount].sampleOffset =
-                std::clamp(e.sampleOffset, 0, n - 1);
-            ++eventCount;
+            if (eventCount < kMaxEventsPerBlock) events[eventCount++] = e;
+            // No clamp: beatToSampleOffset's +0.5 rounding can push a step
+            // sitting just inside [startBeat, endBeat) up to sampleOffset n
+            // (the rounding beats RhythmSeq's epsilon guard at the block
+            // edge — see Transport handoff notes). Such an event belongs at
+            // offset 0 of the NEXT block; carrying it over instead of
+            // firing one sample early keeps the render bit-identical across
+            // host block sizes.
         });
 
-        // Steps 3-4: walk the block. seq.process emits in ascending beat
-        // order, so events[] is non-decreasing in sampleOffset and a single
-        // cursor suffices — no per-block sort (which would not be
-        // allocation-free in the general case). Same-offset events, if any,
-        // all apply before sample i is rendered.
+        // Walk the block. seq.process emits in ascending beat order, so
+        // events[] is non-decreasing in sampleOffset and a single cursor
+        // suffices — no per-block sort. Same-offset events all apply before
+        // sample i is rendered.
         int cursor = 0;
         for (int i = 0; i < n; ++i) {
+            // Apply events carried over from the previous block at the very
+            // first sample of this one — they conceptually fire at offset 0
+            // here. A separate queue (not the in-block events[]) because
+            // their beat belonged to a prior BeatRange.
+            if (i == 0 && carryCount_ > 0) {
+                for (int c = 0; c < carryCount_; ++c) applyEvent(carry_[c]);
+                carryCount_ = 0;
+            }
             while (cursor < eventCount && events[cursor].sampleOffset == i)
                 applyEvent(events[cursor++]);
             mono[i] = kMasterGain * voice_.process();
         }
+        // Events whose sampleOffset landed at/after n carry over to the
+        // next block. The cap is a safety net only — Phase 1's grid
+        // density (1 step per ~5142 samples @140 BPM) cannot approach it.
+        while (cursor < eventCount && carryCount_ < kCarryOverMax)
+            carry_[carryCount_++] = events[cursor++];
     }
 
 private:
@@ -143,10 +143,16 @@ private:
     }
 
     static constexpr uint32_t kDefaultSeed = 42u;
+    static constexpr int kCarryOverMax = 8;   // safety cap; unreachable at Phase 1 grid density
 
     Transport transport_;
     RhythmSeq seq_;
     FmVoice   voice_;
+
+    // Events that straddled the previous block boundary (sampleOffset >= n
+    // after rounding) and must fire at offset 0 of the next process() call.
+    std::array<NoteEvent, kCarryOverMax> carry_{};
+    int carryCount_ = 0;
 };
 
 } // namespace guraph
