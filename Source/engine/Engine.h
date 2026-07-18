@@ -6,6 +6,7 @@
 #include "../core/Transport.h"
 #include "../seq/RhythmSeq.h"
 #include "../dsp/FmVoice.h"
+#include "../dsp/Fx.h"
 namespace guraph {
 
 // Engine: sample-accurate wiring of N sequencer slots -> a fixed master
@@ -39,10 +40,13 @@ namespace guraph {
 class Engine {
 public:
     static constexpr int kNumSlots          = 8;     // C1b
+    static constexpr int kNumFxSlots        = 1;     // C2a; C2b grows the bus structure
     static constexpr int kMaxEventsPerBlock = 256;
     static constexpr int kCarryOverMax      = 8;     // safety cap; unreachable at Phase 1 grid density
     static constexpr int kMaxRevertedPerEvent = 4;   // matches NoteEvent::plocks capacity
     static constexpr float kMasterGain      = 0.8f;
+
+    enum class FxType { None, Bitcrush };   // C2a: insert-FX catalog (grows in C2b)
 
     Engine() : dejavu_{kDefaultSeed} {
         for (int i = 0; i < kNumSlots; ++i)
@@ -59,8 +63,10 @@ public:
     // renders whatever length process() is handed, and event buffers are
     // fixed-size arrays, not sized off blockSize.
     void prepare(double sampleRate, [[maybe_unused]] int blockSize) {
+        sampleRate_ = sampleRate;
         transport_.prepare(sampleRate);
         for (auto& s : slots_) s->prepare(sampleRate);
+        for (auto& fx : fxChain_) if (fx) fx->prepare(sampleRate);
     }
 
     // One-shot pattern setup: stamps the Phase 1 demo groove onto Slot 0 —
@@ -85,6 +91,22 @@ public:
     void setVoiceParam(uint32_t id, float v) { slots_[0]->setVoiceParam(id, v); }
     void setDejavuProbability(int channel, float prob) {
         dejavu_.setProbability(channel, prob);
+    }
+
+    // C2a: insert FX chain. setFx is non-RT (may allocate) — call from the
+    // UI/init thread, not processBlock. setFxParam is RT-safe and forwards
+    // to the FX's own setter; an out-of-range slot or empty slot is a no-op.
+    void setFx(int slot, FxType type) {
+        if (slot < 0 || slot >= kNumFxSlots) return;
+        switch (type) {
+            case FxType::Bitcrush: fxChain_[slot] = std::make_unique<Bitcrush>(); break;
+            case FxType::None:     fxChain_[slot].reset(); break;
+        }
+        if (fxChain_[slot] && sampleRate_ > 0.0) fxChain_[slot]->prepare(sampleRate_);
+    }
+    FxBase* fx(int slot) const { return fxChain_[slot].get(); }
+    void setFxParam(int slot, uint32_t id, float v) {
+        if (auto* p = fx(slot)) p->setParam(id, v);
     }
 
     // Setup/test accessors. Single-thread (ctor/test) use only — once the
@@ -117,17 +139,26 @@ public:
         const BeatRange range = transport_.advance(n);
         for (auto& s : slots_) s->collectEvents(range, transport_);
 
-        // Phase 2: walk the block, summing every active slot. IEEE floats
-        // make `0.0f + 1.0f * x == x`, so with kNumSlots=1 this is
-        // bit-identical to the pre-slot single-voice render (C1a guard).
+        // Phase 2: walk the block, summing every active slot into mono[].
+        // IEEE floats make `0.0f + 1.0f * x == x`, so with no FX this is
+        // bit-identical to the pre-slot single-voice render (C1a guard,
+        // preserved through C2a).
         for (int i = 0; i < n; ++i) {
             float sum = 0.0f;
             for (auto& s : slots_)
                 if (s->active) sum += s->gain * s->renderSample(i);
-            mono[i] = kMasterGain * sum;
+            mono[i] = sum;
         }
 
-        // Phase 3: events whose sampleOffset rounded to/after n carry over
+        // Phase 3: insert FX chain (C2a). nullptr slots are bypassed; an
+        // all-null chain leaves mono[] untouched so the master pass below
+        // matches the C1 single-voice render exactly.
+        for (auto& fx : fxChain_) if (fx) fx->process(mono, n);
+
+        // Phase 4: master gain (its own pass so FX see the pre-master sum).
+        for (int i = 0; i < n; ++i) mono[i] *= kMasterGain;
+
+        // Phase 5: events whose sampleOffset rounded to/after n carry over
         // to the next block, firing at offset 0 there. Per-slot so slots
         // never share carry state.
         for (auto& s : slots_) s->flushCarryOver();
@@ -234,6 +265,9 @@ private:
     Dejavu    dejavu_;      // declared before slots_ — slots reference it
     Transport transport_;
     std::array<std::unique_ptr<Slot>, kNumSlots> slots_{};
+
+    double sampleRate_ = 0.0;   // retained for late Fx construction (C2a)
+    std::array<std::unique_ptr<FxBase>, kNumFxSlots> fxChain_{};
 };
 
 } // namespace guraph

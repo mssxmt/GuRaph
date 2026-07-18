@@ -46,9 +46,16 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - 設計 doc: `docs/plans/2026-07-18-guraph-phase2-task-c1-slots.md`
 - テスト: **69 ケース / 167829 assertions 全パス**（C1b で5テスト追加: 複数スロット和、inactive 無音、a==b、blockSize 非依存、per-slot gain）
 
+### Phase 2 Task C2a（FX バス基盤 + Bitcrush 完了）
+- `Source/dsp/Fx.h` 新設: `FxBase` 抽象クラス（prepare/process/setParam、in-place mono）+ `Bitcrush`（kBits=1..16bit、kRate=1..33sample hold、mid-tread 量子化 + [-1,1] clamp）
+- Engine に `std::array<unique_ptr<FxBase>, 1>` のマスターFXチェイン追加。`setFx(slot, FxType)` / `fx(slot)` / `setFxParam(slot, id, v)`。process を「ミックス → FX → マスター」に変更
+- **C1 回帰保証**: FX チェイン全 nullptr なら FX 処理スキップで C1 と bit-identical（既存テストで検証）
+- 設計 doc: `docs/plans/2026-07-19-guraph-phase2-task-c2-fx.md`
+- テスト: **80 ケース / 167927 assertions 全パス**（Bitcrush 単体6 + Engine FX 統合5 追加、既存69は変更なし）
+
 ## 次にやること（優先度順）
 
-1. **C2: FX バス** — フィルター/ディレイ等のFX + voice→FX→マスター接続。C1 のスロットミックスの上に積む
+1. **C2b: FX プール拡張 + バス構造** — Delay / Comb / RingMod / Stutter 等を追加し、設計 doc §2 の「4FXバス×2スロット」構造へ。C2a の単一マスターFXチェインからマルチバス・パッチへ
 2. **C3: パッチングモデル** — slot→FX bus→master 接続のデータ構造・UI状態。**Engine const& 化 / param FIFO はここで**（スロット毎パラメータ配信の実態が見えてから — A2 で推測導入を避けた所以）。ノードサイズ追従等の UI 改善も C3 のパッチング UI と合わせて
 3. **C4: mod マトリクス** — モジュレーター（LFO/S&H）→ パラメータ
 4. その他 Phase 2 項目（設計 doc §7）: Melody/Pulse シーケンサー（**Dejavu channel 1+ を使用**）、サンプラー/グラニュラー、グループ化ランダマイザー
@@ -88,6 +95,7 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - 設計: `docs/plans/2026-07-18-guraph-design.md`（§3 シーケンサー、§4 エンジン、§7 フェーズ計画）
 - Phase 2 Task B 設計: `docs/plans/2026-07-18-guraph-phase2-task-b-dejavu.md`
 - Phase 2 Task C1 設計: `docs/plans/2026-07-18-guraph-phase2-task-c1-slots.md`
+- Phase 2 Task C2 設計: `docs/plans/2026-07-19-guraph-phase2-task-c2-fx.md`
 - Phase 1 実装計画: `docs/plans/2026-07-18-guraph-phase1-implementation.md`
 - 実装済み（Phase 1 + Phase 2-A/B/A6）: `Source/core/{Rng,Dejavu,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice}.h`, `Source/engine/Engine.h`, `Source/ui/{CanvasGeometry.h,CanvasView.{h,cpp}}`, `Source/Plugin{Processor,Editor}.{h,cpp}`
 - テスト: `Source/core/tests/`(CMakeLists 集約), `Source/seq/tests/`, `Source/dsp/tests/`, `Source/engine/tests/`

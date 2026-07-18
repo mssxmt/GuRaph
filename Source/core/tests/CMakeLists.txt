@@ -13,6 +13,7 @@ add_executable(guraph_tests
     ../../seq/tests/RhythmSeqTests.cpp
     ../../dsp/tests/AdEnvelopeTests.cpp
     ../../dsp/tests/FmVoiceTests.cpp
+    ../../dsp/tests/FxTests.cpp
     ../../engine/tests/EngineTests.cpp
     ../../ui/tests/CanvasGeometryTests.cpp
 )
