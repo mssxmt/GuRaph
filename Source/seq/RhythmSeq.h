@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cmath>
 #include <array>
@@ -10,19 +11,29 @@ namespace guraph {
 // Rhythm sequencer node: variable length (polymeter), per-step probability,
 // per-step parameter locks. Emits NoteEvents via callback — no fixed grid
 // assumption leaks outside this class (design doc §3).
+//
+// Threading contract: setters (setLength/setStep/setPlock) are NOT
+// synchronized and must only be called from the non-realtime thread while
+// the transport is stopped, or (from Task 7 onward) via the parameter FIFO
+// that hands values to the audio thread safely. process() is audio-thread
+// only. Real cross-thread synchronization arrives with Engine integration;
+// until then, calling setters concurrently with process() is a data race.
 class RhythmSeq {
 public:
     static constexpr int kMaxSteps = 64;
     static constexpr double kStepBeats = 0.25;   // 16th note grid (Phase 1)
+    static constexpr double kEps = 1e-9;         // grid/boundary floating-point tolerance
 
     explicit RhythmSeq(uint32_t seed) : rng_(seed) {}
 
-    void setLength(int n) { length_ = n; }
+    void setLength(int n) { length_ = std::clamp(n, 1, kMaxSteps); }
     void setStep(int i, bool active, float prob, int note, float vel) {
+        if (i < 0 || i >= kMaxSteps) return;
         steps_[i].active = active; steps_[i].prob = prob;
         steps_[i].note = note; steps_[i].vel = vel;
     }
     void setPlock(int i, uint32_t paramId, float value) {
+        if (i < 0 || i >= kMaxSteps) return;
         auto& st = steps_[i];
         if (st.plockCount < 4) st.plocks[st.plockCount++] = {paramId, value};
     }
@@ -35,10 +46,15 @@ public:
         // included at offset 0 in the next block instead (see Transport
         // handoff notes — beatToSampleOffset can round up to numSamples
         // otherwise). Fix epsilon handling here, not by switching to floor.
-        long k = (long)std::ceil(r.startBeat / kStepBeats - 1e-9);
-        for (; k * kStepBeats < r.endBeat - 1e-9; ++k) {
+        int64_t k = (int64_t)std::ceil(r.startBeat / kStepBeats - kEps);
+        for (; k * kStepBeats < r.endBeat - kEps; ++k) {
             const double beat = k * kStepBeats;
-            if (beat < r.startBeat - 1e-9) continue;
+            // Defensive belt-and-braces: ceil() above can, for non-grid-aligned
+            // startBeat values, round to a k that is one step low due to FP
+            // rounding of the eps-adjusted division. Cheap to check, and safer
+            // than tightening the eps used for the loop's upper bound (which
+            // risks reintroducing the boundary double-fire this eps prevents).
+            if (beat < r.startBeat - kEps) continue;
             const auto& st = steps_[k % length_];
             if (!st.active) continue;
             if (rng_.nextFloat() >= st.prob) continue;
@@ -51,7 +67,9 @@ public:
     }
 private:
     struct Step {
-        bool active = false; float prob = 1.0f; int note = 36; float vel = 1.0f;
+        bool active = false; float prob = 1.0f;
+        int note = 36;   // drum-oriented default (kick); intentionally differs from NoteEvent's 60
+        float vel = 1.0f;
         std::array<ParamLock, 4> plocks{}; int plockCount = 0;
     };
     std::array<Step, kMaxSteps> steps_{};

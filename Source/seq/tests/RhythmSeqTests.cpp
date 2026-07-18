@@ -92,3 +92,65 @@ TEST_CASE("step landing exactly on block boundary fires once, offset 0 in the fo
     REQUIRE(ev2.size() == 1);
     REQUIRE(ev2[0].sampleOffset == 0);
 }
+
+// --- Review fixes: input validation (C1, C2) ---------------------------
+
+TEST_CASE("setLength(0) is clamped to 1, process does not crash") {
+    Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
+    RhythmSeq s{42};
+    s.setLength(0);
+    s.setStep(0, true, 1.0f, 36, 1.0f);
+    auto ev = run(s, t, 6000);             // beats [0, 0.25) = single grid step (k=0)
+    REQUIRE(ev.size() == 1);
+    REQUIRE(ev[0].note == 36);
+}
+TEST_CASE("setLength(100) is clamped to kMaxSteps, process does not crash") {
+    Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
+    RhythmSeq s{42};
+    s.setLength(100);
+    s.setStep(0, true, 1.0f, 41, 1.0f);    // fires whenever k % kMaxSteps == 0
+    // beats [0, 33) covers grid steps 0..131 (kStepBeats == 0.25); expect
+    // fires at k = 0, 64, 128 -> 3 events, with no OOB read despite the
+    // unclamped length (100) exceeding kMaxSteps (64).
+    auto ev = run(s, t, 33 * 24000);
+    REQUIRE(ev.size() == 3);
+    for (auto& e : ev) REQUIRE(e.note == 41);
+}
+TEST_CASE("setStep with out-of-range index is ignored: no crash, no observable state change") {
+    Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
+    RhythmSeq s{42};
+    s.setLength(4);
+    s.setStep(-1, true, 1.0f, 99, 1.0f);                    // negative index
+    s.setStep(RhythmSeq::kMaxSteps, true, 1.0f, 99, 1.0f);   // one past valid range
+    s.setStep(RhythmSeq::kMaxSteps + 10, true, 1.0f, 99, 1.0f); // far out of range
+    auto ev = run(s, t, 48000);            // beats [0,2) = grid steps 0..7, all default-inactive
+    for (auto& e : ev) REQUIRE(e.note != 99);
+}
+TEST_CASE("setPlock with out-of-range index is ignored: no crash, no observable state change") {
+    Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
+    RhythmSeq s{42};
+    s.setLength(4);
+    s.setStep(0, true, 1.0f, 36, 1.0f);
+    s.setPlock(-1, 999, 1.0f);
+    s.setPlock(RhythmSeq::kMaxSteps, 999, 1.0f);
+    auto ev = run(s, t, 24000);
+    REQUIRE(ev.size() == 1);
+    REQUIRE(ev[0].plockCount == 0);        // out-of-range setPlock calls had no effect
+}
+TEST_CASE("setPlock caps at 4 plocks per step; multiple distinct plocks all attach") {
+    Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
+    RhythmSeq s{42};
+    s.setLength(4);
+    s.setStep(0, true, 1.0f, 36, 1.0f);
+    s.setPlock(0, 1, 0.1f);
+    s.setPlock(0, 2, 0.2f);
+    s.setPlock(0, 3, 0.3f);
+    s.setPlock(0, 4, 0.4f);
+    s.setPlock(0, 5, 0.5f);                // 5th call must be dropped (cap at 4)
+    auto ev = run(s, t, 24000);
+    REQUIRE(ev[0].plockCount == 4);
+    REQUIRE(ev[0].plocks[0].paramId == 1);
+    REQUIRE(ev[0].plocks[1].paramId == 2);
+    REQUIRE(ev[0].plocks[2].paramId == 3);
+    REQUIRE(ev[0].plocks[3].paramId == 4);
+}
