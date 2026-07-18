@@ -11,6 +11,7 @@ add_executable(guraph_tests
     TransportTests.cpp
     ../../seq/tests/RhythmSeqTests.cpp
     ../../dsp/tests/AdEnvelopeTests.cpp
+    ../../dsp/tests/FmVoiceTests.cpp
 )
 target_include_directories(guraph_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
 target_link_libraries(guraph_tests PRIVATE Catch2::Catch2WithMain)
