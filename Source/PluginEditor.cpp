@@ -3,22 +3,19 @@
 
 //==============================================================================
 GuRaphAudioProcessorEditor::GuRaphAudioProcessorEditor(GuRaphAudioProcessor& p)
-    : juce::AudioProcessorEditor(p), processorRef(p)
+    : juce::AudioProcessorEditor(p), canvas_(p)
 {
+    // addAndMakeVisible before setSize so the child is already visible when
+    // setSize() triggers the first resized()/paint() pass — avoids a rare
+    // first-frame flicker on some hosts.
+    addAndMakeVisible(canvas_);
     setSize(900, 600);
 }
 
 GuRaphAudioProcessorEditor::~GuRaphAudioProcessorEditor() = default;
 
-void GuRaphAudioProcessorEditor::paint(juce::Graphics& g)
-{
-    g.fillAll(juce::Colours::black);
-
-    g.setColour(juce::Colours::white);
-    g.setFont(juce::FontOptions(24.0f));
-    g.drawText("GuRaph", getLocalBounds(), juce::Justification::centred);
-}
-
 void GuRaphAudioProcessorEditor::resized()
 {
+    // CanvasView fills the whole window — it owns all painting/input.
+    canvas_.setBounds(getLocalBounds());
 }
