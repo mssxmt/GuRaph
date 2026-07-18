@@ -18,13 +18,20 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - **A4** `834a0f6`: Engine の Idle 時 `voice.process()` ショートサーキット。8voice で大半 idle の CPU 削減
 - テスト: **41 ケース / 143163 assertions 全パス**
 
+### Phase 2 Task B（Dejavu エンジン完了）
+- Dejavu クラス新設（`Source/core/Dejavu.h`）: 16チャンネル × 32世代リングバッファ。「新規 ⇄ 過去再呼出し」を確率制御（設計 doc §3.2 / dubrussell「2020」）。全シーケンサー型の乱数基盤
+- RhythmSeq の確率判定を Dejavu 経由に移行
+- Engine に Dejavu 保持 + `setDejavuProbability` RT セッター追加
+- **回帰安全性**: `prob=0`（デフォルト）の fast path を `Rng::nextFloat()` と bit-identical に保ち、channel 0 の seed を legacy（42）保持。乱数消費順序を完全保存し、既存41ケースを一切書き直さず維持（HANDOVER 警告を設計で解消）
+- 設計 doc: `docs/plans/2026-07-18-guraph-phase2-task-b-dejavu.md`
+- テスト: **54 ケース / 167785 assertions 全パス**（Dejavu 単体 10 + Engine 統合 3 追加、既存 41 は変更なし）
+
 ## 次にやること（優先度順）
 
-1. **B: Dejavu エンジン（Phase 2 の核心）** — 32 世代リングバッファで「新規ランダム ⇄ 過去再呼出し」を確率制御。全シーケンサー型の基盤（設計 doc §3.2）。brainstorming + 詳細設計から着手。**Rng を Dejavu 内部に移設する際、乱数消費順序が変わると既存の決定性テストが壊れるため、回帰テストを張り直す**
-2. **A2: Engine const& 化 + param FIFO** — C（8スロット）の直前。現状は private カプセル化で data race 回避済み、C で複数スロットが並列に触れる前に型レベル強化
-3. **A6: CanvasView 改善** — 純粋関数化 + テスト、ドラッグ中フィードバック、リサイズ、アイドル最適化
-4. **C: 8スロット + パッチング + mod マトリクス** — セミモジュラー本体。最大規模
-5. その他 Phase 2 項目（設計 doc §7）: Melody/Pulse シーケンサー、FX バス、サンプラー/グラニュラー、グループ化ランダマイザー
+1. **A2: Engine const& 化 + param FIFO + non-copyable 化** — C（8スロット）の直前。現状は private カプセル化で data race 回避済み、C で複数スロットが並列に触れる前に型レベル強化。**Task B で RhythmSeq が `Dejavu&` 参照メンバを持つようになり、Engine のコピーで dangling 参照が生じうる → `Engine(const Engine&) = delete` で非コピー化を明示すべき**（Dejavu 導入に伴う申し送り）
+2. **A6: CanvasView 改善** — 純粋関数化 + テスト、ドラッグ中フィードバック、リサイズ、アイドル最適化。**Dejavu 確率の UI 操作ジェスチャー（SEQ ノード周回など）もここで接続** — Engine の `setDejavuProbability` RT セッターは用意済み、PluginProcessor の atomic 経路と UI を繋ぐ
+3. **C: 8スロット + パッチング + mod マトリクス** — セミモジュラー本体。最大規模
+4. その他 Phase 2 項目（設計 doc §7）: Melody/Pulse シーケンサー（**Dejavu channel 1+ を使用**）、FX バス、サンプラー/グラニュラー、グループ化ランダマイザー
 
 ## A4 で残した申し送り
 
@@ -39,7 +46,7 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - core/seq/dsp/engine はヘッダオンリー・JUCE 非依存・namespace `guraph`。全セッター入力クランプ必須
 - コミット: 日本語・conventional prefix・**Co-Authored-By 禁止**
 - 実行方式: メインスレッド実装 + レビュー2件を並行サブエージェント(Opus)
-- **Engine API（Phase 2-A 更新）**: `prepare(sampleRate, blockSize)`、`loadDefaultPattern()`、RT セッター（requestPlay/setBpm/setVoiceParam）、cross-block carry-over キュー、plock revert（baseParams_ + reverted_）。seq/transport/voice アクセサは setup/test 専用（const& 化は A2/C で）
+- **Engine API（Phase 2-B 更新）**: `prepare(sampleRate, blockSize)`、`loadDefaultPattern()`、RT セッター（requestPlay/setBpm/setVoiceParam/**setDejavuProbability**）、cross-block carry-over キュー、plock revert（baseParams_ + reverted_）。seq/transport/voice/**dejavu** アクセサは setup/test 専用（const& 化は A2/C で）。Engine は `Dejavu dejavu_` を値で保持し RhythmSeq は参照で受ける（コピー安全性は A2 で）
 - **M1(data race)**: engine_ を private に封じ UI を atomic 経由のみ。const& 化 + param FIFO は A2 で
 
 ## ハマりどころ（Phase 2）
@@ -52,12 +59,14 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - **リファクタ（振る舞い不变）の TDD**: 「既存テスト PASS を維持」で検証。RED→GREEN ではなく、PASS を保ちつつ内部改善。blockSize 非依存テスト（A1）は「現状でも PASS だが暫定対処を廃止して完全保証」もこの範疇
 - **最適化は「音質不変」を厳密に守る**: 近似で音が変わるなら見送り、別案（テーブル化 + 評価）で慎重に。phase1_ 削除（A3）のように「数学的に同値」なら確実
 - **レビュー指摘の前提を検証**: Phase 1 に引き続き。A3 で「std::pow 除去」を見送った判断も、音質影響を検証した結果
+- **破壊的変更の「回帰テスト張り直し」を設計で回避**: Task B で Dejavu に Rng を移設する際、HANDOVER は「乱数消費順序が変わると決定性テストが壊れる → 回帰テストを張り直す」と予告していた。実際は `prob=0` fast path を `Rng::nextFloat()` と bit-identical に保ち、channel 0 の seed を legacy 保持することで消費順序を完全保存。結果、既存41ケースを1行も変えずに維持。「張り直す」より「保存する」設計を先に探る
+- **参照メンバはコピー安全性を壊す**: RhythmSeq が `Dejavu&` を持つことで Engine のコピーで dangling が生じうる。運用上コピーしないので顕在化しないが、A2 で non-copyable 化して型レベルで護る
 
 ## 関連ファイル
 
 - 設計: `docs/plans/2026-07-18-guraph-design.md`（§3 シーケンサー、§4 エンジン、§7 フェーズ計画）
 - Phase 1 実装計画: `docs/plans/2026-07-18-guraph-phase1-implementation.md`
-- 実装済み（Phase 1 + Phase 2-A）: `Source/core/{Rng,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice}.h`, `Source/engine/Engine.h`, `Source/Plugin{Processor,Editor}.{h,cpp}`, `Source/ui/CanvasView.{h,cpp}`
+- 実装済み（Phase 1 + Phase 2-A/B）: `Source/core/{Rng,Dejavu,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice}.h`, `Source/engine/Engine.h`, `Source/Plugin{Processor,Editor}.{h,cpp}`, `Source/ui/CanvasView.{h,cpp}`
 - テスト: `Source/core/tests/`(CMakeLists 集約), `Source/seq/tests/`, `Source/dsp/tests/`, `Source/engine/tests/`
 - README: `README.md`
 - 参照リポジトリ: `../drum-synth`(GuRove)

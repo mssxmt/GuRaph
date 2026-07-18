@@ -5,7 +5,7 @@
 #include <array>
 #include "../core/Event.h"
 #include "../core/Transport.h"
-#include "../core/Rng.h"
+#include "../core/Dejavu.h"
 namespace guraph {
 
 // Rhythm sequencer node: variable length (polymeter), per-step probability,
@@ -24,7 +24,11 @@ public:
     static constexpr double kStepBeats = 0.25;   // 16th note grid (Phase 1)
     static constexpr double kEps = 1e-9;         // grid/boundary floating-point tolerance
 
-    explicit RhythmSeq(uint32_t seed) : rng_(seed) {}
+    // Owns no RNG: draws go through the shared Dejavu engine (design doc
+    // §3.2) so the repetition/variation balance is controllable. `channel`
+    // selects which independent Dejavu stream this sequencer consumes.
+    explicit RhythmSeq(Dejavu& dejavu, int channel = 0)
+        : dejavu_(dejavu), channel_(channel) {}
 
     void setLength(int n) { length_ = std::clamp(n, 1, kMaxSteps); }
     void setStep(int i, bool active, float prob, int note, float vel) {
@@ -57,7 +61,7 @@ public:
             if (beat < r.startBeat - kEps) continue;
             const auto& st = steps_[static_cast<std::size_t>(k % length_)];
             if (!st.active) continue;
-            if (rng_.nextFloat() >= st.prob) continue;
+            if (dejavu_.nextFloat(channel_) >= st.prob) continue;
             NoteEvent e;
             e.sampleOffset = t.beatToSampleOffset(r, beat);
             e.note = st.note; e.velocity = st.vel;
@@ -74,6 +78,7 @@ private:
     };
     std::array<Step, kMaxSteps> steps_{};
     int length_ = 16;
-    Rng rng_;
+    Dejavu& dejavu_;
+    int channel_;
 };
 } // namespace guraph

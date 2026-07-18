@@ -14,7 +14,7 @@ static std::vector<NoteEvent> run(RhythmSeq& s, Transport& t, int numSamples) {
 
 TEST_CASE("active step with probability 1 always fires at correct offset") {
     Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
-    RhythmSeq s{42};
+    Dejavu dej{42}; RhythmSeq s{dej};
     s.setLength(4);                        // 4 steps, 1 step = 0.25 beat (16th grid)
     s.setStep(0, /*active*/true, /*prob*/1.0f, /*note*/36, /*vel*/1.0f);
     auto ev = run(s, t, 24000);            // beats [0,1) = steps 0..3
@@ -24,7 +24,7 @@ TEST_CASE("active step with probability 1 always fires at correct offset") {
 }
 TEST_CASE("probability 0 never fires") {
     Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
-    RhythmSeq s{42};
+    Dejavu dej{42}; RhythmSeq s{dej};
     s.setLength(4);
     s.setStep(0, true, 0.0f, 36, 1.0f);
     REQUIRE(run(s, t, 24000).empty());
@@ -32,7 +32,7 @@ TEST_CASE("probability 0 never fires") {
 TEST_CASE("probability 0.5 fires deterministically per seed") {
     auto countFires = [](uint32_t seed) {
         Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
-        RhythmSeq s{seed};
+        Dejavu dej{seed}; RhythmSeq s{dej};
         s.setLength(1);
         s.setStep(0, true, 0.5f, 36, 1.0f);
         int n = 0;
@@ -50,7 +50,7 @@ TEST_CASE("probability 0.5 fires deterministically per seed") {
 }
 TEST_CASE("polymeter: length 3 pattern wraps against 4/4 grid") {
     Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
-    RhythmSeq s{42};
+    Dejavu dej{42}; RhythmSeq s{dej};
     s.setLength(3);
     s.setStep(0, true, 1.0f, 36, 1.0f);    // fires on grid steps 0,3,6,...
     auto ev = run(s, t, 48000);            // beats [0,2) = grid steps 0..7 → fires at 0,3,6
@@ -58,7 +58,7 @@ TEST_CASE("polymeter: length 3 pattern wraps against 4/4 grid") {
 }
 TEST_CASE("parameter lock is attached to emitted event") {
     Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
-    RhythmSeq s{42};
+    Dejavu dej{42}; RhythmSeq s{dej};
     s.setLength(4);
     s.setStep(0, true, 1.0f, 36, 1.0f);
     s.setPlock(0, /*paramId*/101, /*value*/0.75f);
@@ -69,7 +69,7 @@ TEST_CASE("parameter lock is attached to emitted event") {
 }
 TEST_CASE("event spanning multiple blocks fires exactly once") {
     Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
-    RhythmSeq s{42};
+    Dejavu dej{42}; RhythmSeq s{dej};
     s.setLength(4);
     s.setStep(2, true, 1.0f, 36, 1.0f);    // beat 0.5 = sample 12000
     int total = 0;
@@ -83,7 +83,7 @@ TEST_CASE("event spanning multiple blocks fires exactly once") {
 // sampleOffset == numSamples.
 TEST_CASE("step landing exactly on block boundary fires once, offset 0 in the following block") {
     Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
-    RhythmSeq s{42};
+    Dejavu dej{42}; RhythmSeq s{dej};
     s.setLength(8);
     s.setStep(4, true, 1.0f, 36, 1.0f);    // grid step 4 = beat 1.0, exactly the block boundary
     auto ev1 = run(s, t, 24000);           // block 1: beats [0,1)
@@ -97,7 +97,7 @@ TEST_CASE("step landing exactly on block boundary fires once, offset 0 in the fo
 
 TEST_CASE("setLength(0) is clamped to 1, process does not crash") {
     Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
-    RhythmSeq s{42};
+    Dejavu dej{42}; RhythmSeq s{dej};
     s.setLength(0);
     s.setStep(0, true, 1.0f, 36, 1.0f);
     auto ev = run(s, t, 6000);             // beats [0, 0.25) = single grid step (k=0)
@@ -106,7 +106,7 @@ TEST_CASE("setLength(0) is clamped to 1, process does not crash") {
 }
 TEST_CASE("setLength(100) is clamped to kMaxSteps, process does not crash") {
     Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
-    RhythmSeq s{42};
+    Dejavu dej{42}; RhythmSeq s{dej};
     s.setLength(100);
     s.setStep(0, true, 1.0f, 41, 1.0f);    // fires whenever k % kMaxSteps == 0
     // beats [0, 33) covers grid steps 0..131 (kStepBeats == 0.25); expect
@@ -118,7 +118,7 @@ TEST_CASE("setLength(100) is clamped to kMaxSteps, process does not crash") {
 }
 TEST_CASE("setStep with out-of-range index is ignored: no crash, no observable state change") {
     Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
-    RhythmSeq s{42};
+    Dejavu dej{42}; RhythmSeq s{dej};
     s.setLength(4);
     s.setStep(-1, true, 1.0f, 99, 1.0f);                    // negative index
     s.setStep(RhythmSeq::kMaxSteps, true, 1.0f, 99, 1.0f);   // one past valid range
@@ -128,7 +128,7 @@ TEST_CASE("setStep with out-of-range index is ignored: no crash, no observable s
 }
 TEST_CASE("setPlock with out-of-range index is ignored: no crash, no observable state change") {
     Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
-    RhythmSeq s{42};
+    Dejavu dej{42}; RhythmSeq s{dej};
     s.setLength(4);
     s.setStep(0, true, 1.0f, 36, 1.0f);
     s.setPlock(-1, 999, 1.0f);
@@ -139,7 +139,7 @@ TEST_CASE("setPlock with out-of-range index is ignored: no crash, no observable 
 }
 TEST_CASE("setPlock caps at 4 plocks per step; multiple distinct plocks all attach") {
     Transport t; t.prepare(48000.0); t.setBpm(120.0); t.play();
-    RhythmSeq s{42};
+    Dejavu dej{42}; RhythmSeq s{dej};
     s.setLength(4);
     s.setStep(0, true, 1.0f, 36, 1.0f);
     s.setPlock(0, 1, 0.1f);

@@ -9,6 +9,7 @@ FetchContent_MakeAvailable(Catch2)
 add_executable(guraph_tests
     RngTests.cpp
     TransportTests.cpp
+    DejavuTests.cpp
     ../../seq/tests/RhythmSeqTests.cpp
     ../../dsp/tests/AdEnvelopeTests.cpp
     ../../dsp/tests/FmVoiceTests.cpp

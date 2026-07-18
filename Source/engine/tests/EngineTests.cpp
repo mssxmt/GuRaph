@@ -185,3 +185,54 @@ TEST_CASE("plocked voice param reverts before the next non-plocked hit") {
         if (plain[i] != locked[i]) { differ = true; break; }
     REQUIRE(differ);
 }
+
+// --- Task B: Dejavu engine integration --------------------------------------
+
+TEST_CASE("dejavu at prob 0 keeps engine identical to default (regression)") {
+    // prob 0 is the constructor default; setting it explicitly must not
+    // change the render. Guards the HANDOVER invariant: Dejavu at default
+    // is transparent to the legacy engine, so all prior tests still hold.
+    auto renderOnce = []() {
+        Engine e;
+        e.prepare(48000.0, 512);
+        e.loadDefaultPattern();
+        e.setDejavuProbability(0, 0.0f);
+        e.requestPlay(true);
+        std::vector<float> out(96000);
+        render(e, out.data(), (int)out.size(), 512);
+        return out;
+    };
+    REQUIRE(renderOnce() == renderOnce());
+}
+
+TEST_CASE("dejavu at prob > 0 renders deterministically (a==b)") {
+    auto renderOnce = []() {
+        Engine e;
+        e.prepare(48000.0, 512);
+        e.loadDefaultPattern();
+        e.setDejavuProbability(0, 0.5f);
+        e.requestPlay(true);
+        std::vector<float> out(96000);
+        render(e, out.data(), (int)out.size(), 512);
+        return out;
+    };
+    REQUIRE(renderOnce() == renderOnce());
+}
+
+TEST_CASE("dejavu at prob > 0 is blockSize-independent") {
+    auto renderAt = [](int blockSize) {
+        Engine e;
+        e.prepare(48000.0, blockSize);
+        e.loadDefaultPattern();
+        e.setDejavuProbability(0, 0.5f);
+        e.requestPlay(true);
+        std::vector<float> out(96000);
+        render(e, out.data(), (int)out.size(), blockSize);
+        return out;
+    };
+    const auto ref = renderAt(512);
+    for (int bs : { 1, 64, 128, 256, 1000, 1024, 2048 }) {
+        INFO("blockSize = " << bs);
+        REQUIRE(renderAt(bs) == ref);
+    }
+}

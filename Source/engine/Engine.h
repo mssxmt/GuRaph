@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include "../core/Dejavu.h"
 #include "../core/Event.h"
 #include "../core/Transport.h"
 #include "../seq/RhythmSeq.h"
@@ -35,7 +36,7 @@ public:
     static constexpr int kMaxEventsPerBlock = 256;
     static constexpr float kMasterGain = 0.8f;
 
-    Engine() : seq_(kDefaultSeed) {}
+    Engine() : dejavu_(kDefaultSeed), seq_(dejavu_, 0) {}
 
     // blockSize is accepted for API stability (the host reports a block size
     // and will forward it here from Task 8's prepareToPlay) but unused in
@@ -77,6 +78,14 @@ public:
         if (id < FmVoice::kNumParams) baseParams_[id] = v;   // remember base for plock revert
     }
 
+    // Dejavu per-channel probability (Task B). RT-safe: clamping is done
+    // inside Dejavu::setProbability. The PluginProcessor will mediate the
+    // UI->audio handoff (atomic) the same way it does for setVoiceParam;
+    // for now this is exercised from the RT path and tests.
+    void setDejavuProbability(int channel, float prob) {
+        dejavu_.setProbability(channel, prob);
+    }
+
     // Setup/test accessors. Single-thread (ctor/test) use only — once the
     // audio callback is running, reach the engine through the RT-safe
     // setters above rather than these, or you race process(). These stay
@@ -85,6 +94,7 @@ public:
     Transport& transport() { return transport_; }
     RhythmSeq& seq()       { return seq_; }
     FmVoice&   voice()     { return voice_; }
+    Dejavu&    dejavu()    { return dejavu_; }
 
     void process(float* mono, int n) {
         if (n <= 0) return;
@@ -166,6 +176,7 @@ private:
     static constexpr int kCarryOverMax = 8;          // safety cap; unreachable at Phase 1 grid density
     static constexpr int kMaxRevertedPerEvent = 4;   // matches NoteEvent::plocks capacity
 
+    Dejavu    dejavu_;      // declared before seq_ — seq_ holds a reference to it
     Transport transport_;
     RhythmSeq seq_;
     FmVoice   voice_;
