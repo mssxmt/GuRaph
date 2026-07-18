@@ -75,7 +75,7 @@ public:
         note = std::clamp(note, 0, 127);
         velocity_ = std::clamp(velocity, 0.0f, 1.0f);
         baseNoteHz_ = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-        phase0_ = phase1_ = phase2_ = phase3_ = 0.0;
+        phase0_ = phase2_ = phase3_ = 0.0;
         ampEnv_.trigger();
         pitchEnv_.trigger();
     }
@@ -93,7 +93,10 @@ public:
         const double freq = baseNoteHz_ * freqMult;
 
         const double inc0 = kTwoPi * freq / sampleRate_;
-        const double inc1 = inc0;                              // op1: fixed unison ratio (see class comment)
+        // op1 runs at the carrier ratio (unison) — no separate inc1/phase1_.
+        // The old phase1_ always equalled phase0_ (inc1 == inc0, same reset
+        // in noteOn), so using phase0_ for op1 directly is bit-identical.
+        // If op1 ever gains its own ratio param, reintroduce both here.
         const double inc2 = kTwoPi * freq * ratio2_ / sampleRate_;
         const double inc3 = kTwoPi * freq * ratio3_ / sampleRate_;
 
@@ -103,8 +106,7 @@ public:
         const float op2Out = static_cast<float>(std::sin(phase2_ + fmIndexRad_ * op3Out));
         phase2_ = wrap(phase2_ + inc2);
 
-        const float op1Out = static_cast<float>(std::sin(phase1_ + fmIndexRad_ * op2Out));
-        phase1_ = wrap(phase1_ + inc1);
+        const float op1Out = static_cast<float>(std::sin(phase0_ + fmIndexRad_ * op2Out));
 
         const float carrierOut = static_cast<float>(std::sin(phase0_ + fmIndexRad_ * op1Out));
         phase0_ = wrap(phase0_ + inc0);
@@ -135,7 +137,7 @@ private:
 
     double sampleRate_ = 48000.0;
     double baseNoteHz_ = 440.0;
-    double phase0_ = 0.0, phase1_ = 0.0, phase2_ = 0.0, phase3_ = 0.0;
+    double phase0_ = 0.0, phase2_ = 0.0, phase3_ = 0.0;
 
     float fmIndexRad_ = 0.0f;
     float ratio2_ = kRatioMin, ratio3_ = kRatioMin;
