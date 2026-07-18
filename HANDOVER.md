@@ -26,12 +26,15 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - 設計 doc: `docs/plans/2026-07-18-guraph-phase2-task-b-dejavu.md`
 - テスト: **54 ケース / 167785 assertions 全パス**（Dejavu 単体 10 + Engine 統合 3 追加、既存 41 は変更なし）
 
+### Phase 2 Task A2（non-copyable 化のみ実装）
+- `Engine(const Engine&) = delete` + `RhythmSeq` も同様。Task B で RhythmSeq が `Dejavu&` 参照メンバを持ったことで生じたコピー dangling を型レベルで防止
+- **const& 化 / param FIFO は見送り（YAGNI）**: const& 化は C（8スロット）で Engine API が大きく変わるので今固定するとやり直し。param FIFO は現状の PluginProcessor の atomic 方式で data race 回避済み、FIFO の「順次適用」は音楽パラメータに不要（最新値が勝つ方が自然）。C でスロット毎パラメータ配信の実態が見えてから導入
+
 ## 次にやること（優先度順）
 
-1. **A2: Engine const& 化 + param FIFO + non-copyable 化** — C（8スロット）の直前。現状は private カプセル化で data race 回避済み、C で複数スロットが並列に触れる前に型レベル強化。**Task B で RhythmSeq が `Dejavu&` 参照メンバを持つようになり、Engine のコピーで dangling 参照が生じうる → `Engine(const Engine&) = delete` で非コピー化を明示すべき**（Dejavu 導入に伴う申し送り）
-2. **A6: CanvasView 改善** — 純粋関数化 + テスト、ドラッグ中フィードバック、リサイズ、アイドル最適化。**Dejavu 確率の UI 操作ジェスチャー（SEQ ノード周回など）もここで接続** — Engine の `setDejavuProbability` RT セッターは用意済み、PluginProcessor の atomic 経路と UI を繋ぐ
-3. **C: 8スロット + パッチング + mod マトリクス** — セミモジュラー本体。最大規模
-4. その他 Phase 2 項目（設計 doc §7）: Melody/Pulse シーケンサー（**Dejavu channel 1+ を使用**）、FX バス、サンプラー/グラニュラー、グループ化ランダマイザー
+1. **A6: CanvasView 改善** — 純粋関数化 + テスト、ドラッグ中フィードバック、リサイズ、アイドル最適化。**Dejavu 確率の UI 操作ジェスチャー（SEQ ノード周回など）もここで接続** — Engine の `setDejavuProbability` RT セッターは用意済み、PluginProcessor の atomic 経路と UI を繋ぐ
+2. **C: 8スロット + パッチング + mod マトリクス** — セミモジュラー本体。最大規模。**この中で Engine const& 化 / param FIFO を改めて設計**（スロット毎パラメータ配信の実態が見えてから — A2 で推測導入を避けた所以）
+3. その他 Phase 2 項目（設計 doc §7）: Melody/Pulse シーケンサー（**Dejavu channel 1+ を使用**）、FX バス、サンプラー/グラニュラー、グループ化ランダマイザー
 
 ## A4 で残した申し送り
 
@@ -61,6 +64,7 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - **レビュー指摘の前提を検証**: Phase 1 に引き続き。A3 で「std::pow 除去」を見送った判断も、音質影響を検証した結果
 - **破壊的変更の「回帰テスト張り直し」を設計で回避**: Task B で Dejavu に Rng を移設する際、HANDOVER は「乱数消費順序が変わると決定性テストが壊れる → 回帰テストを張り直す」と予告していた。実際は `prob=0` fast path を `Rng::nextFloat()` と bit-identical に保ち、channel 0 の seed を legacy 保持することで消費順序を完全保存。結果、既存41ケースを1行も変えずに維持。「張り直す」より「保存する」設計を先に探る
 - **参照メンバはコピー安全性を壊す**: RhythmSeq が `Dejavu&` を持つことで Engine のコピーで dangling が生じうる。運用上コピーしないので顕在化しないが、A2 で non-copyable 化して型レベルで護る
+- **計画項目を YAGNI で縮小する判断**: A2 は「const& 化 + param FIFO + non-copyable」と計画されていたが、const&/FIFO は C の設計待ちと判断し non-copyable のみ実装。推測で作ると C の 8 スロット設計で無駄になる。スタッフエンジニアは「何を作るか」だけでなく「いつ作るか」も問う
 
 ## 関連ファイル
 

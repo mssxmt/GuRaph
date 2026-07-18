@@ -29,6 +29,11 @@ public:
     // selects which independent Dejavu stream this sequencer consumes.
     explicit RhythmSeq(Dejavu& dejavu, int channel = 0)
         : dejavu_(dejavu), channel_(channel) {}
+    // Holds a Dejavu& — a copy would alias another instance's Dejavu (or
+    // dangle after the source is destroyed). Non-copyable at the type level
+    // so the mistake cannot compile.
+    RhythmSeq(const RhythmSeq&)            = delete;
+    RhythmSeq& operator=(const RhythmSeq&) = delete;
 
     void setLength(int n) { length_ = std::clamp(n, 1, kMaxSteps); }
     void setStep(int i, bool active, float prob, int note, float vel) {

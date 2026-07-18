@@ -37,6 +37,13 @@ public:
     static constexpr float kMasterGain = 0.8f;
 
     Engine() : dejavu_(kDefaultSeed), seq_(dejavu_, 0) {}
+    // seq_ holds a Dejavu& into this same object, so a copy would leave the
+    // new seq_ referencing the source's dejavu_ and dangle once the source
+    // dies. Move is not meaningful for a referential graph either. Forced
+    // non-copyable here rather than left implicit so the invariant reads at
+    // the type level (Task B introduced the Dejavu& dependency; A2 closes it).
+    Engine(const Engine&)            = delete;
+    Engine& operator=(const Engine&) = delete;
 
     // blockSize is accepted for API stability (the host reports a block size
     // and will forward it here from Task 8's prepareToPlay) but unused in
