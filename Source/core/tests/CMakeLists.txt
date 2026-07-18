@@ -9,6 +9,7 @@ FetchContent_MakeAvailable(Catch2)
 add_executable(guraph_tests
     RngTests.cpp
     TransportTests.cpp
+    ../../seq/tests/RhythmSeqTests.cpp
 )
 target_include_directories(guraph_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
 target_link_libraries(guraph_tests PRIVATE Catch2::Catch2WithMain)
