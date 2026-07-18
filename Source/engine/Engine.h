@@ -72,7 +72,10 @@ public:
         if (play) transport_.play(); else transport_.stop();
     }
     void setBpm(double bpm)                  { transport_.setBpm(bpm); }
-    void setVoiceParam(uint32_t id, float v) { voice_.setParam(id, v); }
+    void setVoiceParam(uint32_t id, float v) {
+        voice_.setParam(id, v);
+        if (id < FmVoice::kNumParams) baseParams_[id] = v;   // remember base for plock revert
+    }
 
     // Setup/test accessors. Single-thread (ctor/test) use only — once the
     // audio callback is running, reach the engine through the RT-safe
@@ -132,18 +135,32 @@ public:
 
 private:
     void applyEvent(const NoteEvent& e) {
-        // Plocks first, then noteOn: setParam updates timbre state, noteOn
-        // resets phase and retriggers envelopes. Ordering noteOn after the
-        // plocks guarantees the hit's first sample already reflects the
-        // locked timbre (the design intent — a plocked step should not
-        // audibly "settle" into its new parameter over the attack).
-        for (int i = 0; i < e.plockCount; ++i)
-            voice_.setParam(e.plocks[i].paramId, e.plocks[i].value);
+        // Revert params plocked by the previous hit back to their base
+        // values, so a non-plocked hit doesn't inherit the prior hit's
+        // locked timbre. Without this, a plocked step's FM-index would
+        // bleed into the next hit until the next setVoiceParam call —
+        // musically wrong, and exactly the bleed Phase 1 carried as a
+        // known limitation (HANDOVER Task 8 review LOW-2).
+        for (int i = 0; i < revertedCount_; ++i) {
+            const uint32_t id = reverted_[i];
+            if (id < FmVoice::kNumParams) voice_.setParam(id, baseParams_[id]);
+        }
+        revertedCount_ = 0;
+        // Apply this hit's plocks, remembering which params to revert next.
+        // Plocks before noteOn so the hit's first sample already reflects
+        // the locked timbre (design intent — no audible "settle").
+        for (int i = 0; i < e.plockCount; ++i) {
+            const uint32_t id = e.plocks[i].paramId;
+            voice_.setParam(id, e.plocks[i].value);
+            if (revertedCount_ < kMaxRevertedPerEvent && id < FmVoice::kNumParams)
+                reverted_[revertedCount_++] = id;
+        }
         voice_.noteOn(e.note, e.velocity);
     }
 
     static constexpr uint32_t kDefaultSeed = 42u;
-    static constexpr int kCarryOverMax = 8;   // safety cap; unreachable at Phase 1 grid density
+    static constexpr int kCarryOverMax = 8;          // safety cap; unreachable at Phase 1 grid density
+    static constexpr int kMaxRevertedPerEvent = 4;   // matches NoteEvent::plocks capacity
 
     Transport transport_;
     RhythmSeq seq_;
@@ -153,6 +170,13 @@ private:
     // after rounding) and must fire at offset 0 of the next process() call.
     std::array<NoteEvent, kCarryOverMax> carry_{};
     int carryCount_ = 0;
+
+    // Plock revert: the base value of each voice param (kept in sync by
+    // setVoiceParam) and the paramIds plocked by the most recent hit, to
+    // restore at the next applyEvent.
+    std::array<float, FmVoice::kNumParams> baseParams_{};
+    std::array<uint32_t, kMaxRevertedPerEvent> reverted_{};
+    int revertedCount_ = 0;
 };
 
 } // namespace guraph

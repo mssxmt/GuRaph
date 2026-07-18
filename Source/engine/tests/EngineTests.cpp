@@ -156,3 +156,32 @@ TEST_CASE("render is bit-identical across block sizes (blockSize-independent det
         REQUIRE(renderAt(bs) == ref);
     }
 }
+
+TEST_CASE("plocked voice param reverts before the next non-plocked hit") {
+    auto renderStep4 = [](bool step4Plocked) {
+        Engine e;
+        e.prepare(48000.0, 512);
+        e.transport().setBpm(140.0);
+        e.seq().setLength(16);
+        e.seq().setStep(0, true, 1.0f, 36, 1.0f);
+        e.seq().setPlock(0, FmVoice::kFmIndex, 0.9f);   // step 0: heavy FM index
+        e.seq().setStep(4, true, 1.0f, 36, 1.0f);        // step 4 fires at beat 1.0
+        if (step4Plocked)
+            e.seq().setPlock(4, FmVoice::kFmIndex, 0.9f);
+        e.transport().play();
+        std::vector<float> out(48000);
+        render(e, out.data(), (int)out.size(), 512);
+        return out;
+    };
+    const auto plain = renderStep4(false);
+    const auto locked = renderStep4(true);
+    // Both renders share the identical step-0 plock, so output matches up
+    // to step 4. They diverge at step 4 ONLY if the engine reverted step 0's
+    // plock first — plain then fires with the base FM index, locked with
+    // 0.9. Without revert, plain inherits 0.9 and the two stay identical.
+    const int step4Sample = 20571;   // beat 1.0 @ 140 BPM / 48 kHz
+    bool differ = false;
+    for (int i = step4Sample; i < (int)plain.size() && i < step4Sample + 4096; ++i)
+        if (plain[i] != locked[i]) { differ = true; break; }
+    REQUIRE(differ);
+}
