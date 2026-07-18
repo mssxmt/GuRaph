@@ -57,10 +57,30 @@ void CanvasView::paint(juce::Graphics& g)
     const float fmStroke  = (drag_ == Target::fmCore || drag_ == Target::fmRing) ? kDragStrokeActive : kDragStrokeIdle;
     const float outStroke = (drag_ == Target::outVertical) ? kDragStrokeActive : kDragStrokeIdle;
 
-    // SEQ — rotating wireframe triangle.
+    // SEQ — rotating wireframe triangle, ringed by a dejavu-probability arc.
+    // The arc is the only visible cue that the SEQ ring gesture does
+    // something: without it, dragging the ring shifts rhythm density with
+    // no on-screen feedback, which reads as "nothing happened" (or worse,
+    // as a tempo change). Arc sweeps from 12 o'clock clockwise by
+    // dejavuProbValue of a full turn.
     {
         const auto c = toJuce(layout_.seq).getCentre();
         const float r = layout_.seq.w * 0.5f;
+
+        const float dejavuProb = processor_.dejavuProbValue.load(std::memory_order_relaxed);
+        const float ringR = r * 1.18f;
+        g.setColour(juce::Colour::fromFloatRGBA(0.22f, 0.22f, 0.22f, 1.0f));   // faint base ring
+        g.drawEllipse(c.x - ringR, c.y - ringR, ringR * 2.0f, ringR * 2.0f, 1.0f);
+        if (dejavuProb > 0.001f)
+        {
+            const float start = -juce::MathConstants<float>::pi / 2.0f;             // 12 o'clock
+            const float end   = start + dejavuProb * juce::MathConstants<float>::twoPi;
+            juce::Path arc;
+            arc.addCentredArc(c.x, c.y, ringR, ringR, 0.0f, start, end, false);
+            g.setColour(juce::Colours::white);
+            g.strokePath(arc, juce::PathStrokeType(2.0f));
+        }
+
         juce::Path p;
         for (int i = 0; i < 3; ++i)
         {
