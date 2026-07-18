@@ -1,0 +1,152 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include "../core/Event.h"
+#include "../core/Transport.h"
+#include "../seq/RhythmSeq.h"
+#include "../dsp/FmVoice.h"
+namespace guraph {
+
+// Engine: sample-accurate wiring of one RhythmSeq -> one FmVoice -> a fixed
+// master gain. This is the Phase 1 "single slot" of the eventual 8-voice
+// semimodular graph (design doc §4). Per-block process model:
+//   1. transport.advance() yields the block's beat window [startBeat, endBeat)
+//   2. seq.process() emits NoteEvents into a fixed-size array — the emit
+//      callback only copies into the buffer, so no allocation reaches the
+//      audio thread
+//   3. the block is walked sample-by-sample; at each event's sampleOffset
+//      the engine applies that event's parameter locks (voice.setParam) and
+//      THEN calls noteOn, so the hit carries its locked timbre from the very
+//      first rendered sample
+//   4. a single master gain (0.8f) — no FX bus, no mixing in Phase 1
+//
+// Why a single voice (monophonic): the RhythmSeq emits percussive one-shots
+// that rarely overlap within their decay tail, and retriggering the same
+// voice gives every hit an identical attack transient (see AdEnvelope's
+// hard-retrigger rationale). Polyphony arrives with the 8-slot graph in
+// Phase 2 — adding it here would just be undone when slots land.
+//
+// Threading contract: prepare() and the seq()/transport() accessors are
+// non-RT — call from the UI/init thread while stopped, or (from Task 8)
+// via the atomic parameter channel the PluginProcessor mediates. process()
+// is audio-thread only and allocation-free. See RhythmSeq's and FmVoice's
+// contract comments for the wider model this slots into.
+class Engine {
+public:
+    static constexpr int kMaxEventsPerBlock = 256;
+    static constexpr float kMasterGain = 0.8f;
+
+    Engine() : seq_(kDefaultSeed) {}
+
+    // blockSize is accepted for API stability (the host reports a block size
+    // and will forward it here from Task 8's prepareToPlay) but unused in
+    // Phase 1: the engine renders whatever length process() is handed, and
+    // the event buffer is a fixed 256-slot array, not sized off blockSize.
+    // Kept in the signature so adding block-aware logic later needs no
+    // second API change at every call site.
+    void prepare(double sampleRate, [[maybe_unused]] int blockSize) {
+        transport_.prepare(sampleRate);
+        voice_.prepare(sampleRate);
+    }
+
+    // One-shot pattern setup (Task 8): stamps the Phase 1 demo groove —
+    // 4-on-the-floor kick + off-beat metallic hits carrying an FM-index
+    // plock. Call ONCE from a non-audio thread before audio starts (the
+    // PluginProcessor ctor does this). Not RT-safe: it mutates seq_ state
+    // with no synchronization.
+    void loadDefaultPattern() {
+        seq_.setLength(16);
+        for (int s : {0, 4, 8, 12})
+            seq_.setStep(s, true, 1.0f, 36, 1.0f);            // kick
+        for (int s : {2, 7, 10}) {
+            seq_.setStep(s, true, 0.6f, 60, 0.8f);            // metallic hit
+            seq_.setPlock(s, FmVoice::kFmIndex, 0.8f);
+        }
+    }
+
+    // RT-safe setters (Task 8): call from the audio thread (processBlock)
+    // with values the host read from its atomics. The Engine itself owns no
+    // atomics — keeping it JUCE-free — so the PluginProcessor mediates the
+    // cross-thread handoff and calls these at the block boundary. Each
+    // routes to one already-RT-safe leaf (Transport/FmVoice).
+    void requestPlay(bool play) {
+        if (play) transport_.play(); else transport_.stop();
+    }
+    void setBpm(double bpm)                  { transport_.setBpm(bpm); }
+    void setVoiceParam(uint32_t id, float v) { voice_.setParam(id, v); }
+
+    // Setup/test accessors. Single-thread (ctor/test) use only — once the
+    // audio callback is running, reach the engine through the RT-safe
+    // setters above rather than these, or you race process(). These stay
+    // non-const deliberately: full const& + param FIFO is a Phase 2 concern,
+    // and unit tests need to mutate seq_/voice_ off the audio thread.
+    Transport& transport() { return transport_; }
+    RhythmSeq& seq()       { return seq_; }
+    FmVoice&   voice()     { return voice_; }
+
+    void process(float* mono, int n) {
+        if (n <= 0) return;
+
+        // Steps 1-2: collect this block's events into a fixed buffer. The
+        // lambda captures by reference and only writes through eventCount,
+        // so a flood of events saturates at kMaxEventsPerBlock instead of
+        // allocating — remaining hits in an over-dense block are dropped,
+        // which is musically preferable to an audio-thread allocation.
+        std::array<NoteEvent, kMaxEventsPerBlock> events{};
+        int eventCount = 0;
+        const BeatRange range = transport_.advance(n);
+        seq_.process(range, transport_, [&](const NoteEvent& e) {
+            if (eventCount >= kMaxEventsPerBlock) return;
+            events[eventCount] = e;
+            // beatToSampleOffset can round a step sitting just inside the
+            // half-open window [startBeat, endBeat) up to n: its +0.5
+            // rounding beats RhythmSeq's epsilon guard at the block edge
+            // (see the Transport handoff notes / RhythmSeq regression test
+            // for the boundary case). Clamp to the last in-block sample
+            // rather than dropping the hit — a one-sample-early trigger is
+            // inaudible, a dropped downbeat is not.
+            //
+            // Why clamp here and not in Transport/RhythmSeq: the principled
+            // fix (sample-accurate carry-over to the next block) is a
+            // cross-block concern that belongs to the engine layer, and
+            // editing Transport.h would expand this task past its
+            // single-file scope. Carry-over is deferred to Phase 2; the
+            // clamp keeps Phase 1 sample-safe today.
+            events[eventCount].sampleOffset =
+                std::clamp(e.sampleOffset, 0, n - 1);
+            ++eventCount;
+        });
+
+        // Steps 3-4: walk the block. seq.process emits in ascending beat
+        // order, so events[] is non-decreasing in sampleOffset and a single
+        // cursor suffices — no per-block sort (which would not be
+        // allocation-free in the general case). Same-offset events, if any,
+        // all apply before sample i is rendered.
+        int cursor = 0;
+        for (int i = 0; i < n; ++i) {
+            while (cursor < eventCount && events[cursor].sampleOffset == i)
+                applyEvent(events[cursor++]);
+            mono[i] = kMasterGain * voice_.process();
+        }
+    }
+
+private:
+    void applyEvent(const NoteEvent& e) {
+        // Plocks first, then noteOn: setParam updates timbre state, noteOn
+        // resets phase and retriggers envelopes. Ordering noteOn after the
+        // plocks guarantees the hit's first sample already reflects the
+        // locked timbre (the design intent — a plocked step should not
+        // audibly "settle" into its new parameter over the attack).
+        for (int i = 0; i < e.plockCount; ++i)
+            voice_.setParam(e.plocks[i].paramId, e.plocks[i].value);
+        voice_.noteOn(e.note, e.velocity);
+    }
+
+    static constexpr uint32_t kDefaultSeed = 42u;
+
+    Transport transport_;
+    RhythmSeq seq_;
+    FmVoice   voice_;
+};
+
+} // namespace guraph

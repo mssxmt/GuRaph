@@ -1,0 +1,141 @@
+#include <catch2/catch_test_macros.hpp>
+#include <algorithm>
+#include <cmath>
+#include <vector>
+#include "Source/engine/Engine.h"
+#include "Source/dsp/FmVoice.h"
+
+using namespace guraph;
+
+// Helper: render `total` samples through the engine in `blockSize`-sample
+// chunks. The trailing partial block (total % blockSize != 0) exercises the
+// engine's tolerance of arbitrary block sizes — JUCE hands processBlock a
+// host-chosen length that is not guaranteed to divide evenly into a second.
+static void render(Engine& e, float* dst, int total, int blockSize) {
+    for (int i = 0; i < total; i += blockSize)
+        e.process(dst + i, std::min(blockSize, total - i));
+}
+
+TEST_CASE("engine renders deterministic non-silent audio when playing") {
+    auto renderOnce = []() {
+        Engine e;
+        e.prepare(48000.0, 512);
+        e.transport().setBpm(140.0);
+        e.seq().setLength(4);
+        e.seq().setStep(0, true, 1.0f, 36, 1.0f);
+        e.transport().play();
+        std::vector<float> out(48000);
+        render(e, out.data(), (int)out.size(), 512);
+        return out;
+    };
+    auto a = renderOnce(), b = renderOnce();
+    REQUIRE(a == b);                                   // seed determinism end-to-end
+    float peak = 0.0f;
+    for (float s : a) peak = std::max(peak, std::abs(s));
+    REQUIRE(peak > 0.05f);
+}
+
+TEST_CASE("plock changes voice parameter at event time") {
+    auto renderWith = [](bool withPlock) {
+        Engine e;
+        e.prepare(48000.0, 512);
+        e.transport().setBpm(140.0);
+        e.seq().setLength(4);
+        e.seq().setStep(0, true, 1.0f, 36, 1.0f);
+        if (withPlock) e.seq().setPlock(0, FmVoice::kFmIndex, 1.0f);
+        e.transport().play();
+        std::vector<float> out(48000);
+        render(e, out.data(), (int)out.size(), 512);
+        return out;
+    };
+    auto locked = renderWith(true), plain = renderWith(false);
+    bool differ = false;
+    for (size_t i = 0; i < locked.size(); ++i)
+        if (locked[i] != plain[i]) { differ = true; break; }
+    REQUIRE(differ);
+}
+
+TEST_CASE("stopped engine renders silence") {
+    Engine e;
+    e.prepare(48000.0, 512);
+    e.transport().setBpm(140.0);
+    e.seq().setLength(4);
+    e.seq().setStep(0, true, 1.0f, 36, 1.0f);
+    // transport.play() deliberately NOT called
+    std::vector<float> out(4096, 0.0f);
+    render(e, out.data(), (int)out.size(), 512);
+    float peak = 0.0f;
+    for (float s : out) peak = std::max(peak, std::abs(s));
+    REQUIRE(peak == 0.0f);
+}
+
+TEST_CASE("in-flight voice tail rings out after transport stops") {
+    Engine e;
+    e.prepare(48000.0, 512);
+    e.transport().setBpm(140.0);
+    e.seq().setLength(2);
+    e.seq().setStep(0, true, 1.0f, 48, 1.0f);
+    // Long amp decay (~1.26s) so the voice is still mid-decay when we stop.
+    // The default 20ms decay would fully expire inside the head render and
+    // leave nothing to ring out — making this case indistinguishable from
+    // "stopped engine renders silence" and proving nothing about tail
+    // continuation.
+    e.voice().setParam(FmVoice::kAmpDecay, 0.9f);
+    e.transport().play();
+    // One block: enough for step 0 (beat 0) to fire at offset 0 and trigger
+    // the voice, but well short of its full decay.
+    std::vector<float> head(512);
+    render(e, head.data(), (int)head.size(), 512);
+    e.transport().stop();
+    // After stop the seq emits no new events, but the already-triggered
+    // voice must keep rendering its decay tail — process() does not gate on
+    // transport.isPlaying(), which is the behavior under test.
+    std::vector<float> tail(48000);
+    render(e, tail.data(), (int)tail.size(), 512);
+    float tailPeak = 0.0f;
+    for (float s : tail) tailPeak = std::max(tailPeak, std::abs(s));
+    REQUIRE(tailPeak > 0.0f);
+}
+
+TEST_CASE("loadDefaultPattern stamps a non-silent rhythmic pattern") {
+    Engine e;
+    e.prepare(48000.0, 512);
+    e.loadDefaultPattern();
+    e.requestPlay(true);
+    std::vector<float> out(96000);   // 2 seconds — enough for several hits
+    render(e, out.data(), (int)out.size(), 512);
+    float peak = 0.0f;
+    for (float s : out) peak = std::max(peak, std::abs(s));
+    REQUIRE(peak > 0.05f);
+}
+
+TEST_CASE("RT setters mirror transport state without crashing audio") {
+    Engine e;
+    e.prepare(48000.0, 512);
+    e.requestPlay(true);
+    REQUIRE(e.transport().isPlaying());
+    e.requestPlay(false);
+    REQUIRE_FALSE(e.transport().isPlaying());
+    // setVoiceParam routes to the voice; the voice exposes no direct getter,
+    // so verify indirectly by rendering under extreme params without breaking
+    // the bounded-output contract.
+    e.setVoiceParam(FmVoice::kDrive, 1.0f);
+    e.setVoiceParam(FmVoice::kFmIndex, 1.0f);
+    e.requestPlay(true);
+    e.seq().setStep(0, true, 1.0f, 36, 1.0f);
+    std::vector<float> out(4800);
+    render(e, out.data(), (int)out.size(), 512);
+    for (float s : out) REQUIRE(std::abs(s) <= 1.0f);
+}
+
+TEST_CASE("setBpm survives out-of-range values without non-finite output") {
+    Engine e;
+    e.prepare(48000.0, 512);
+    e.setBpm(0.0);       // would divide-by-zero in beatsPerSample unclamped
+    e.setBpm(-10.0);
+    e.setBpm(100000.0);
+    e.requestPlay(true);
+    std::vector<float> out(2048);
+    render(e, out.data(), (int)out.size(), 512);
+    for (float s : out) REQUIRE(std::isfinite(s));
+}

@@ -1,0 +1,166 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include <algorithm>
+#include <cmath>
+
+//==============================================================================
+GuRaphAudioProcessor::GuRaphAudioProcessor()
+    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true))
+{
+    // Stamp the Phase 1 demo groove before audio starts — single-threaded
+    // ctor, so the non-RT-safe loadDefaultPattern is fine here.
+    engine_.loadDefaultPattern();
+}
+
+GuRaphAudioProcessor::~GuRaphAudioProcessor() = default;
+
+//==============================================================================
+void GuRaphAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
+{
+    engine_.prepare(sampleRate, samplesPerBlock);
+    // Size the mono work buffer to the host's promised block size. If a host
+    // ever hands processBlock more than this, we clamp rather than allocate.
+    monoBuffer_.assign(static_cast<size_t>(std::max(1, samplesPerBlock)), 0.0f);
+
+    // Apply the current UI parameter snapshot so the engine starts in the
+    // state the (soon-to-be-created) editor will display.
+    engine_.requestPlay(playRequest.load(std::memory_order_relaxed));
+    engine_.setBpm(static_cast<double>(bpmValue.load(std::memory_order_relaxed)));
+    engine_.setVoiceParam(guraph::FmVoice::kFmIndex, fmIndexValue.load(std::memory_order_relaxed));
+    engine_.setVoiceParam(guraph::FmVoice::kDrive,   driveValue.load(std::memory_order_relaxed));
+}
+
+void GuRaphAudioProcessor::releaseResources()
+{
+}
+
+bool GuRaphAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
+{
+    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+}
+
+void GuRaphAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+{
+    juce::ignoreUnused(midiMessages);
+    juce::ScopedNoDenormals noDenormals;
+
+    // Drain the UI -> audio parameter channel at the block boundary, then
+    // render. Each setter routes to an already-RT-safe leaf (Transport /
+    // FmVoice), so no locks or allocations reach this thread.
+    engine_.requestPlay(playRequest.load(std::memory_order_relaxed));
+    engine_.setBpm(static_cast<double>(bpmValue.load(std::memory_order_relaxed)));
+    engine_.setVoiceParam(guraph::FmVoice::kFmIndex, fmIndexValue.load(std::memory_order_relaxed));
+    engine_.setVoiceParam(guraph::FmVoice::kDrive,   driveValue.load(std::memory_order_relaxed));
+
+    const int numSamples  = buffer.getNumSamples();
+    const int numChannels = buffer.getNumChannels();
+    // Clamp to the prepared mono buffer; render only what fits, zero the
+    // rest. Allocation in processBlock is forbidden, so we never resize here.
+    const int n = std::min(numSamples, static_cast<int>(monoBuffer_.size()));
+    if (n <= 0)
+    {
+        buffer.clear();
+        return;
+    }
+
+    engine_.process(monoBuffer_.data(), n);
+
+    // Mono -> all output channels (stereo in Phase 1). Master gain is already
+    // baked into the engine output (0.8f), so this is a straight copy.
+    float sumSq = 0.0f;
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        auto* dst = buffer.getWritePointer(ch);
+        for (int i = 0; i < n; ++i) dst[i] = monoBuffer_[i];
+        for (int i = n; i < numSamples; ++i) dst[i] = 0.0f;
+        if (ch == 0)
+            for (int i = 0; i < n; ++i) sumSq += monoBuffer_[i] * monoBuffer_[i];
+    }
+
+    // Publish RMS for the canvas pulse (channel-0 energy).
+    const float rms = std::sqrt(sumSq / static_cast<float>(n));
+    outputRms.store(rms, std::memory_order_relaxed);
+}
+
+//==============================================================================
+juce::AudioProcessorEditor* GuRaphAudioProcessor::createEditor()
+{
+    return new GuRaphAudioProcessorEditor(*this);
+}
+
+bool GuRaphAudioProcessor::hasEditor() const
+{
+    return true;
+}
+
+//==============================================================================
+const juce::String GuRaphAudioProcessor::getName() const
+{
+    return JucePlugin_Name;
+}
+
+bool GuRaphAudioProcessor::acceptsMidi() const
+{
+    return true;
+}
+
+bool GuRaphAudioProcessor::producesMidi() const
+{
+    return false;
+}
+
+bool GuRaphAudioProcessor::isMidiEffect() const
+{
+    return false;
+}
+
+double GuRaphAudioProcessor::getTailLengthSeconds() const
+{
+    return 0.0;
+}
+
+//==============================================================================
+int GuRaphAudioProcessor::getNumPrograms()
+{
+    return 1;
+}
+
+int GuRaphAudioProcessor::getCurrentProgram()
+{
+    return 0;
+}
+
+void GuRaphAudioProcessor::setCurrentProgram(int index)
+{
+    juce::ignoreUnused(index);
+}
+
+const juce::String GuRaphAudioProcessor::getProgramName(int index)
+{
+    juce::ignoreUnused(index);
+    return {};
+}
+
+void GuRaphAudioProcessor::changeProgramName(int index, const juce::String& newName)
+{
+    juce::ignoreUnused(index, newName);
+}
+
+//==============================================================================
+void GuRaphAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
+{
+    // No saved state in Phase 1 — APVTS-backed persistence is a later phase.
+    juce::ignoreUnused(destData);
+}
+
+void GuRaphAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
+{
+    juce::ignoreUnused(data, sizeInBytes);
+}
+
+//==============================================================================
+// This creates new instances of the plugin.
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new GuRaphAudioProcessor();
+}
