@@ -124,7 +124,11 @@ public:
             }
             while (cursor < eventCount && events[cursor].sampleOffset == i)
                 applyEvent(events[cursor++]);
-            mono[i] = kMasterGain * voice_.process();
+            // Skip the FM/tanh cost when the voice is idle — output is 0
+            // either way (amp envelope Idle), and not calling process()
+            // keeps phase frozen until the next noteOn resets it. Critical
+            // for the 8-voice target where most voices sit idle at once.
+            mono[i] = voice_.isActive() ? kMasterGain * voice_.process() : 0.0f;
         }
         // Events whose sampleOffset landed at/after n carry over to the
         // next block. The cap is a safety net only — Phase 1's grid
