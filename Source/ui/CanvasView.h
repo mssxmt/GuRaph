@@ -1,10 +1,11 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "CanvasGeometry.h"
 
 class GuRaphAudioProcessor;
 
 //==============================================================================
-// CanvasView — Phase 1 node-canvas UI (design doc §5).
+// CanvasView — Phase 2 node-canvas UI (design doc §5).
 //
 // Three wireframe nodes (SEQ rotating triangle -> FM irregular hexagon ->
 // OUT concentric circles) on a pure-black field. No knobs or sliders —
@@ -12,9 +13,11 @@ class GuRaphAudioProcessor;
 // processor's atomic) pulses the connection-line brightness and the FM
 // node's scale, so the canvas visibly reacts to what is playing.
 //
-// UI -> audio goes exclusively through the processor's atomic channel;
-// CanvasView never touches the Engine directly (see PluginProcessor.h's
-// engine_ encapsulation note).
+// All hit-testing, layout, and gesture->parameter maths live in the
+// JUCE-free CanvasGeometry.h and are unit-tested there; this class is the
+// thin JUCE adapter that converts juce types <-> canvas POD types, paints,
+// and forwards gestures to the processor's atomic channel. UI -> audio
+// never touches the Engine directly (see PluginProcessor.h encapsulation).
 //==============================================================================
 class CanvasView : public juce::Component,
                    private juce::Timer
@@ -33,20 +36,26 @@ private:
     void timerCallback() override;
     void applyDrag(juce::Point<float> pos);
 
-    enum class DragTarget { none, fmIndex, drive, bpm };
+    using Target = guraph::canvas::Target;
 
     GuRaphAudioProcessor& processor_;
     float pulse_ = 0.0f;             // one-pole-smoothed outputRms
     float seqAngle_ = 0.0f;          // slow triangle rotation
-    DragTarget drag_ = DragTarget::none;
+    Target drag_ = Target::none;
 
-    // drive gesture captures: angular drag is applied as a delta from the
-    // position at mouseDown, so crossing the atan2 -pi/+pi seam behind the
-    // node doesn't make drive jump 0<->1 (see applyDrag).
+    // Angular gestures (drive / dejavu) capture the start angle AND the
+    // parameter's value at mouseDown, so the delta can be wrapped through
+    // the atan2 seam without a 0<->1 jump (see CanvasGeometry::angularDelta).
     float dragStartAngle_ = 0.0f;
-    float driveAtDragStart_ = 0.0f;
+    float valueAtDragStart_ = 0.0f;
 
-    juce::Rectangle<float> seqNode_, fmNode_, outNode_;
+    guraph::canvas::Layout layout_{};
+
+    // Idle throttle: a sustained quiet output drops the repaint rate to
+    // save CPU; any loud hit snaps it back to the full rate. The SEQ
+    // rotation still progresses (just slower), so the canvas never freezes.
+    int idleTicks_ = 0;
+    int timerHz_   = 60;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CanvasView)
 };

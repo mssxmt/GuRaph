@@ -30,11 +30,19 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - `Engine(const Engine&) = delete` + `RhythmSeq` も同様。Task B で RhythmSeq が `Dejavu&` 参照メンバを持ったことで生じたコピー dangling を型レベルで防止
 - **const& 化 / param FIFO は見送り（YAGNI）**: const& 化は C（8スロット）で Engine API が大きく変わるので今固定するとやり直し。param FIFO は現状の PluginProcessor の atomic 方式で data race 回避済み、FIFO の「順次適用」は音楽パラメータに不要（最新値が勝つ方が自然）。C でスロット毎パラメータ配信の実態が見えてから導入
 
+### Phase 2 Task A6（CanvasView 改善 + Dejavu UI 接続完了）
+- `Source/ui/CanvasGeometry.h` 新設: JUCE 非依存の pure functions（`layoutFor` / `hitTest` / `verticalFraction` / `angularDelta` / `bpmFromFraction` / `angleAt`）。POD 型 `Vec2`/`Rect`。core/seq/dsp と同じ JUCE 非依存 + Catch2 方針を UI 層に拡張
+- `CanvasView` を thin JUCE adapter にリファクタ（描画は残し、ジェスチャー/レイアウト計算を CanvasGeometry へ移譲）
+- **Dejavu UI 接続**: SEQ ノードを core（クリック=play/stop）+ ring（回転ドラッグ=dejavu確率）に分割。FM ノードの core/ring と一貫した角度差方式（atan2 seam 吸収済み）。PluginProcessor に `dejavuProbValue` atomic 追加、`processBlock` で `setDejavuProbability(0, ...)`
+- ドラッグフィードバック（対象ノードのアウトライン太線化）、アイドル最適化（RMS 閾値で repaint を 60→20fps にスロットル）
+- **見送り**: ノードサイズのウィンドウ追従スケール（`kNodeSize` 固定のまま、`layoutFor` は bounds 追従のみ）。必要になれば追加
+- テスト: **64 ケース / 167818 assertions 全パス**（CanvasGeometry 単体 10 追加、既存 54 は変更なし）
+- **ハマり**: CanvasView は `juce::Component` 継承のため、unqualified `hitTest` が `juce::Component::hitTest(int,int)` に隠される。`guraph::canvas::hitTest` の完全修飾で解決
+
 ## 次にやること（優先度順）
 
-1. **A6: CanvasView 改善** — 純粋関数化 + テスト、ドラッグ中フィードバック、リサイズ、アイドル最適化。**Dejavu 確率の UI 操作ジェスチャー（SEQ ノード周回など）もここで接続** — Engine の `setDejavuProbability` RT セッターは用意済み、PluginProcessor の atomic 経路と UI を繋ぐ
-2. **C: 8スロット + パッチング + mod マトリクス** — セミモジュラー本体。最大規模。**この中で Engine const& 化 / param FIFO を改めて設計**（スロット毎パラメータ配信の実態が見えてから — A2 で推測導入を避けた所以）
-3. その他 Phase 2 項目（設計 doc §7）: Melody/Pulse シーケンサー（**Dejavu channel 1+ を使用**）、FX バス、サンプラー/グラニュラー、グループ化ランダマイザー
+1. **C: 8スロット + パッチング + mod マトリクス** — セミモジュラー本体。最大規模。**この中で Engine const& 化 / param FIFO を改めて設計**（スロット毎パラメータ配信の実態が見えてから — A2 で推測導入を避けた所以）。ノードサイズのウィンドウ追従スケールもここで再考（A6 で見送った）
+2. その他 Phase 2 項目（設計 doc §7）: Melody/Pulse シーケンサー（**Dejavu channel 1+ を使用**）、FX バス、サンプラー/グラニュラー、グループ化ランダマイザー
 
 ## A4 で残した申し送り
 
@@ -70,7 +78,7 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 
 - 設計: `docs/plans/2026-07-18-guraph-design.md`（§3 シーケンサー、§4 エンジン、§7 フェーズ計画）
 - Phase 1 実装計画: `docs/plans/2026-07-18-guraph-phase1-implementation.md`
-- 実装済み（Phase 1 + Phase 2-A/B）: `Source/core/{Rng,Dejavu,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice}.h`, `Source/engine/Engine.h`, `Source/Plugin{Processor,Editor}.{h,cpp}`, `Source/ui/CanvasView.{h,cpp}`
+- 実装済み（Phase 1 + Phase 2-A/B/A6）: `Source/core/{Rng,Dejavu,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice}.h`, `Source/engine/Engine.h`, `Source/ui/{CanvasGeometry.h,CanvasView.{h,cpp}}`, `Source/Plugin{Processor,Editor}.{h,cpp}`
 - テスト: `Source/core/tests/`(CMakeLists 集約), `Source/seq/tests/`, `Source/dsp/tests/`, `Source/engine/tests/`
 - README: `README.md`
 - 参照リポジトリ: `../drum-synth`(GuRove)

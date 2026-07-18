@@ -3,51 +3,64 @@
 #include <cmath>
 
 namespace {
-// All magic numbers live here so the gesture/geometry maths reads as names
-// rather than digits. Tuned by ear/eye for the Phase 1 demo, not derived.
-constexpr float kNodeSize            = 130.0f;
-constexpr float kNodeMarginX         = 140.0f;
-constexpr float kLineBrightnessFloor = 0.30f;   // idle line brightness — dim but visible
-constexpr float kLineBrightnessRange = 0.55f;   // how much RMS lifts it toward white
-constexpr float kFmPumpAmount        = 0.15f;   // FM scale breathe per unit RMS
-constexpr float kFmCoreRatio         = 0.25f;   // inner (fmIndex) / outer (drive) zone split
-constexpr float kPulseSmoothingCoeff = 0.2f;    // one-pole smoother — ~83ms time constant at 60fps
-constexpr float kRotationRadPerTick  = 0.02f;   // SEQ triangle rotation per 60fps tick
-constexpr float kBpmMin              = 60.0f;
-constexpr float kBpmMax              = 200.0f;
-// Fixed irregular hexagon vertex radii — constants, not per-frame noise,
-// so the FM shape stays recognisable across pulses.
+// Paint-only tuning — geometry/gesture constants live in CanvasGeometry.h.
+constexpr float kLineBrightnessFloor   = 0.30f;   // idle line brightness — dim but visible
+constexpr float kLineBrightnessRange   = 0.55f;   // how much RMS lifts it toward white
+constexpr float kFmPumpAmount          = 0.15f;   // FM scale breathe per unit RMS
+constexpr float kPulseSmoothingCoeff   = 0.2f;    // one-pole smoother (~83ms @ 60fps)
+constexpr float kRotationRadPerTick    = 0.02f;   // SEQ triangle rotation per tick
+constexpr float kIdleRmsThreshold      = 0.01f;   // below this counts as "quiet"
+constexpr int   kIdleTicksBeforeThrottle = 180;   // ~3s quiet before throttling
+constexpr int   kIdleTimerHz           = 20;
+constexpr int   kActiveTimerHz         = 60;
+constexpr float kDragStrokeActive      = 2.0f;    // feedback: dragged node outline
+constexpr float kDragStrokeIdle        = 1.0f;
+// Fixed irregular hexagon vertex radii — constants, not per-frame noise, so
+// the FM shape stays recognisable across pulses.
 constexpr float kHexRadii[6] = { 1.0f, 0.85f, 1.05f, 0.9f, 1.1f, 0.88f };
-}
+
+// JUCE <-> canvas POD adapters. Keep the conversion in one place so the
+// gesture/layout maths never need to know about juce types.
+juce::Rectangle<float> toJuce(guraph::canvas::Rect r) { return { r.x, r.y, r.w, r.h }; }
+guraph::canvas::Vec2   toGeom(juce::Point<float> p)   { return { p.x, p.y }; }
+} // namespace
 
 CanvasView::CanvasView(GuRaphAudioProcessor& p) : processor_(p)
 {
     setOpaque(true);
-    startTimerHz(60);   // ~60 fps pulse/rotation refresh
+    startTimerHz(kActiveTimerHz);   // ~60 fps pulse/rotation refresh
 }
 
 CanvasView::~CanvasView() = default;
 
 void CanvasView::paint(juce::Graphics& g)
 {
+    using namespace guraph::canvas;
     g.fillAll(juce::Colour(0xff000000));   // pure black
 
     // Connection lines brighten with output energy so the graph visibly
     // carries signal when the sequencer fires.
     const float b = kLineBrightnessFloor + kLineBrightnessRange * pulse_;
     g.setColour(juce::Colour::fromFloatRGBA(b, b, b, 1.0f));
-    const auto s = seqNode_.getCentre();
-    const auto f = fmNode_.getCentre();
-    const auto o = outNode_.getCentre();
+    const auto s = toJuce(layout_.seq).getCentre();
+    const auto f = toJuce(layout_.fm).getCentre();
+    const auto o = toJuce(layout_.out).getCentre();
     g.drawLine({ s, f }, 1.0f);
     g.drawLine({ f, o }, 1.0f);
 
     g.setColour(juce::Colours::white);
 
+    // Drag feedback: thicken the outline of the node currently being
+    // dragged so the user sees which parameter their gesture is moving
+    // (design §5 — the canvas itself is the only feedback channel).
+    const float seqStroke = (drag_ == Target::seqRing) ? kDragStrokeActive : kDragStrokeIdle;
+    const float fmStroke  = (drag_ == Target::fmCore || drag_ == Target::fmRing) ? kDragStrokeActive : kDragStrokeIdle;
+    const float outStroke = (drag_ == Target::outVertical) ? kDragStrokeActive : kDragStrokeIdle;
+
     // SEQ — rotating wireframe triangle.
     {
-        const auto c = seqNode_.getCentre();
-        const float r = seqNode_.getWidth() * 0.5f;
+        const auto c = toJuce(layout_.seq).getCentre();
+        const float r = layout_.seq.w * 0.5f;
         juce::Path p;
         for (int i = 0; i < 3; ++i)
         {
@@ -57,14 +70,14 @@ void CanvasView::paint(juce::Graphics& g)
             if (i == 0) p.startNewSubPath(x, y); else p.lineTo(x, y);
         }
         p.closeSubPath();
-        g.strokePath(p, juce::PathStrokeType(1.0f));
+        g.strokePath(p, juce::PathStrokeType(seqStroke));
     }
 
     // FM — irregular wireframe hexagon; scale pumps with output so the
     // metallic node visibly reacts to each hit (design §5).
     {
-        const auto c = fmNode_.getCentre();
-        const float r = fmNode_.getWidth() * 0.5f * (1.0f + kFmPumpAmount * pulse_);
+        const auto c = toJuce(layout_.fm).getCentre();
+        const float r = layout_.fm.w * 0.5f * (1.0f + kFmPumpAmount * pulse_);
         juce::Path p;
         for (int i = 0; i < 6; ++i)
         {
@@ -75,17 +88,17 @@ void CanvasView::paint(juce::Graphics& g)
             if (i == 0) p.startNewSubPath(x, y); else p.lineTo(x, y);
         }
         p.closeSubPath();
-        g.strokePath(p, juce::PathStrokeType(1.0f));
+        g.strokePath(p, juce::PathStrokeType(fmStroke));
     }
 
     // OUT — three concentric circles.
     {
-        const auto c = outNode_.getCentre();
-        const float r = outNode_.getWidth() * 0.5f;
+        const auto c = toJuce(layout_.out).getCentre();
+        const float r = layout_.out.w * 0.5f;
         for (int i = 1; i <= 3; ++i)
         {
             const float rr = r * static_cast<float>(i) / 3.0f;
-            g.drawEllipse(c.x - rr, c.y - rr, rr * 2.0f, rr * 2.0f, 1.0f);
+            g.drawEllipse(c.x - rr, c.y - rr, rr * 2.0f, rr * 2.0f, outStroke);
         }
     }
 }
@@ -93,98 +106,88 @@ void CanvasView::paint(juce::Graphics& g)
 void CanvasView::resized()
 {
     const auto b = getLocalBounds().toFloat();
-    const float cy = b.getCentreY();
-    seqNode_ = juce::Rectangle<float>(b.getX() + kNodeMarginX,
-                                      cy - kNodeSize * 0.5f,
-                                      kNodeSize, kNodeSize);
-    fmNode_  = juce::Rectangle<float>(b.getCentreX() - kNodeSize * 0.5f,
-                                      cy - kNodeSize * 0.5f,
-                                      kNodeSize, kNodeSize);
-    outNode_ = juce::Rectangle<float>(b.getRight() - kNodeMarginX - kNodeSize,
-                                      cy - kNodeSize * 0.5f,
-                                      kNodeSize, kNodeSize);
+    layout_ = guraph::canvas::layoutFor({ b.getX(), b.getY(), b.getWidth(), b.getHeight() });
 }
 
 void CanvasView::mouseDown(const juce::MouseEvent& e)
 {
-    const auto pos = e.position;
-    if (seqNode_.contains(pos))
+    using namespace guraph::canvas;
+    const Vec2 pos = toGeom(e.position);
+    // Fully qualified: an unqualified hitTest() would resolve to the
+    // inherited juce::Component::hitTest(int, int) and fail to convert
+    // Layout/Vec2 -> int.
+    const Target t = guraph::canvas::hitTest(layout_, pos);
+
+    // seqCore is a discrete click (play/stop), not a drag — clear drag_ so
+    // subsequent mouseDrag does nothing until the next mouseDown picks a
+    // continuous target.
+    if (t == Target::seqCore)
     {
         const bool now = processor_.playRequest.load(std::memory_order_relaxed);
         processor_.playRequest.store(! now, std::memory_order_relaxed);
-        drag_ = DragTarget::none;
+        drag_ = Target::none;
         return;
     }
-    if (fmNode_.contains(pos))
+
+    // Angular targets capture the start angle + current value so the drag
+    // applies a seam-wrapped delta rather than an absolute mapping.
+    if (t == Target::fmRing)
     {
-        // Split the single FM gesture surface into two zones — inner core
-        // for timbre (fmIndex), outer ring for amount (drive) — so one node
-        // carries two parameters without introducing a knob (design §5).
-        const auto c = fmNode_.getCentre();
-        const float dx = pos.x - c.x, dy = pos.y - c.y;
-        const float dist = std::sqrt(dx * dx + dy * dy);
-        if (dist < fmNode_.getWidth() * kFmCoreRatio)
-        {
-            drag_ = DragTarget::fmIndex;
-        }
-        else
-        {
-            drag_ = DragTarget::drive;
-            // Capture the starting angle AND the current drive: the gesture
-            // applies a delta. An absolute angle mapping would jump 0<->1
-            // when the drag crosses the atan2 -pi/+pi seam directly behind
-            // the node — the most-travelled part of a circular gesture.
-            dragStartAngle_  = std::atan2(dy, dx);
-            driveAtDragStart_ = processor_.driveValue.load(std::memory_order_relaxed);
-        }
-        applyDrag(pos);
-        return;
+        dragStartAngle_  = angleAt(layout_.fm, pos);
+        valueAtDragStart_ = processor_.driveValue.load(std::memory_order_relaxed);
     }
-    if (outNode_.contains(pos))
+    else if (t == Target::seqRing)
     {
-        drag_ = DragTarget::bpm;
-        applyDrag(pos);
-        return;
+        dragStartAngle_  = angleAt(layout_.seq, pos);
+        valueAtDragStart_ = processor_.dejavuProbValue.load(std::memory_order_relaxed);
     }
-    drag_ = DragTarget::none;
+
+    drag_ = t;
+    if (drag_ != Target::none) applyDrag(e.position);
 }
 
-void CanvasView::applyDrag(juce::Point<float> pos)
+void CanvasView::applyDrag(juce::Point<float> p)
 {
-    if (drag_ == DragTarget::fmIndex)
+    using namespace guraph::canvas;
+    const Vec2 pos = toGeom(p);
+    switch (drag_)
     {
-        float v = 1.0f - juce::jmap<float>(pos.y, fmNode_.getY(), fmNode_.getBottom(), 0.0f, 1.0f);
-        processor_.fmIndexValue.store(juce::jlimit(0.0f, 1.0f, v), std::memory_order_relaxed);
-    }
-    else if (drag_ == DragTarget::drive)
-    {
-        // Apply the angular delta since mouseDown to the captured drive.
-        // Wrapping the delta into [-0.5, 0.5] absorbs the atan2 seam.
-        const auto c = fmNode_.getCentre();
-        const float ang = std::atan2(pos.y - c.y, pos.x - c.x);
-        float delta = (ang - dragStartAngle_) / juce::MathConstants<float>::twoPi;
-        while (delta > 0.5f)  delta -= 1.0f;
-        while (delta < -0.5f) delta += 1.0f;
-        const float v = juce::jlimit(0.0f, 1.0f, driveAtDragStart_ + delta);
-        processor_.driveValue.store(v, std::memory_order_relaxed);
-    }
-    else if (drag_ == DragTarget::bpm)
-    {
-        float v = 1.0f - juce::jmap<float>(pos.y, outNode_.getY(), outNode_.getBottom(), 0.0f, 1.0f);
-        const float bpm = juce::jmap<float>(juce::jlimit(0.0f, 1.0f, v), 0.0f, 1.0f, kBpmMin, kBpmMax);
-        processor_.bpmValue.store(bpm, std::memory_order_relaxed);
+        case Target::seqRing: {
+            const float ang = angleAt(layout_.seq, pos);
+            const float v = angularDelta(dragStartAngle_, ang, valueAtDragStart_);
+            processor_.dejavuProbValue.store(v, std::memory_order_relaxed);
+            break;
+        }
+        case Target::fmCore:
+            processor_.fmIndexValue.store(verticalFraction(layout_.fm, pos),
+                                          std::memory_order_relaxed);
+            break;
+        case Target::fmRing: {
+            const float ang = angleAt(layout_.fm, pos);
+            const float v = angularDelta(dragStartAngle_, ang, valueAtDragStart_);
+            processor_.driveValue.store(v, std::memory_order_relaxed);
+            break;
+        }
+        case Target::outVertical: {
+            const float f = verticalFraction(layout_.out, pos);
+            processor_.bpmValue.store(bpmFromFraction(f), std::memory_order_relaxed);
+            break;
+        }
+        case Target::none:
+        case Target::seqCore:
+            break;
     }
 }
 
 void CanvasView::mouseDrag(const juce::MouseEvent& e)
 {
-    if (drag_ != DragTarget::none)
+    if (drag_ != Target::none)
         applyDrag(e.position);
 }
 
 void CanvasView::mouseUp(const juce::MouseEvent&)
 {
-    drag_ = DragTarget::none;
+    drag_ = Target::none;
 }
 
 void CanvasView::timerCallback()
@@ -192,6 +195,28 @@ void CanvasView::timerCallback()
     const float target = processor_.outputRms.load(std::memory_order_relaxed);
     pulse_ += (target - pulse_) * kPulseSmoothingCoeff;
     // Wrap so float precision doesn't degrade over multi-hour sessions.
-    seqAngle_ = std::fmod(seqAngle_ + kRotationRadPerTick, juce::MathConstants<float>::twoPi);
+    seqAngle_ = std::fmod(seqAngle_ + kRotationRadPerTick, guraph::canvas::kTwoPi);
     repaint();
+
+    // Idle throttle: a sustained quiet output drops the repaint rate to
+    // save CPU; any loud hit snaps it back to the full rate. Only the Hz
+    // changes (timerHz_ guards redundant startTimerHz calls) — the SEQ
+    // rotation still advances so the canvas never fully freezes.
+    if (target < kIdleRmsThreshold)
+    {
+        if (++idleTicks_ >= kIdleTicksBeforeThrottle && timerHz_ != kIdleTimerHz)
+        {
+            startTimerHz(kIdleTimerHz);
+            timerHz_ = kIdleTimerHz;
+        }
+    }
+    else
+    {
+        idleTicks_ = 0;
+        if (timerHz_ != kActiveTimerHz)
+        {
+            startTimerHz(kActiveTimerHz);
+            timerHz_ = kActiveTimerHz;
+        }
+    }
 }

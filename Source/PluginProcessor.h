@@ -54,9 +54,10 @@ public:
     // and drives the canvas's pulse animation.
     std::atomic<bool>  playRequest  { true  };  // auto-play on launch (Phase 1 brief)
     std::atomic<float> bpmValue     { 140.0f };
-    std::atomic<float> fmIndexValue { 0.5f };
-    std::atomic<float> driveValue   { 0.0f };
-    std::atomic<float> outputRms    { 0.0f };
+    std::atomic<float> fmIndexValue    { 0.5f };
+    std::atomic<float> driveValue      { 0.0f };
+    std::atomic<float> dejavuProbValue { 0.0f };   // Task B: Dejavu channel-0 probability (SEQ ring gesture)
+    std::atomic<float> outputRms       { 0.0f };
 
 private:
     // engine_ stays private on purpose: reaching into Transport/Seq/Voice

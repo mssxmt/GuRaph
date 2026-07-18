@@ -28,6 +28,7 @@ void GuRaphAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     engine_.setBpm(static_cast<double>(bpmValue.load(std::memory_order_relaxed)));
     engine_.setVoiceParam(guraph::FmVoice::kFmIndex, fmIndexValue.load(std::memory_order_relaxed));
     engine_.setVoiceParam(guraph::FmVoice::kDrive,   driveValue.load(std::memory_order_relaxed));
+    engine_.setDejavuProbability(0, dejavuProbValue.load(std::memory_order_relaxed));
 }
 
 void GuRaphAudioProcessor::releaseResources()
@@ -51,6 +52,7 @@ void GuRaphAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     engine_.setBpm(static_cast<double>(bpmValue.load(std::memory_order_relaxed)));
     engine_.setVoiceParam(guraph::FmVoice::kFmIndex, fmIndexValue.load(std::memory_order_relaxed));
     engine_.setVoiceParam(guraph::FmVoice::kDrive,   driveValue.load(std::memory_order_relaxed));
+    engine_.setDejavuProbability(0, dejavuProbValue.load(std::memory_order_relaxed));
 
     const int numSamples  = buffer.getNumSamples();
     const int numChannels = buffer.getNumChannels();
