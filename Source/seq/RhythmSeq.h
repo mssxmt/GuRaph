@@ -55,7 +55,7 @@ public:
             // than tightening the eps used for the loop's upper bound (which
             // risks reintroducing the boundary double-fire this eps prevents).
             if (beat < r.startBeat - kEps) continue;
-            const auto& st = steps_[k % length_];
+            const auto& st = steps_[static_cast<std::size_t>(k % length_)];
             if (!st.active) continue;
             if (rng_.nextFloat() >= st.prob) continue;
             NoteEvent e;
