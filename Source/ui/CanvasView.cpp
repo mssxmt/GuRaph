@@ -28,6 +28,7 @@ guraph::canvas::Vec2   toGeom(juce::Point<float> p)   { return { p.x, p.y }; }
 CanvasView::CanvasView(GuRaphAudioProcessor& p) : processor_(p)
 {
     setOpaque(true);
+    setWantsKeyboardFocus(true);    // C6b-2: receive keyPressed (f/a/o)
     startTimerHz(kActiveTimerHz);   // ~60 fps pulse/rotation refresh
 }
 
