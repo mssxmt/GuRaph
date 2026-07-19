@@ -267,6 +267,39 @@ void CanvasView::mouseUp(const juce::MouseEvent&)
     drag_ = Target::none;
 }
 
+bool CanvasView::keyPressed(const juce::KeyPress& key)
+{
+    // C6b-2: quick voice swap + sample load. Throwaway-grade UI until the
+    // Phase 3 sculpt UI takes over. o = FileChooser -> Sampler, f = Fm, a = Am.
+    if (key == juce::KeyPress('f')) {
+        processor_.voiceTypeValue.store(0, std::memory_order_relaxed);
+        return true;
+    }
+    if (key == juce::KeyPress('a')) {
+        processor_.voiceTypeValue.store(1, std::memory_order_relaxed);
+        return true;
+    }
+    if (key == juce::KeyPress('o')) {
+        // JUCE 8 FileChooser: launchAsync is the modal-loop-free API
+        // (synchronous browseFor* needs JUCE_MODAL_LOOPS_PERMITTED, off by
+        // default in JUCE 8). Hold the chooser in fileChooser_ so it survives
+        // the callback.
+        fileChooser_ = std::make_shared<juce::FileChooser>(
+            "Load a sample into Slot 0",
+            juce::File::getSpecialLocation(juce::File::userHomeDirectory),
+            "*.wav;*.aif;*.aiff;*.flac");
+        fileChooser_->launchAsync(
+            juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [this](const juce::FileChooser& fc) {
+                const auto url = fc.getURLResult();
+                if (url.isLocalFile() && processor_.loadSampleFile(url.getLocalFile()))
+                    processor_.voiceTypeValue.store(2, std::memory_order_relaxed);
+            });
+        return true;
+    }
+    return false;
+}
+
 void CanvasView::timerCallback()
 {
     const float target = processor_.outputRms.load(std::memory_order_relaxed);

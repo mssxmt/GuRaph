@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <memory>
 #include "CanvasGeometry.h"
 
 class GuRaphAudioProcessor;
@@ -31,6 +32,7 @@ public:
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
+    bool keyPressed(const juce::KeyPress&) override;  // C6b-2: o=load sample / f=Fm / a=Am
 
 private:
     void timerCallback() override;
@@ -56,6 +58,9 @@ private:
     // rotation still progresses (just slower), so the canvas never freezes.
     int idleTicks_ = 0;
     int timerHz_   = 60;
+
+    // C6b-2: held alive across the async FileChooser callback (JUCE 8 API).
+    std::shared_ptr<juce::FileChooser> fileChooser_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CanvasView)
 };

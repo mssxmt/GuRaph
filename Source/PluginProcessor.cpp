@@ -47,6 +47,16 @@ void applyFixedParams(guraph::FxBase* fx, int fxType) {
         default: break;  // Stutter: kInterval is the only param; None: nothing
     }
 }
+
+// C6b-2: map the UI's voice-type index (0=Fm, 1=Am, 2=Sampler) to the
+// Engine's VoiceType. Kept in lockstep with CanvasView's key gesture (f/a/o).
+guraph::Engine::VoiceType toVoiceType(int i) {
+    switch (i) {
+        case 1: return guraph::Engine::VoiceType::Am;
+        case 2: return guraph::Engine::VoiceType::Sampler;
+        default: return guraph::Engine::VoiceType::Fm;
+    }
+}
 } // namespace
 
 //==============================================================================
@@ -56,6 +66,8 @@ GuRaphAudioProcessor::GuRaphAudioProcessor()
     // Stamp the Phase 1 demo groove before audio starts — single-threaded
     // ctor, so the non-RT-safe loadDefaultPattern is fine here.
     engine_.loadDefaultPattern();
+    // C6b-2: WAV/AIFF reader registry for loadSampleFile.
+    formatManager_.registerBasicFormats();
 }
 
 GuRaphAudioProcessor::~GuRaphAudioProcessor() = default;
@@ -87,10 +99,51 @@ void GuRaphAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
         lastFxType_ = t;
         lastFxParam_ = fxParamValue.load(std::memory_order_relaxed);
     }
+
+    // C6b-2: apply voice-type snapshot (Fm/Am/Sampler) + buffer if Sampler.
+    {
+        const int vt = voiceTypeValue.load(std::memory_order_relaxed);
+        engine_.setVoiceType(0, toVoiceType(vt));
+        if (vt == 2 && sampleLoaded_) {
+            engine_.setSamplerBuffer(0, sampleBuffer_.getReadPointer(0),
+                                     sampleBuffer_.getNumSamples(), sampleOriginalSr_);
+        }
+        lastVoiceType_ = vt;
+    }
 }
 
 void GuRaphAudioProcessor::releaseResources()
 {
+}
+
+// C6b-2: decode an audio file to mono float and hold it in sampleBuffer_.
+// The SamplerVoice borrows this pointer, so the buffer must outlive the
+// voice (it does — sampleBuffer_ is a member). Non-RT: file I/O + decode.
+bool GuRaphAudioProcessor::loadSampleFile(const juce::File& file)
+{
+    auto reader = std::unique_ptr<juce::AudioFormatReader>(
+        formatManager_.createReaderFor(file));
+    if (!reader) return false;
+
+    const int numChannels = reader->numChannels;
+    const int numSamples  = static_cast<int>(reader->lengthInSamples);
+    if (numChannels <= 0 || numSamples <= 0) return false;
+
+    juce::AudioBuffer<float> tmp(numChannels, numSamples);
+    reader->read(&tmp, 0, numSamples, 0, true, true);
+
+    // Mix down to mono (averaging) — the engine is mono until Phase 2 bus
+    // structure lands. Future: keep stereo and let the bus layer handle it.
+    sampleBuffer_.setSize(1, numSamples);
+    const float scale = 1.0f / static_cast<float>(numChannels);
+    for (int i = 0; i < numSamples; ++i) {
+        float sum = 0.0f;
+        for (int ch = 0; ch < numChannels; ++ch) sum += tmp.getSample(ch, i);
+        sampleBuffer_.setSample(0, i, sum * scale);
+    }
+    sampleOriginalSr_ = reader->sampleRate > 0.0 ? reader->sampleRate : 48000.0;
+    sampleLoaded_ = true;
+    return true;
 }
 
 bool GuRaphAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -131,6 +184,22 @@ void GuRaphAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 if (auto* fx = engine_.fx(0)) fx->setParam(representativeParamId(t), pv);
                 lastFxParam_ = pv;
             }
+        }
+    }
+
+    // C6b-2: voice-type swap (rare; setVoiceType may allocate — Standalone-
+    // acceptable; C3b will route via lock-free queue). Sampler also needs
+    // the buffer pointer; we hand it over on every Sampler activation
+    // (cheap — just a pointer + length + sampleRate).
+    {
+        const int vt = voiceTypeValue.load(std::memory_order_relaxed);
+        if (vt != lastVoiceType_) {
+            engine_.setVoiceType(0, toVoiceType(vt));
+            if (vt == 2 && sampleLoaded_) {
+                engine_.setSamplerBuffer(0, sampleBuffer_.getReadPointer(0),
+                                         sampleBuffer_.getNumSamples(), sampleOriginalSr_);
+            }
+            lastVoiceType_ = vt;
         }
     }
 

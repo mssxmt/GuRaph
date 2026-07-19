@@ -96,6 +96,12 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - 設計 doc: `docs/plans/2026-07-19-guraph-phase2-task-c6b-sampler.md`
 - テスト: **115 ケース / 182688 assertions 全パス**（SamplerVoice 単体6 + Engine 統合1 追加、既存108は不変）
 
+### Phase 2 Task C6b-2（WAV 読み込み + 音源切替キー完了）
+- PluginProcessor: `loadSampleFile(File)`（JUCE `AudioFormatManager`、モノラル mixdown、`sampleBuffer_` 保持）。`voiceTypeValue` atomic、processBlock で `setVoiceType` + `setSamplerBuffer` ブリッジ（standalone 簡易策、C3b で queue 化）
+- CanvasView: `keyPressed` で `f`=Fm / `a`=Am / `o`=FileChooser→Sampler。FileChooser は JUCE 8 の `launchAsync`（非同期、`JUCE_MODAL_LOOPS_PERMITTED` 不要）。`shared_ptr<juce::FileChooser>` でコールバック中保持
+- **3音源をアプリから切替可能**: FM（デフォルト）/ AM / Sampler（任意 WAV 読み込み）
+- **throwaway-grade UI**: キー入力は Phase 3 彫刻 UI のつなぎ。音源切替/サンプル選択は彫刻 UI で再実装
+
 ## 次にやること（優先度順）
 
 1. **C6b: サンプラー（WAV/スライス/ピッチ/リバース/ジャグル）** — `SamplerVoice : VoiceBase`。Hip-hop 的ブレイク切り貼り + 汎用サンプリング

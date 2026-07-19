@@ -3,6 +3,7 @@
 #include <atomic>
 #include <vector>
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 #include "engine/Engine.h"
 #include "dsp/FmVoice.h"
 
@@ -59,7 +60,14 @@ public:
     std::atomic<float> dejavuProbValue { 0.0f };   // Task B: Dejavu channel-0 probability (SEQ ring gesture)
     std::atomic<int>   fxTypeValue  { 0 };     // C3a: 0=None,1=Bitcrush,2=Delay,3=Comb,4=RingMod,5=Stutter (FX core click cycle)
     std::atomic<float> fxParamValue { 0.5f };  // C3a: representative param (FX ring drag)
+    std::atomic<int>   voiceTypeValue { 0 };   // C6b-2: 0=Fm, 1=Am, 2=Sampler (key gesture o/f/a)
     std::atomic<float> outputRms       { 0.0f };
+
+    // C6b-2: load a WAV/AIFF/etc into Slot 0's SamplerVoice. Non-RT (file I/O
+    // + decode); call from the message thread (FileChooser). Returns true on
+    // success. The decoded mono buffer is held in sampleBuffer_ so the
+    // SamplerVoice's borrowed pointer stays valid.
+    bool loadSampleFile(const juce::File& file);
 
 private:
     // engine_ stays private on purpose: reaching into Transport/Seq/Voice
@@ -78,6 +86,14 @@ private:
     // this with a lock-free queue + message-thread handoff.
     int   lastFxType_  = 0;
     float lastFxParam_ = -1.0f;   // sentinel: never matches a real [0,1] value -> forces first apply
+
+    // C6b-2: voice-type swap via processBlock (same standalone-acceptable
+    // pattern as FX), plus the decoded sample buffer that backs a SamplerVoice.
+    int lastVoiceType_ = 0;
+    juce::AudioBuffer<float> sampleBuffer_;
+    juce::AudioFormatManager formatManager_;
+    double sampleOriginalSr_ = 48000.0;
+    bool sampleLoaded_ = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(GuRaphAudioProcessor)
 };
