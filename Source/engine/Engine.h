@@ -46,7 +46,7 @@ public:
     static constexpr int kMaxRevertedPerEvent = 4;   // matches NoteEvent::plocks capacity
     static constexpr float kMasterGain      = 0.8f;
 
-    enum class FxType { None, Bitcrush };   // C2a: insert-FX catalog (grows in C2b)
+    enum class FxType { None, Bitcrush, Delay, Comb, RingMod, Stutter };  // C2a+C2b insert-FX catalog (bus wiring in C2c/C3)
 
     Engine() : dejavu_{kDefaultSeed} {
         for (int i = 0; i < kNumSlots; ++i)
@@ -100,6 +100,10 @@ public:
         if (slot < 0 || slot >= kNumFxSlots) return;
         switch (type) {
             case FxType::Bitcrush: fxChain_[slot] = std::make_unique<Bitcrush>(); break;
+            case FxType::Delay:    fxChain_[slot] = std::make_unique<Delay>();    break;
+            case FxType::Comb:     fxChain_[slot] = std::make_unique<Comb>();     break;
+            case FxType::RingMod:  fxChain_[slot] = std::make_unique<RingMod>();  break;
+            case FxType::Stutter:  fxChain_[slot] = std::make_unique<Stutter>();  break;
             case FxType::None:     fxChain_[slot].reset(); break;
         }
         if (fxChain_[slot] && sampleRate_ > 0.0) fxChain_[slot]->prepare(sampleRate_);
