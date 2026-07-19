@@ -102,14 +102,24 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - **3音源をアプリから切替可能**: FM（デフォルト）/ AM / Sampler（任意 WAV 読み込み）
 - **throwaway-grade UI**: キー入力は Phase 3 彫刻 UI のつなぎ。音源切替/サンプル選択は彫刻 UI で再実装
 
+### Phase 2 Task C7-1（mod マトリクス コア完了）
+- `Source/dsp/Modulator.h` 新規: LFO（sine/tri/saw/square）+ S&H。Free=hz / TempoSync=BPM の整数分倍。S&H の乱数は Dejavu channel で再現性付き。出力 [0,1]（0.5 中心、depth で振幅）
+- Engine: `ModRoute` 構造体（source→target param + amount）、`std::array<Modulator, 4>`、`std::vector<ModRoute>`、process で毎サンプル Modulator を進め ~1ms 毎（`kModUpdateSamples=48`、dirty tracking）に `applyModMatrix`
+- **bipolar 変調**: `delta = amount * (modOut - 0.5) * 2`、`effective = clamp(base + delta, 0, 1)`
+- SamplerVoice に `kSliceSelect`（0..1→スライスインデックス、S&H で駆動、デフォルト -1 で note%n 互換）追加
+- **ユーザー洞察の実現**: S&H でスライス選択（各ステップで異なるスライス）、LFO 同期ディレイで「ドン→ブー」（C7-2 で）
+- 設計 doc: `docs/plans/2026-07-19-guraph-phase2-task-c7-mod-matrix.md`
+- テスト: **122 ケース / 183282 assertions 全パス**（Modulator 単体5 + Engine 統合2 追加、既存115は不変）
+- **次に C8（エンベロープ見直し）が最優先**: 現状 AD でブツブツ、mod は ADSR 後に本領発揮
+
 ## 次にやること（優先度順）
 
-1. **C6b: サンプラー（WAV/スライス/ピッチ/リバース/ジャグル）** — `SamplerVoice : VoiceBase`。Hip-hop 的ブレイク切り貼り + 汎用サンプリング
-2. **C7: LFO/S&H + mod マトリクス** — 汎用モジュレーター、任意 param へパッチ。S&H でスライス選択、LFO 同期ディレイで「ドン→ブー」（ユーザー洞察）
-3. **C8: グラニュラー** — 粒度分解（サンプラーと統合）
+1. **C8: エンベロープ見直し（ADSR + noteOff）** — 【最優先】現状 AD で全音源がブツブツ（ユーザー指摘）。ADSR（サステイン+リリース）+ NoteEvent に duration + noteOff + サンプラーループ。音が伸びて初めて mod/FX/音源差が活きる
+2. **C7-2: mod UI** — モジュレーターノード + パッチ UI（Phase 3 彫刻の前に throwaway で）
+3. **C8b: グラニュラー** — 粒度分解（サンプラーと統合）
 4. **C9: 動的パッチング**（Max/MSP 的）— アーキテクチャ改革、セミモジュラー → 緩いモジュラー
 5. **C10: フィルター**（モーフ LP/BP/HP）+ 空間系（Reverb 等）
-6. C3b/C2c/C3c（FX UI 拡張 / バス構造 / パッチングモデル）: v2 では音源と mod を先に、これらは後回し
+6. C3b/C2c/C3c（FX UI 拡張 / バス構造 / パッチングモデル）: 後回し
 7. **Phase 3: 彫刻 UI**（3D + 物理）— ビジョン v2 §7
 
 ## A4 で残した申し送り
@@ -153,6 +163,7 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - ビジョン改訂 v2: `docs/plans/2026-07-19-guraph-vision-revision.md`
 - Phase 2 Task C6a 設計: `docs/plans/2026-07-19-guraph-phase2-task-c6a-am-voice.md`
 - Phase 2 Task C6b 設計: `docs/plans/2026-07-19-guraph-phase2-task-c6b-sampler.md`
+- Phase 2 Task C7 設計: `docs/plans/2026-07-19-guraph-phase2-task-c7-mod-matrix.md`
 - Phase 1 実装計画: `docs/plans/2026-07-18-guraph-phase1-implementation.md`
 - 実装済み（Phase 1 + Phase 2-A/B/A6/C1/C2）: `Source/core/{Rng,Dejavu,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice,Fx}.h`, `Source/engine/Engine.h`, `Source/ui/{CanvasGeometry.h,CanvasView.{h,cpp}}`, `Source/Plugin{Processor,Editor}.{h,cpp}`
 - テスト: `Source/core/tests/`(CMakeLists 集約), `Source/seq/tests/`, `Source/dsp/tests/`, `Source/engine/tests/`

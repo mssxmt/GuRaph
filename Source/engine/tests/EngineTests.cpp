@@ -6,6 +6,7 @@
 #include "Source/dsp/FmVoice.h"
 #include "Source/dsp/AmVoice.h"
 #include "Source/dsp/SamplerVoice.h"
+#include "Source/dsp/Modulator.h"
 
 using namespace guraph;
 
@@ -416,4 +417,54 @@ TEST_CASE("C6b: SamplerVoice plays a buffer through the engine (a==b, blockSize)
     float peak = 0.0f;
     for (float s : ref) peak = std::max(peak, std::fabs(s));
     REQUIRE(peak > 0.05f);
+}
+
+// --- Task C7: mod matrix -----------------------------------------------------
+
+TEST_CASE("C7: LFO mod route changes the render vs no-mod") {
+    auto renderWith = [](bool mod) {
+        Engine e;
+        e.prepare(48000.0, 512);
+        e.loadDefaultPattern();
+        if (mod) {
+            e.modulator(0).setType(Modulator::Type::LfoSine);
+            e.modulator(0).setSyncMode(Modulator::SyncMode::Free);
+            e.modulator(0).setRateHz(4.0f);
+            e.modulator(0).setDepth(1.0f);
+            e.addModRoute({ 0, 0, FmVoice::kFmIndex, 0.8f });
+        }
+        e.requestPlay(true);
+        std::vector<float> out(48000);
+        render(e, out.data(), (int)out.size(), 512);
+        return out;
+    };
+    const auto clean  = renderWith(false);
+    const auto modded = renderWith(true);
+    bool differ = false;
+    for (size_t i = 0; i < clean.size(); ++i)
+        if (clean[i] != modded[i]) { differ = true; break; }
+    REQUIRE(differ);
+}
+
+TEST_CASE("C7: mod matrix render is deterministic and blockSize-independent") {
+    auto renderAt = [&](int bs) {
+        Engine e;
+        e.prepare(48000.0, bs);
+        e.loadDefaultPattern();
+        e.modulator(0).setType(Modulator::Type::LfoSine);
+        e.modulator(0).setSyncMode(Modulator::SyncMode::Free);
+        e.modulator(0).setRateHz(2.0f);
+        e.modulator(0).setDepth(1.0f);
+        e.addModRoute({ 0, 0, FmVoice::kFmIndex, 0.7f });
+        e.requestPlay(true);
+        std::vector<float> out(48000);
+        render(e, out.data(), (int)out.size(), bs);
+        return out;
+    };
+    const auto ref = renderAt(512);
+    REQUIRE(renderAt(512) == ref);
+    for (int bs : { 1, 64, 128, 256, 1000, 1024, 2048 }) {
+        INFO("blockSize = " << bs);
+        REQUIRE(renderAt(bs) == ref);
+    }
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <memory>
+#include <vector>
 #include "../core/Dejavu.h"
 #include "../core/Event.h"
 #include "../core/Transport.h"
@@ -9,8 +10,19 @@
 #include "../dsp/AmVoice.h"
 #include "../dsp/SamplerVoice.h"
 #include "../dsp/VoiceBase.h"
+#include "../dsp/Modulator.h"
 #include "../dsp/Fx.h"
 namespace guraph {
+
+// C7: a modulation route. Routes a Modulator's output to a slot's voice param
+// (FX-param targets arrive in C7b). amount scales (output - 0.5) bipolar
+// around the base param.
+struct ModRoute {
+    int       sourceId   = 0;
+    int       targetSlot = 0;
+    uint32_t  paramId    = 0;
+    float     amount     = 0.0f;   // -1..1
+};
 
 // Engine: sample-accurate wiring of N sequencer slots -> a fixed master
 // gain. This is the Phase 2 multi-slot core of the eventual 8-voice
@@ -52,10 +64,15 @@ public:
     enum class FxType { None, Bitcrush, Delay, Comb, RingMod, Stutter };  // C2a+C2b insert-FX catalog (bus wiring in C2c/C3)
     enum class VoiceType { Fm, Am, Sampler };   // C6a/C6b: per-slot voice selector (Granular in C8)
     static constexpr int kMaxVoiceParams = 16;  // >= max voice param count; baseParams is generic across voice types
+    static constexpr int kNumMods         = 4;   // C7: LFO/S&H modulators per engine
+    static constexpr int kModDejavuChannel = 8;  // C7: Dejavu channels 8..8+kNumMods (Slot 0-7 use 0-7)
+    static constexpr int kModUpdateSamples = 48; // C7: ~1ms @ 48k — dirty-tracking interval for setParam
 
     Engine() : dejavu_{kDefaultSeed} {
         for (int i = 0; i < kNumSlots; ++i)
             slots_[i] = std::make_unique<Slot>(dejavu_, i);
+        for (int i = 0; i < kNumMods; ++i)
+            modulators_[i] = std::make_unique<Modulator>(dejavu_, kModDejavuChannel + i);
     }
 
     // Each Slot transitively holds a Dejavu& into this object; a copy would
@@ -72,6 +89,7 @@ public:
         transport_.prepare(sampleRate);
         for (auto& s : slots_) s->prepare(sampleRate);
         for (auto& fx : fxChain_) if (fx) fx->prepare(sampleRate);
+        for (auto& m : modulators_) m->prepare(sampleRate);
     }
 
     // One-shot pattern setup: stamps the Phase 1 demo groove onto Slot 0 —
@@ -118,6 +136,13 @@ public:
         if (auto* sv = dynamic_cast<SamplerVoice*>(slots_[slot]->voice.get()))
             sv->setNumSlices(n);
     }
+
+    // C7: mod matrix. addModRoute/clearModRoutes are non-RT (call from UI/init
+    // or test setup); modulators_ are advanced every sample in process() and
+    // routes are applied on a ~1ms dirty-tracking grid.
+    Modulator& modulator(int i)             { return *modulators_[i]; }
+    void addModRoute(const ModRoute& r)     { modRoutes_.push_back(r); }
+    void clearModRoutes()                   { modRoutes_.clear(); }
     void setDejavuProbability(int channel, float prob) {
         dejavu_.setProbability(channel, prob);
     }
@@ -176,7 +201,19 @@ public:
         // IEEE floats make `0.0f + 1.0f * x == x`, so with no FX this is
         // bit-identical to the pre-slot single-voice render (C1a guard,
         // preserved through C2a).
+        const double bpm = transport_.bpm();
         for (int i = 0; i < n; ++i) {
+            // C7: modulators advance every sample.
+            for (auto& m : modulators_) m->process(bpm);
+            // Mod matrix applied on a ~1ms dirty-tracking grid so we don't
+            // call voice->setParam every sample (heavy: FM/AM/Sampler
+            // recompute coeffs on each setParam).
+            if (modUpdateCounter_ <= 0) {
+                applyModMatrix();
+                modUpdateCounter_ = kModUpdateSamples;
+            }
+            --modUpdateCounter_;
+
             float sum = 0.0f;
             for (auto& s : slots_)
                 if (s->active) sum += s->gain * s->renderSample(i);
@@ -195,6 +232,25 @@ public:
         // to the next block, firing at offset 0 there. Per-slot so slots
         // never share carry state.
         for (auto& s : slots_) s->flushCarryOver();
+    }
+
+    // C7: apply each route's modulator output to its target slot's voice
+    // param. Called on the ~1ms dirty-tracking grid from process(). FX-param
+    // targets arrive in C7b.
+    void applyModMatrix() {
+        for (const auto& r : modRoutes_) {
+            if (r.sourceId < 0 || r.sourceId >= kNumMods) continue;
+            const float modOut = modulators_[r.sourceId]->lastOutput();
+            const float delta  = r.amount * (modOut - 0.5f) * 2.0f;  // bipolar [-amount, +amount]
+            if (r.targetSlot >= 0 && r.targetSlot < kNumSlots) {
+                const auto& slot = slots_[r.targetSlot];
+                if (r.paramId < kMaxVoiceParams) {
+                    const float base = slot->baseParams[r.paramId];
+                    const float effective = std::clamp(base + delta, 0.0f, 1.0f);
+                    slot->voice->setParam(r.paramId, effective);
+                }
+            }
+        }
     }
 
 private:
@@ -313,6 +369,11 @@ private:
 
     double sampleRate_ = 0.0;   // retained for late Fx construction (C2a)
     std::array<std::unique_ptr<FxBase>, kNumFxSlots> fxChain_{};
+
+    // C7: mod matrix state.
+    std::array<std::unique_ptr<Modulator>, kNumMods> modulators_{};
+    std::vector<ModRoute> modRoutes_;
+    int modUpdateCounter_ = 0;
 };
 
 } // namespace guraph

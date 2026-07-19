@@ -23,7 +23,7 @@ namespace guraph {
 // high pitch is acceptable for the lo-fi break-splicing aesthetic (D6).
 class SamplerVoice : public VoiceBase {
 public:
-    enum Param : uint32_t { kPitchShift = 0, kReverse = 1, kAmpDecay = 2 };
+    enum Param : uint32_t { kPitchShift = 0, kReverse = 1, kAmpDecay = 2, kSliceSelect = 3 };
 
     // Borrow the sample buffer. Caller must keep `data` alive while this
     // voice renders. originalSampleRate is the buffer's source rate (for
@@ -42,6 +42,7 @@ public:
         ampEnv_.setTimes(kFixedAttackSec, ampDecaySec_);
         pos_ = 0.0;
         playing_ = false;
+        sliceSelect_ = -1.0f;   // defer to note%n until mod (C7) fills it
     }
 
     void setParam(uint32_t id, float v) override {
@@ -53,6 +54,7 @@ public:
                 ampDecaySec_ = kAmpDecayMin * std::pow(kAmpDecayMax / kAmpDecayMin, v);
                 ampEnv_.setTimes(kFixedAttackSec, ampDecaySec_);
                 break;
+            case kSliceSelect: sliceSelect_ = v; break;   // 0..1 -> slice index
             default: break;
         }
     }
@@ -61,8 +63,11 @@ public:
         velocity_ = std::clamp(velocity, 0.0f, 1.0f);
         if (!buffer_ || length_ <= 0) { playing_ = false; return; }
 
-        // Slice selection: note % numSlices (safe for negative notes).
-        const int slice = ((note % numSlices_) + numSlices_) % numSlices_;
+        // Slice selection: kSliceSelect param (0..1, set by S&H mod in C7)
+        // wins if it has been set (>= 0); otherwise note % numSlices.
+        const int slice = (sliceSelect_ >= 0.0f)
+            ? std::clamp(static_cast<int>(sliceSelect_ * numSlices_), 0, numSlices_ - 1)
+            : (((note % numSlices_) + numSlices_) % numSlices_);
         const int sliceLen = length_ / numSlices_;
         sliceStart_ = slice * sliceLen;
         sliceEnd_ = (slice + 1) * sliceLen;
@@ -136,6 +141,7 @@ private:
     bool reverse_ = false;
     float ampDecaySec_ = kAmpDecayMin;
     float velocity_ = 1.0f;
+    float sliceSelect_ = -1.0f;   // C7: S&H-driven slice; -1 defers to note%n
     AdEnvelope ampEnv_;
 };
 
