@@ -5,6 +5,7 @@
 #include "Source/engine/Engine.h"
 #include "Source/dsp/FmVoice.h"
 #include "Source/dsp/AmVoice.h"
+#include "Source/dsp/SamplerVoice.h"
 
 using namespace guraph;
 
@@ -383,4 +384,36 @@ TEST_CASE("C6a: Am voice render is deterministic and blockSize-independent") {
         INFO("blockSize = " << bs);
         REQUIRE(renderAt(bs) == ref);
     }
+}
+
+// --- Task C6b: sampler voice through the engine ------------------------------
+
+TEST_CASE("C6b: SamplerVoice plays a buffer through the engine (a==b, blockSize)") {
+    constexpr double kPi = 3.14159265358979323846;
+    std::vector<float> buf(2000);
+    for (int i = 0; i < 2000; ++i)
+        buf[i] = static_cast<float>(std::sin(2.0 * kPi * 100.0 * i / 48000.0));
+
+    auto renderAt = [&](int bs) {
+        Engine e;
+        e.prepare(48000.0, bs);
+        e.transport().setBpm(140.0);
+        e.setVoiceType(0, Engine::VoiceType::Sampler);
+        e.setSamplerBuffer(0, buf.data(), (int)buf.size(), 48000.0);
+        e.seq(0).setLength(4);
+        e.seq(0).setStep(0, true, 1.0f, 60, 1.0f);
+        e.transport().play();
+        std::vector<float> out(48000);
+        render(e, out.data(), (int)out.size(), bs);
+        return out;
+    };
+    const auto ref = renderAt(512);
+    REQUIRE(renderAt(512) == ref);
+    for (int bs : {1, 64, 128, 256, 1000, 1024, 2048}) {
+        INFO("blockSize = " << bs);
+        REQUIRE(renderAt(bs) == ref);
+    }
+    float peak = 0.0f;
+    for (float s : ref) peak = std::max(peak, std::fabs(s));
+    REQUIRE(peak > 0.05f);
 }

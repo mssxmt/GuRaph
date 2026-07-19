@@ -7,6 +7,7 @@
 #include "../seq/RhythmSeq.h"
 #include "../dsp/FmVoice.h"
 #include "../dsp/AmVoice.h"
+#include "../dsp/SamplerVoice.h"
 #include "../dsp/VoiceBase.h"
 #include "../dsp/Fx.h"
 namespace guraph {
@@ -49,7 +50,7 @@ public:
     static constexpr float kMasterGain      = 0.8f;
 
     enum class FxType { None, Bitcrush, Delay, Comb, RingMod, Stutter };  // C2a+C2b insert-FX catalog (bus wiring in C2c/C3)
-    enum class VoiceType { Fm, Am };   // C6a: per-slot voice selector (Sampler/Granular in C6b/C8)
+    enum class VoiceType { Fm, Am, Sampler };   // C6a/C6b: per-slot voice selector (Granular in C8)
     static constexpr int kMaxVoiceParams = 16;  // >= max voice param count; baseParams is generic across voice types
 
     Engine() : dejavu_{kDefaultSeed} {
@@ -101,6 +102,21 @@ public:
     void setVoiceType(int slot, VoiceType type) {
         if (slot < 0 || slot >= kNumSlots) return;
         slots_[slot]->setVoiceType(type, sampleRate_);
+    }
+
+    // C6b: load a sample buffer into a SamplerVoice slot. Non-RT (no-op if
+    // the slot isn't a SamplerVoice). Caller owns the buffer and must keep it
+    // alive while the engine renders — PluginProcessor holds the JUCE
+    // AudioBuffer that backs this pointer.
+    void setSamplerBuffer(int slot, const float* data, int length, double sampleRate) {
+        if (slot < 0 || slot >= kNumSlots) return;
+        if (auto* sv = dynamic_cast<SamplerVoice*>(slots_[slot]->voice.get()))
+            sv->setBuffer(data, length, sampleRate);
+    }
+    void setSamplerNumSlices(int slot, int n) {
+        if (slot < 0 || slot >= kNumSlots) return;
+        if (auto* sv = dynamic_cast<SamplerVoice*>(slots_[slot]->voice.get()))
+            sv->setNumSlices(n);
     }
     void setDejavuProbability(int channel, float prob) {
         dejavu_.setProbability(channel, prob);
@@ -199,6 +215,7 @@ private:
             switch (type) {
                 case VoiceType::Fm: voice = std::make_unique<FmVoice>(); break;
                 case VoiceType::Am: voice = std::make_unique<AmVoice>(); break;
+                case VoiceType::Sampler: voice = std::make_unique<SamplerVoice>(); break;
             }
             if (sampleRate > 0.0) voice->prepare(sampleRate);
         }

@@ -89,6 +89,13 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - 設計 doc: `docs/plans/2026-07-19-guraph-phase2-task-c6a-am-voice.md`
 - テスト: **108 ケース / 182573 assertions 全パス**（AmVoice 単体5 + Engine 統合2 追加、既存101は不変＝VoiceBase 化の回帰保証）
 
+### Phase 2 Task C6b-1（SamplerVoice コア完了）
+- `Source/dsp/SamplerVoice.h` 新規: `VoiceBase` 継承。borrowed `const float*` バッファ、スライステーブル（`setNumSlices`、`note%n` でスライス選択）、ピッチ（note+`kPitchShift` → 再生レート、root=60）、リバース（`kReverse`）、線形補間、one-shot 再生（スライス終端で停止）
+- Engine: `VoiceType::Sampler`、`setSamplerBuffer`/`setSamplerNumSlices`（`dynamic_cast<SamplerVoice*>`、non-RT）。3つ目の音源
+- **C6b-2（後続）**: WAV 読み込み（PluginProcessor で JUCE `AudioFormatManager`）、アプリでサンプル鳴らす。ジャグル（スライス内反復）は C7（mod）
+- 設計 doc: `docs/plans/2026-07-19-guraph-phase2-task-c6b-sampler.md`
+- テスト: **115 ケース / 182688 assertions 全パス**（SamplerVoice 単体6 + Engine 統合1 追加、既存108は不変）
+
 ## 次にやること（優先度順）
 
 1. **C6b: サンプラー（WAV/スライス/ピッチ/リバース/ジャグル）** — `SamplerVoice : VoiceBase`。Hip-hop 的ブレイク切り貼り + 汎用サンプリング
@@ -139,6 +146,7 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - Phase 2 Task C3a 設計: `docs/plans/2026-07-19-guraph-phase2-task-c3a-fx-ui.md`
 - ビジョン改訂 v2: `docs/plans/2026-07-19-guraph-vision-revision.md`
 - Phase 2 Task C6a 設計: `docs/plans/2026-07-19-guraph-phase2-task-c6a-am-voice.md`
+- Phase 2 Task C6b 設計: `docs/plans/2026-07-19-guraph-phase2-task-c6b-sampler.md`
 - Phase 1 実装計画: `docs/plans/2026-07-18-guraph-phase1-implementation.md`
 - 実装済み（Phase 1 + Phase 2-A/B/A6/C1/C2）: `Source/core/{Rng,Dejavu,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice,Fx}.h`, `Source/engine/Engine.h`, `Source/ui/{CanvasGeometry.h,CanvasView.{h,cpp}}`, `Source/Plugin{Processor,Editor}.{h,cpp}`
 - テスト: `Source/core/tests/`(CMakeLists 集約), `Source/seq/tests/`, `Source/dsp/tests/`, `Source/engine/tests/`
