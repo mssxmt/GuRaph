@@ -14,6 +14,7 @@ add_executable(guraph_tests
     ../../dsp/tests/AdEnvelopeTests.cpp
     ../../dsp/tests/FmVoiceTests.cpp
     ../../dsp/tests/FxTests.cpp
+    ../../dsp/tests/AmVoiceTests.cpp
     ../../engine/tests/EngineTests.cpp
     ../../ui/tests/CanvasGeometryTests.cpp
 )

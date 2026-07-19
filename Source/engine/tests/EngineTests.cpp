@@ -4,6 +4,7 @@
 #include <vector>
 #include "Source/engine/Engine.h"
 #include "Source/dsp/FmVoice.h"
+#include "Source/dsp/AmVoice.h"
 
 using namespace guraph;
 
@@ -338,4 +339,48 @@ TEST_CASE("C1b: per-slot gain scales a slot's contribution") {
     for (float s : loud)  peakL = std::max(peakL, std::abs(s));
     for (float s : quiet) peakQ = std::max(peakQ, std::abs(s));
     REQUIRE(peakQ < peakL);
+}
+
+// --- Task C6a: voice-type swap (FM <-> AM) -----------------------------------
+
+TEST_CASE("C6a: setVoiceType Am changes Slot 0's render vs Fm") {
+    auto renderWith = [](Engine::VoiceType type) {
+        Engine e;
+        e.prepare(48000.0, 512);
+        e.transport().setBpm(140.0);
+        e.setVoiceType(0, type);
+        e.seq(0).setLength(4);
+        e.seq(0).setStep(0, true, 1.0f, 60, 1.0f);
+        e.transport().play();
+        std::vector<float> out(48000);
+        render(e, out.data(), (int)out.size(), 512);
+        return out;
+    };
+    const auto fm = renderWith(Engine::VoiceType::Fm);
+    const auto am = renderWith(Engine::VoiceType::Am);
+    bool differ = false;
+    for (size_t i = 0; i < fm.size(); ++i)
+        if (fm[i] != am[i]) { differ = true; break; }
+    REQUIRE(differ);
+}
+
+TEST_CASE("C6a: Am voice render is deterministic and blockSize-independent") {
+    auto renderAt = [](int bs) {
+        Engine e;
+        e.prepare(48000.0, bs);
+        e.loadDefaultPattern();
+        e.setVoiceType(0, Engine::VoiceType::Am);
+        e.setVoiceParam(AmVoice::kDepth, 0.7f);
+        e.setVoiceParam(AmVoice::kModRatio, 0.4f);
+        e.requestPlay(true);
+        std::vector<float> out(96000);
+        render(e, out.data(), (int)out.size(), bs);
+        return out;
+    };
+    const auto ref = renderAt(512);
+    REQUIRE(renderAt(512) == ref);   // a==b
+    for (int bs : {1, 64, 128, 256, 1000, 1024, 2048}) {
+        INFO("blockSize = " << bs);
+        REQUIRE(renderAt(bs) == ref);
+    }
 }

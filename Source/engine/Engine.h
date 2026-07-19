@@ -6,6 +6,8 @@
 #include "../core/Transport.h"
 #include "../seq/RhythmSeq.h"
 #include "../dsp/FmVoice.h"
+#include "../dsp/AmVoice.h"
+#include "../dsp/VoiceBase.h"
 #include "../dsp/Fx.h"
 namespace guraph {
 
@@ -47,6 +49,8 @@ public:
     static constexpr float kMasterGain      = 0.8f;
 
     enum class FxType { None, Bitcrush, Delay, Comb, RingMod, Stutter };  // C2a+C2b insert-FX catalog (bus wiring in C2c/C3)
+    enum class VoiceType { Fm, Am };   // C6a: per-slot voice selector (Sampler/Granular in C6b/C8)
+    static constexpr int kMaxVoiceParams = 16;  // >= max voice param count; baseParams is generic across voice types
 
     Engine() : dejavu_{kDefaultSeed} {
         for (int i = 0; i < kNumSlots; ++i)
@@ -89,6 +93,15 @@ public:
     }
     void setBpm(double bpm)                  { transport_.setBpm(bpm); }
     void setVoiceParam(uint32_t id, float v) { slots_[0]->setVoiceParam(id, v); }
+
+    // C6a: swap a slot's voice (FmVoice <-> AmVoice <-> ...). Non-RT
+    // (make_unique); call from UI/init while stopped, like setFx. Each voice
+    // owns its paramId space, so caller re-asserts the params it cares about
+    // after swapping (baseParams is not remapped).
+    void setVoiceType(int slot, VoiceType type) {
+        if (slot < 0 || slot >= kNumSlots) return;
+        slots_[slot]->setVoiceType(type, sampleRate_);
+    }
     void setDejavuProbability(int channel, float prob) {
         dejavu_.setProbability(channel, prob);
     }
@@ -119,7 +132,7 @@ public:
     // grow a slot-indexed access surface.
     Transport& transport() { return transport_; }
     RhythmSeq& seq()       { return slots_[0]->seq; }
-    FmVoice&   voice()     { return slots_[0]->voice; }
+    VoiceBase& voice()     { return *slots_[0]->voice; }
     Dejavu&    dejavu()    { return dejavu_; }
 
     // C1b: per-slot access surface. Slot 0 stays reachable through the
@@ -128,7 +141,7 @@ public:
     // more slots come online.
     int  numSlots() const             { return kNumSlots; }
     RhythmSeq& seq(int slot)          { return slots_[slot]->seq; }
-    FmVoice&   voice(int slot)        { return slots_[slot]->voice; }
+    VoiceBase& voice(int slot)        { return *slots_[slot]->voice; }
     bool active(int slot) const       { return slots_[slot]->active; }
     void setActive(int slot, bool a)  { slots_[slot]->active = a; }
     float gain(int slot) const        { return slots_[slot]->gain; }
@@ -175,9 +188,20 @@ private:
     // state the Phase 1 single-voice Engine used to own directly. Lifted
     // verbatim into here so C1b can multiply it without touching the logic.
     struct Slot {
-        explicit Slot(Dejavu& d, int channel) : seq(d, channel) {}
+        explicit Slot(Dejavu& d, int channel)
+            : seq(d, channel), voice(std::make_unique<FmVoice>()) {}
 
-        void prepare(double sampleRate) { voice.prepare(sampleRate); }
+        void prepare(double sampleRate) { voice->prepare(sampleRate); }
+
+        // C6a: swap the voice. Non-RT (make_unique); engine passes its
+        // current sampleRate so a late swap still gets prepared.
+        void setVoiceType(VoiceType type, double sampleRate) {
+            switch (type) {
+                case VoiceType::Fm: voice = std::make_unique<FmVoice>(); break;
+                case VoiceType::Am: voice = std::make_unique<AmVoice>(); break;
+            }
+            if (sampleRate > 0.0) voice->prepare(sampleRate);
+        }
 
         void loadDefaultPattern() {
             seq.setLength(16);
@@ -191,8 +215,8 @@ private:
 
         // Keep baseParams in sync so plock revert can restore it.
         void setVoiceParam(uint32_t id, float v) {
-            voice.setParam(id, v);
-            if (id < FmVoice::kNumParams) baseParams[id] = v;
+            voice->setParam(id, v);
+            if (id < kMaxVoiceParams) baseParams[id] = v;
         }
 
         void collectEvents(const BeatRange& r, const Transport& t) {
@@ -222,7 +246,7 @@ private:
                 applyEvent(events[cursor++]);
             // Skip the FM/tanh cost when idle — output is 0 either way, and
             // not calling process() keeps phase frozen until next noteOn.
-            return voice.isActive() ? voice.process() : 0.0f;
+            return voice->isActive() ? voice->process() : 0.0f;
         }
 
         void flushCarryOver() {
@@ -236,22 +260,22 @@ private:
             // (Task A5; Phase 1 Task 8 review LOW-2).
             for (int i = 0; i < revertedCount; ++i) {
                 const uint32_t id = reverted[i];
-                if (id < FmVoice::kNumParams) voice.setParam(id, baseParams[id]);
+                if (id < kMaxVoiceParams) voice->setParam(id, baseParams[id]);
             }
             revertedCount = 0;
             // Apply this hit's plocks before noteOn so the first sample
             // already reflects the locked timbre.
             for (int i = 0; i < e.plockCount; ++i) {
                 const uint32_t id = e.plocks[i].paramId;
-                voice.setParam(id, e.plocks[i].value);
-                if (revertedCount < kMaxRevertedPerEvent && id < FmVoice::kNumParams)
+                voice->setParam(id, e.plocks[i].value);
+                if (revertedCount < kMaxRevertedPerEvent && id < kMaxVoiceParams)
                     reverted[revertedCount++] = id;
             }
-            voice.noteOn(e.note, e.velocity);
+            voice->noteOn(e.note, e.velocity);
         }
 
         RhythmSeq seq;
-        FmVoice   voice;
+        std::unique_ptr<VoiceBase> voice;   // C6a: swapped via setVoiceType
         float gain   = 1.0f;
         bool  active = true;
 
@@ -261,7 +285,7 @@ private:
         std::array<NoteEvent, kCarryOverMax> carry{};
         int carryCount = 0;
 
-        std::array<float, FmVoice::kNumParams> baseParams{};
+        std::array<float, kMaxVoiceParams> baseParams{};
         std::array<uint32_t, kMaxRevertedPerEvent> reverted{};
         int revertedCount = 0;
     };

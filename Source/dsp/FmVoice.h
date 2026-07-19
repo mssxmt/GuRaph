@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include "AdEnvelope.h"
+#include "VoiceBase.h"
 namespace guraph {
 
 // 4-operator serial FM voice + tanh waveshaper: op3 -> op2 -> op1 -> carrier
@@ -30,13 +31,13 @@ namespace guraph {
 // synth params. prepare()/noteOn() are effectively non-RT (called from the
 // engine's block-boundary code, never mid-block) — see RhythmSeq's contract
 // comment for the wider threading model this shares.
-class FmVoice {
+class FmVoice : public VoiceBase {
 public:
     enum ParamId : uint32_t {
         kFmIndex, kRatio2, kRatio3, kDrive, kAmpDecay, kPitchAmt, kPitchDecay, kNumParams
     };
 
-    void prepare(double sampleRate) {
+    void prepare(double sampleRate) override {
         sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
         ampEnv_.prepare(sampleRate_);
         pitchEnv_.prepare(sampleRate_);
@@ -47,7 +48,7 @@ public:
     // Unknown paramIds are ignored, not asserted/thrown: plocks (Task 7) may
     // carry ids belonging to other engine slots once the shared uint32
     // paramId space gets offset per-voice, and this must never crash audio.
-    void setParam(uint32_t paramId, float value) {
+    void setParam(uint32_t paramId, float value) override {
         value = std::clamp(value, 0.0f, 1.0f);
         switch (paramId) {
             case kFmIndex:
@@ -71,7 +72,7 @@ public:
         }
     }
 
-    void noteOn(int note, float velocity) {
+    void noteOn(int note, float velocity) override {
         note = std::clamp(note, 0, 127);
         velocity_ = std::clamp(velocity, 0.0f, 1.0f);
         baseNoteHz_ = 440.0 * std::pow(2.0, (note - 69) / 12.0);
@@ -80,7 +81,7 @@ public:
         pitchEnv_.trigger();
     }
 
-    float process() {
+    float process() override {
         const float ampLevel = ampEnv_.process();
         // Pitch env is always drained (even when pitchAmtSemitones_ == 0) so
         // its internal stage machine stays consistent with ampEnv's timing.
@@ -118,7 +119,7 @@ public:
         return std::isfinite(shaped) ? shaped : 0.0f;
     }
 
-    bool isActive() const { return ampEnv_.isActive(); }
+    bool isActive() const override { return ampEnv_.isActive(); }
 
 private:
     static double wrap(double phase) {

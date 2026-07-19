@@ -73,14 +73,31 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - 設計 doc: `docs/plans/2026-07-19-guraph-phase2-task-c3a-fx-ui.md`
 - テスト: **101 ケース / 182457 assertions 全パス**（CanvasGeometry +2: 4ノード layout / FX hitTest / cycleFxType、既存99は不変）
 
+### ビジョン改訂 v2（汎用モジュラー音楽実験ソフト）
+- ユーザー指摘「オウテカはヒップホップの分解」→ v1 で Hip-hop 特化に過剰反応 → v2 で**「特定ジャンルに縛られず、様々なツール（シンセ AM/FM、サンプラー、フィルター、LFO/S&H、グラニュラー、グリッチ FX）を組み合わせて独自の音楽を作る汎用モジュラー」**に修正
+- **UI ビジョン = 彫刻/粘土メタファー**（Phase 3）: マテリアルを変形/引き伸ばし/潰し/回転/接着/削り出し、3D + 物理シミュ
+- ユーザー洞察: S&H LFO でスライス選択、LFO 同期ディレイで「ドン→ブー」
+- **C5（複数スロット+ポリメーター）revert**: techno 寄りで汎用モジュラーではない
+- 設計 doc: `docs/plans/2026-07-19-guraph-vision-revision.md`
+
+### Phase 2 Task C6a（AM シンセ + VoiceBase 抽象完了）
+- `Source/dsp/VoiceBase.h` 新設: 音源抽象基底（prepare/noteOn/process/isActive/setParam）。`FxBase` と対。Slot は `unique_ptr<VoiceBase>` で音源を持ち、タイプ選択で swap
+- `FmVoice` を VoiceBase 継承にリファクタ（virtual/override、**振る舞い不変**）
+- `Source/dsp/AmVoice.h` 新規: キャリア(サイン) × モジュレーター(サイン) AM。`carrier * (1-depth+depth*mod) * ampEnv * velocity`。params: kModRatio(0.5..8x)/kDepth(0..1, 0=純サイン/1=ring mod)/kAmpDecay
+- Engine: `enum VoiceType { Fm, Am }`、`setVoiceType(slot, type)`（non-RT）、`kMaxVoiceParams=16`（baseParams 汎用化）。`voice()`/`voice(int)` accessor を `VoiceBase&` に
+- **音源選択の土台**: C6b サンプラー / C8 グラニュラーも VoiceBase に乗る
+- 設計 doc: `docs/plans/2026-07-19-guraph-phase2-task-c6a-am-voice.md`
+- テスト: **108 ケース / 182573 assertions 全パス**（AmVoice 単体5 + Engine 統合2 追加、既存101は不変＝VoiceBase 化の回帰保証）
+
 ## 次にやること（優先度順）
 
-1. **C3b: FX UI の拡張 + lock-free queue 化** — (a) `setFx` を processBlock から message-thread + lock-free queue へ（standalone 簡易策の解消、VST3 前提）。(b) FX ノードの param を代表1つ → 複数（縦 drag で第2 param 等）。(c) RT param 変更時のスムージング（C2b 申し送り）。C3a の触り方を実用レベルへ
-2. **C2c: バス構造** — 設計 doc §2「4バス×2スロット」。slot→bus→master のハードワイヤード配線（動的パッチは C3c）。C2b の5種 FX がバス上でどう使われるかの実態が見えるタイミングで導入
-3. **C3c: パッチングモデル** — slot→FX bus→master 接続の動的変更・データ構造・UI状態。**Engine const& 化 / param FIFO はここで**（スロット毎パラメータ配信の実態が見えてから）。ノードサイズ追従等の UI 改善も
-4. **C4: mod マトリクス** — モジュレーター（LFO/S&H）→ パラメータ。Stutter の確率駆動（Dejavu 連動）もここ
-5. その他 Phase 2 項目（設計 doc §7）: Melody/Pulse シーケンサー（**Dejavu channel 1+ を使用**）、サンプラー/グラニュラー、グループ化ランダマイザー
-6. **Phase 3: オーガニズム UI**（ユーザー確認 C）: ノードの変形・回転・脈動の自由度向上、ジェスチャ種類の増加。Max/MSP 的「奇妙さ」はここで（セミモジュラー維持）
+1. **C6b: サンプラー（WAV/スライス/ピッチ/リバース/ジャグル）** — `SamplerVoice : VoiceBase`。Hip-hop 的ブレイク切り貼り + 汎用サンプリング
+2. **C7: LFO/S&H + mod マトリクス** — 汎用モジュレーター、任意 param へパッチ。S&H でスライス選択、LFO 同期ディレイで「ドン→ブー」（ユーザー洞察）
+3. **C8: グラニュラー** — 粒度分解（サンプラーと統合）
+4. **C9: 動的パッチング**（Max/MSP 的）— アーキテクチャ改革、セミモジュラー → 緩いモジュラー
+5. **C10: フィルター**（モーフ LP/BP/HP）+ 空間系（Reverb 等）
+6. C3b/C2c/C3c（FX UI 拡張 / バス構造 / パッチングモデル）: v2 では音源と mod を先に、これらは後回し
+7. **Phase 3: 彫刻 UI**（3D + 物理）— ビジョン v2 §7
 
 ## A4 で残した申し送り
 
@@ -120,6 +137,8 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - Phase 2 Task C2 設計: `docs/plans/2026-07-19-guraph-phase2-task-c2-fx.md`
 - Phase 2 Task C2b 設計: `docs/plans/2026-07-19-guraph-phase2-task-c2b-fx.md`
 - Phase 2 Task C3a 設計: `docs/plans/2026-07-19-guraph-phase2-task-c3a-fx-ui.md`
+- ビジョン改訂 v2: `docs/plans/2026-07-19-guraph-vision-revision.md`
+- Phase 2 Task C6a 設計: `docs/plans/2026-07-19-guraph-phase2-task-c6a-am-voice.md`
 - Phase 1 実装計画: `docs/plans/2026-07-18-guraph-phase1-implementation.md`
 - 実装済み（Phase 1 + Phase 2-A/B/A6/C1/C2）: `Source/core/{Rng,Dejavu,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice,Fx}.h`, `Source/engine/Engine.h`, `Source/ui/{CanvasGeometry.h,CanvasView.{h,cpp}}`, `Source/Plugin{Processor,Editor}.{h,cpp}`
 - テスト: `Source/core/tests/`(CMakeLists 集約), `Source/seq/tests/`, `Source/dsp/tests/`, `Source/engine/tests/`
