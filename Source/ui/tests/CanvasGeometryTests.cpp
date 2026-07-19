@@ -3,18 +3,37 @@
 #include "Source/ui/CanvasGeometry.h"
 using namespace guraph::canvas;
 
-TEST_CASE("layoutFor places three nodes left/centre/right, vertically centred") {
+TEST_CASE("layoutFor places four nodes left→right, vertically centred") {
     const Rect bounds{ 0.0f, 0.0f, 900.0f, 600.0f };
     const Layout l = layoutFor(bounds);
-    // SEQ flush to the left margin, OUT flush to the right, FM at the midpoint.
+    // SEQ flush left, OUT flush right.
     REQUIRE(l.seq.x == 0.0f + kNodeMarginX);
     REQUIRE(l.out.x == bounds.x + bounds.w - kNodeMarginX - kNodeSize);
-    REQUIRE(l.fm.centre().x == bounds.centre().x);
-    // All three share the vertical centre and the fixed node size.
-    REQUIRE(l.seq.centre().y == bounds.centre().y);
-    REQUIRE(l.fm.centre().y  == bounds.centre().y);
-    REQUIRE(l.out.centre().y == bounds.centre().y);
-    REQUIRE(l.seq.w == kNodeSize); REQUIRE(l.seq.h == kNodeSize);
+    // FM and FX evenly spaced at 1/3 and 2/3 of the centre-to-centre span.
+    const float seqC = l.seq.centre().x;
+    const float outC = l.out.centre().x;
+    const float span = outC - seqC;
+    REQUIRE(l.fm.centre().x == seqC + span * (1.0f / 3.0f));
+    REQUIRE(l.fx.centre().x == seqC + span * (2.0f / 3.0f));
+    // All four share the vertical centre and the fixed node size.
+    for (const Rect* r : { &l.seq, &l.fm, &l.fx, &l.out }) {
+        REQUIRE(r->centre().y == bounds.centre().y);
+        REQUIRE(r->w == kNodeSize); REQUIRE(r->h == kNodeSize);
+    }
+}
+
+TEST_CASE("hitTest splits FX into core (type cycle) and ring (param)") {
+    const Layout l = layoutFor({ 0.0f, 0.0f, 900.0f, 600.0f });
+    const Vec2 c = l.fx.centre();
+    REQUIRE(hitTest(l, c) == Target::fxCore);          // dead centre
+    const Vec2 ring{ c.x + l.fx.w * 0.45f, c.y };      // near the edge
+    REQUIRE(hitTest(l, ring) == Target::fxRing);
+}
+
+TEST_CASE("cycleFxType wraps through None → … → Stutter → None") {
+    REQUIRE(cycleFxType(0) == 1);
+    REQUIRE(cycleFxType(kNumFxTypes - 1) == 0);        // last -> None (wrap)
+    REQUIRE(cycleFxType(99) == (99 + 1) % kNumFxTypes);  // modulo for out-of-range
 }
 
 TEST_CASE("hitTest returns none outside every node") {

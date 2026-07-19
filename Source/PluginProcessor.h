@@ -57,6 +57,8 @@ public:
     std::atomic<float> fmIndexValue    { 0.5f };
     std::atomic<float> driveValue      { 0.0f };
     std::atomic<float> dejavuProbValue { 0.0f };   // Task B: Dejavu channel-0 probability (SEQ ring gesture)
+    std::atomic<int>   fxTypeValue  { 0 };     // C3a: 0=None,1=Bitcrush,2=Delay,3=Comb,4=RingMod,5=Stutter (FX core click cycle)
+    std::atomic<float> fxParamValue { 0.5f };  // C3a: representative param (FX ring drag)
     std::atomic<float> outputRms       { 0.0f };
 
 private:
@@ -70,6 +72,12 @@ private:
     // Reused across blocks; resized once in prepareToPlay (never in
     // processBlock) so no allocation touches the audio thread.
     std::vector<float> monoBuffer_;
+
+    // C3a: detect FX type/param changes between blocks. C3a routes setFx
+    // through processBlock (Standalone-acceptable alloc); C3b will replace
+    // this with a lock-free queue + message-thread handoff.
+    int   lastFxType_  = 0;
+    float lastFxParam_ = -1.0f;   // sentinel: never matches a real [0,1] value -> forces first apply
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(GuRaphAudioProcessor)
 };

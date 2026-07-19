@@ -44,9 +44,11 @@ void CanvasView::paint(juce::Graphics& g)
     g.setColour(juce::Colour::fromFloatRGBA(b, b, b, 1.0f));
     const auto s = toJuce(layout_.seq).getCentre();
     const auto f = toJuce(layout_.fm).getCentre();
+    const auto x = toJuce(layout_.fx).getCentre();
     const auto o = toJuce(layout_.out).getCentre();
     g.drawLine({ s, f }, 1.0f);
-    g.drawLine({ f, o }, 1.0f);
+    g.drawLine({ f, x }, 1.0f);
+    g.drawLine({ x, o }, 1.0f);
 
     g.setColour(juce::Colours::white);
 
@@ -55,6 +57,7 @@ void CanvasView::paint(juce::Graphics& g)
     // (design §5 — the canvas itself is the only feedback channel).
     const float seqStroke = (drag_ == Target::seqRing) ? kDragStrokeActive : kDragStrokeIdle;
     const float fmStroke  = (drag_ == Target::fmCore || drag_ == Target::fmRing) ? kDragStrokeActive : kDragStrokeIdle;
+    const float fxStroke  = (drag_ == Target::fxCore || drag_ == Target::fxRing) ? kDragStrokeActive : kDragStrokeIdle;
     const float outStroke = (drag_ == Target::outVertical) ? kDragStrokeActive : kDragStrokeIdle;
 
     // SEQ — rotating wireframe triangle, ringed by a dejavu-probability arc.
@@ -111,6 +114,38 @@ void CanvasView::paint(juce::Graphics& g)
         g.strokePath(p, juce::PathStrokeType(fmStroke));
     }
 
+    // FX — wireframe diamond; ring shows the representative-param amount as
+    // an arc (same cue pattern as SEQ's dejavu). The diamond reads distinct
+    // from the SEQ triangle / FM hexagon / OUT circles. Core click cycles
+    // FX type; ring drag sweeps the representative param.
+    {
+        const auto c = toJuce(layout_.fx).getCentre();
+        const float r = layout_.fx.w * 0.5f;
+
+        const float fxParam = processor_.fxParamValue.load(std::memory_order_relaxed);
+        const float ringR = r * 1.18f;
+        g.setColour(juce::Colour::fromFloatRGBA(0.22f, 0.22f, 0.22f, 1.0f));   // faint base ring
+        g.drawEllipse(c.x - ringR, c.y - ringR, ringR * 2.0f, ringR * 2.0f, 1.0f);
+        if (fxParam > 0.001f)
+        {
+            const float start = -juce::MathConstants<float>::pi / 2.0f;             // 12 o'clock
+            const float end   = start + fxParam * juce::MathConstants<float>::twoPi;
+            juce::Path arc;
+            arc.addCentredArc(c.x, c.y, ringR, ringR, 0.0f, start, end, false);
+            g.setColour(juce::Colours::white);
+            g.strokePath(arc, juce::PathStrokeType(2.0f));
+        }
+
+        juce::Path p;
+        p.startNewSubPath(c.x, c.y - r);
+        p.lineTo(c.x + r, c.y);
+        p.lineTo(c.x, c.y + r);
+        p.lineTo(c.x - r, c.y);
+        p.closeSubPath();
+        g.setColour(juce::Colours::white);
+        g.strokePath(p, juce::PathStrokeType(fxStroke));
+    }
+
     // OUT — three concentric circles.
     {
         const auto c = toJuce(layout_.out).getCentre();
@@ -149,6 +184,16 @@ void CanvasView::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
+    // fxCore is a discrete click (cycle FX type), not a drag — same pattern
+    // as seqCore. The audio thread picks up the new index and calls setFx.
+    if (t == Target::fxCore)
+    {
+        const int cur = processor_.fxTypeValue.load(std::memory_order_relaxed);
+        processor_.fxTypeValue.store(cycleFxType(cur), std::memory_order_relaxed);
+        drag_ = Target::none;
+        return;
+    }
+
     // Angular targets capture the start angle + current value so the drag
     // applies a seam-wrapped delta rather than an absolute mapping.
     if (t == Target::fmRing)
@@ -160,6 +205,11 @@ void CanvasView::mouseDown(const juce::MouseEvent& e)
     {
         dragStartAngle_  = angleAt(layout_.seq, pos);
         valueAtDragStart_ = processor_.dejavuProbValue.load(std::memory_order_relaxed);
+    }
+    else if (t == Target::fxRing)
+    {
+        dragStartAngle_  = angleAt(layout_.fx, pos);
+        valueAtDragStart_ = processor_.fxParamValue.load(std::memory_order_relaxed);
     }
 
     drag_ = t;
@@ -195,7 +245,14 @@ void CanvasView::applyDrag(juce::Point<float> p)
         }
         case Target::none:
         case Target::seqCore:
+        case Target::fxCore:
             break;
+        case Target::fxRing: {
+            const float ang = angleAt(layout_.fx, pos);
+            const float v = angularDelta(dragStartAngle_, ang, valueAtDragStart_);
+            processor_.fxParamValue.store(v, std::memory_order_relaxed);
+            break;
+        }
     }
 }
 

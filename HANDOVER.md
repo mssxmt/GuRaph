@@ -63,12 +63,24 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - テスト: **99 ケース / 182444 assertions 全パス**（C2b で19追加: 単体14 + Engine 統合5、既存80は変更なし）
 - **申し送り**: RT param 変更時のクリック（Delay/Comb の readIdx ジャンプ、Comb/Stutter の L 変更）は C3 でスムージング
 
+### Phase 2 Task C3a（FX ノード UI 完了 — 触れるようになった）
+- CanvasGeometry に FX ノード追加: `Layout.fx`、`layoutFor` 4ノード等間隔（SEQ-FM-FX-OUT）、`Target::fxCore/fxRing`、`hitTest` core/ring 分離（`kFxCoreRatio=0.5`）、`cycleFxType`/`kNumFxTypes=6`
+- CanvasView: FX ノードはワイヤーフレーム菱形（SEQ三角/FM六角/OUT円と**形で区別**）+ 外周 param arc（SEQ の dejavu 弧と同パターン）。接続線 `seq-fm-fx-out`。`fxCore` クリック=種サイクル、`fxRing` 回転=代表 param
+- PluginProcessor: `atomic<int> fxTypeValue` / `atomic<float> fxParamValue` 追加、`prepareToPlay`/`processBlock` で `setFx`/`setFxParam` へブリッジ（`lastFxType_`/`lastFxParam_` で変更検知）
+- **代表 param + 固定 param**: ring 1軸で各 FX を試せる（Bitcrush=kBits / Delay=kMix / Comb=kFeedback / RingMod=kDepth / Stutter=kInterval）。固定 param は中間値で audible ベースライン（Delay の time=1sample/fb=0 退化を防止）
+- **standalone 簡易策**: `setFx`（make_unique）を processBlock で呼ぶ（型変更検知時のみ、低頻度）。C3b で lock-free queue + message-thread handoff に置換。VST3 検証時に厳格化
+- **ユーザー確認（C 選択）**: Max/MSP 的完全動的グラフは設計 doc §2 で却下維持。UI/ジェスチャの奇妙さは Phase 3「オーガニズム」で強化
+- 設計 doc: `docs/plans/2026-07-19-guraph-phase2-task-c3a-fx-ui.md`
+- テスト: **101 ケース / 182457 assertions 全パス**（CanvasGeometry +2: 4ノード layout / FX hitTest / cycleFxType、既存99は不変）
+
 ## 次にやること（優先度順）
 
-1. **C2c: バス構造** — 設計 doc §2「4バス×2スロット」。slot→bus→master のハードワイヤード配線（動的パッチは C3）。C2b で揃った4種 FX がバス上でどう使われるかの実態が見えるタイミングで導入
-2. **C3: パッチングモデル** — slot→FX bus→master 接続の動的変更・データ構造・UI状態。**Engine const& 化 / param FIFO はここで**（スロット毎パラメータ配信の実態が見えてから — A2 で推測導入を避けた所以）。ノードサイズ追従等の UI 改善も C3 のパッチング UI と合わせて。**RT param 変更時のスムージング（C2b 申し送り）もここで**
-3. **C4: mod マトリクス** — モジュレーター（LFO/S&H）→ パラメータ
-4. その他 Phase 2 項目（設計 doc §7）: Melody/Pulse シーケンサー（**Dejavu channel 1+ を使用**）、サンプラー/グラニュラー、グループ化ランダマイザー
+1. **C3b: FX UI の拡張 + lock-free queue 化** — (a) `setFx` を processBlock から message-thread + lock-free queue へ（standalone 簡易策の解消、VST3 前提）。(b) FX ノードの param を代表1つ → 複数（縦 drag で第2 param 等）。(c) RT param 変更時のスムージング（C2b 申し送り）。C3a の触り方を実用レベルへ
+2. **C2c: バス構造** — 設計 doc §2「4バス×2スロット」。slot→bus→master のハードワイヤード配線（動的パッチは C3c）。C2b の5種 FX がバス上でどう使われるかの実態が見えるタイミングで導入
+3. **C3c: パッチングモデル** — slot→FX bus→master 接続の動的変更・データ構造・UI状態。**Engine const& 化 / param FIFO はここで**（スロット毎パラメータ配信の実態が見えてから）。ノードサイズ追従等の UI 改善も
+4. **C4: mod マトリクス** — モジュレーター（LFO/S&H）→ パラメータ。Stutter の確率駆動（Dejavu 連動）もここ
+5. その他 Phase 2 項目（設計 doc §7）: Melody/Pulse シーケンサー（**Dejavu channel 1+ を使用**）、サンプラー/グラニュラー、グループ化ランダマイザー
+6. **Phase 3: オーガニズム UI**（ユーザー確認 C）: ノードの変形・回転・脈動の自由度向上、ジェスチャ種類の増加。Max/MSP 的「奇妙さ」はここで（セミモジュラー維持）
 
 ## A4 で残した申し送り
 
@@ -107,6 +119,7 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - Phase 2 Task C1 設計: `docs/plans/2026-07-18-guraph-phase2-task-c1-slots.md`
 - Phase 2 Task C2 設計: `docs/plans/2026-07-19-guraph-phase2-task-c2-fx.md`
 - Phase 2 Task C2b 設計: `docs/plans/2026-07-19-guraph-phase2-task-c2b-fx.md`
+- Phase 2 Task C3a 設計: `docs/plans/2026-07-19-guraph-phase2-task-c3a-fx-ui.md`
 - Phase 1 実装計画: `docs/plans/2026-07-18-guraph-phase1-implementation.md`
 - 実装済み（Phase 1 + Phase 2-A/B/A6/C1/C2）: `Source/core/{Rng,Dejavu,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice,Fx}.h`, `Source/engine/Engine.h`, `Source/ui/{CanvasGeometry.h,CanvasView.{h,cpp}}`, `Source/Plugin{Processor,Editor}.{h,cpp}`
 - テスト: `Source/core/tests/`(CMakeLists 集約), `Source/seq/tests/`, `Source/dsp/tests/`, `Source/engine/tests/`
