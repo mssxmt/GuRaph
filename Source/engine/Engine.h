@@ -305,6 +305,14 @@ private:
         }
 
         float renderSample(int i) {
+            // C8-2: count down a pending noteOff from a previous note first,
+            // so it lands before today's noteOn (if any) at the same offset.
+            // duration=0 left this at -1 (or 0 which the guard skips), so AD
+            // one-shots never trigger a noteOff.
+            if (noteOffSamplesLeft_ > 0 && --noteOffSamplesLeft_ == 0) {
+                voice->noteOff();
+                noteOffSamplesLeft_ = -1;
+            }
             // Apply events carried over from the previous block at the very
             // first sample of this one — they conceptually fire at offset 0
             // here. A separate queue (not events[]) because their beat
@@ -345,6 +353,10 @@ private:
                     reverted[revertedCount++] = id;
             }
             voice->noteOn(e.note, e.velocity);
+            // C8-2: arm a noteOff after `duration` samples. duration=0 means
+            // no noteOff (pre-C8 AD behaviour). The counter is decremented in
+            // renderSample and survives block boundaries (member state).
+            noteOffSamplesLeft_ = e.duration;
         }
 
         RhythmSeq seq;
@@ -357,6 +369,8 @@ private:
         int cursor = 0;
         std::array<NoteEvent, kCarryOverMax> carry{};
         int carryCount = 0;
+
+        int noteOffSamplesLeft_ = -1;   // C8-2: samples until noteOff; -1 = none pending
 
         std::array<float, kMaxVoiceParams> baseParams{};
         std::array<uint32_t, kMaxRevertedPerEvent> reverted{};

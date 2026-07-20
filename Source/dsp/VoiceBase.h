@@ -20,6 +20,7 @@ public:
     virtual ~VoiceBase() = default;
     virtual void prepare(double sampleRate) = 0;
     virtual void noteOn(int note, float velocity) = 0;
+    virtual void noteOff() = 0;         // C8-2: begin release (no-op for pure AD voices)
     virtual float process() = 0;        // returns 1 sample
     virtual bool isActive() const = 0;
     virtual void setParam(uint32_t id, float v) = 0;

@@ -112,6 +112,15 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - テスト: **122 ケース / 183282 assertions 全パス**（Modulator 単体5 + Engine 統合2 追加、既存115は不変）
 - **次に C8（エンベロープ見直し）が最優先**: 現状 AD でブツブツ、mod は ADSR 後に本領発揮
 
+### Phase 2 Task C8（ADSR + noteOff 基盤完了）
+- AdEnvelope を ADSR に拡張: Stage に Sustain/Release 追加。`setAdsrTimes(attack, decay, release)`、`setSustainLevel`、`release()`。**sustainLevel=0（デフォルト）で AD 互換**（既存テスト維持）
+- NoteEvent に `duration`、VoiceBase に `noteOff`、各音源（FmVoice/AmVoice/SamplerVoice）で `noteOff()` → `ampEnv_.release()`
+- Engine の Slot で noteOff をスケジュール: `noteOffSamplesLeft_` カウンタ（applyEvent で duration 設定、renderSample で減算、0 で noteOff）。block 境界を跨いで継続
+- 各音源に `kAmpSustain`/`kAmpRelease` param 追加（C8-3）
+- **ユーザー指摘「エンベロープがないからブツブツ」への第一歩**: 持続音（sustain>0 + duration>0）が可能に。ただし**音源内蔵で柔軟でない** → C9 で独立 Envelope modulator へ
+- 設計 doc: `docs/plans/2026-07-20-guraph-phase2-task-c8-adsr.md`
+- テスト: **122 ケース / 183282 assertions 全パス**（sustainLevel=0 で AD 互換、既存テスト維持）
+
 ## 次にやること（優先度順）
 
 1. **C8: エンベロープ見直し（ADSR + noteOff）** — 【最優先】現状 AD で全音源がブツブツ（ユーザー指摘）。ADSR（サステイン+リリース）+ NoteEvent に duration + noteOff + サンプラーループ。音が伸びて初めて mod/FX/音源差が活きる
@@ -164,6 +173,7 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - Phase 2 Task C6a 設計: `docs/plans/2026-07-19-guraph-phase2-task-c6a-am-voice.md`
 - Phase 2 Task C6b 設計: `docs/plans/2026-07-19-guraph-phase2-task-c6b-sampler.md`
 - Phase 2 Task C7 設計: `docs/plans/2026-07-19-guraph-phase2-task-c7-mod-matrix.md`
+- Phase 2 Task C8 設計: `docs/plans/2026-07-20-guraph-phase2-task-c8-adsr.md`
 - Phase 1 実装計画: `docs/plans/2026-07-18-guraph-phase1-implementation.md`
 - 実装済み（Phase 1 + Phase 2-A/B/A6/C1/C2）: `Source/core/{Rng,Dejavu,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice,Fx}.h`, `Source/engine/Engine.h`, `Source/ui/{CanvasGeometry.h,CanvasView.{h,cpp}}`, `Source/Plugin{Processor,Editor}.{h,cpp}`
 - テスト: `Source/core/tests/`(CMakeLists 集約), `Source/seq/tests/`, `Source/dsp/tests/`, `Source/engine/tests/`

@@ -36,10 +36,11 @@ public:
     RhythmSeq& operator=(const RhythmSeq&) = delete;
 
     void setLength(int n) { length_ = std::clamp(n, 1, kMaxSteps); }
-    void setStep(int i, bool active, float prob, int note, float vel) {
+    void setStep(int i, bool active, float prob, int note, float vel, int duration = 0) {
         if (i < 0 || i >= kMaxSteps) return;
         steps_[i].active = active; steps_[i].prob = prob;
         steps_[i].note = note; steps_[i].vel = vel;
+        steps_[i].duration = duration;   // C8-2: samples to noteOff (0 = AD one-shot)
     }
     void setPlock(int i, uint32_t paramId, float value) {
         if (i < 0 || i >= kMaxSteps) return;
@@ -70,6 +71,7 @@ public:
             NoteEvent e;
             e.sampleOffset = t.beatToSampleOffset(r, beat);
             e.note = st.note; e.velocity = st.vel;
+            e.duration = st.duration;   // C8-2: noteOff timing
             e.plocks = st.plocks; e.plockCount = st.plockCount;
             emit(e);
         }
@@ -79,6 +81,7 @@ private:
         bool active = false; float prob = 1.0f;
         int note = 36;   // drum-oriented default (kick); intentionally differs from NoteEvent's 60
         float vel = 1.0f;
+        int duration = 0;   // C8-2: samples to noteOff (0 = AD one-shot)
         std::array<ParamLock, 4> plocks{}; int plockCount = 0;
     };
     std::array<Step, kMaxSteps> steps_{};

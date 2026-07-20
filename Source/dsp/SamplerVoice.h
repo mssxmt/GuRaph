@@ -23,7 +23,7 @@ namespace guraph {
 // high pitch is acceptable for the lo-fi break-splicing aesthetic (D6).
 class SamplerVoice : public VoiceBase {
 public:
-    enum Param : uint32_t { kPitchShift = 0, kReverse = 1, kAmpDecay = 2, kSliceSelect = 3 };
+    enum Param : uint32_t { kPitchShift = 0, kReverse = 1, kAmpDecay = 2, kSliceSelect = 3, kAmpSustain = 4, kAmpRelease = 5 };
 
     // Borrow the sample buffer. Caller must keep `data` alive while this
     // voice renders. originalSampleRate is the buffer's source rate (for
@@ -39,7 +39,7 @@ public:
     void prepare(double sampleRate) override {
         sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
         ampEnv_.prepare(sampleRate_);
-        ampEnv_.setTimes(kFixedAttackSec, ampDecaySec_);
+        ampEnv_.setAdsrTimes(kFixedAttackSec, ampDecaySec_, ampReleaseSec_);
         pos_ = 0.0;
         playing_ = false;
         sliceSelect_ = -1.0f;   // defer to note%n until mod (C7) fills it
@@ -52,7 +52,12 @@ public:
             case kReverse:    reverse_ = v >= 0.5f; break;
             case kAmpDecay:
                 ampDecaySec_ = kAmpDecayMin * std::pow(kAmpDecayMax / kAmpDecayMin, v);
-                ampEnv_.setTimes(kFixedAttackSec, ampDecaySec_);
+                ampEnv_.setAdsrTimes(kFixedAttackSec, ampDecaySec_, ampReleaseSec_);
+                break;
+            case kAmpSustain: ampEnv_.setSustainLevel(v); break;
+            case kAmpRelease:
+                ampReleaseSec_ = kAmpReleaseMin * std::pow(kAmpReleaseMax / kAmpReleaseMin, v);
+                ampEnv_.setAdsrTimes(kFixedAttackSec, ampDecaySec_, ampReleaseSec_);
                 break;
             case kSliceSelect: sliceSelect_ = v; break;   // 0..1 -> slice index
             default: break;
@@ -87,6 +92,10 @@ public:
         playing_ = true;
         ampEnv_.trigger();
     }
+
+    // C8-2: release the amp envelope; the read head keeps its position so a
+    // subsequent noteOn resumes naturally. No-op at default (sustain=0).
+    void noteOff() override { ampEnv_.release(); }
 
     float process() override {
         if (!playing_ || !buffer_ || length_ <= 0) return 0.0f;
@@ -123,6 +132,7 @@ public:
 private:
     static constexpr float kFixedAttackSec = 0.0005f;
     static constexpr float kAmpDecayMin = 0.02f, kAmpDecayMax = 4.0f;
+    static constexpr float kAmpReleaseMin = 0.005f, kAmpReleaseMax = 2.0f;
 
     const float* buffer_ = nullptr;
     int length_ = 0;
@@ -140,6 +150,7 @@ private:
     float pitchShiftSemitones_ = 0.0f;
     bool reverse_ = false;
     float ampDecaySec_ = kAmpDecayMin;
+    float ampReleaseSec_ = kAmpReleaseMin;
     float velocity_ = 1.0f;
     float sliceSelect_ = -1.0f;   // C7: S&H-driven slice; -1 defers to note%n
     AdEnvelope ampEnv_;

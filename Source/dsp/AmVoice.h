@@ -17,12 +17,12 @@ namespace guraph {
 // from depth/ratio, not pitch sweeps.
 class AmVoice : public VoiceBase {
 public:
-    enum Param : uint32_t { kModRatio = 0, kDepth = 1, kAmpDecay = 2 };
+    enum Param : uint32_t { kModRatio = 0, kDepth = 1, kAmpDecay = 2, kAmpSustain = 3, kAmpRelease = 4 };
 
     void prepare(double sampleRate) override {
         sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
         ampEnv_.prepare(sampleRate_);
-        ampEnv_.setTimes(kFixedAttackSec, ampDecaySec_);
+        ampEnv_.setAdsrTimes(kFixedAttackSec, ampDecaySec_, ampReleaseSec_);
     }
 
     void setParam(uint32_t id, float v) override {
@@ -32,7 +32,12 @@ public:
             case kDepth:    depth_ = v; break;
             case kAmpDecay:
                 ampDecaySec_ = kAmpDecayMin * std::pow(kAmpDecayMax / kAmpDecayMin, v);
-                ampEnv_.setTimes(kFixedAttackSec, ampDecaySec_);
+                ampEnv_.setAdsrTimes(kFixedAttackSec, ampDecaySec_, ampReleaseSec_);
+                break;
+            case kAmpSustain: ampEnv_.setSustainLevel(v); break;
+            case kAmpRelease:
+                ampReleaseSec_ = kAmpReleaseMin * std::pow(kAmpReleaseMax / kAmpReleaseMin, v);
+                ampEnv_.setAdsrTimes(kFixedAttackSec, ampDecaySec_, ampReleaseSec_);
                 break;
             default: break;
         }
@@ -45,6 +50,9 @@ public:
         carPhase_ = modPhase_ = 0.0;
         ampEnv_.trigger();
     }
+
+    // C8-2: release the amp envelope. No-op at default (sustain=0) settings.
+    void noteOff() override { ampEnv_.release(); }
 
     float process() override {
         const float amp = ampEnv_.process();
@@ -74,6 +82,7 @@ private:
     static constexpr float kFixedAttackSec = 0.0005f;
     static constexpr float kRatioMin = 0.5f, kRatioMax = 8.0f;
     static constexpr float kAmpDecayMin = 0.02f, kAmpDecayMax = 2.0f;
+    static constexpr float kAmpReleaseMin = 0.005f, kAmpReleaseMax = 2.0f;
 
     double sampleRate_ = 48000.0;
     double baseNoteHz_ = 440.0;
@@ -81,6 +90,7 @@ private:
     float modRatio_ = 1.0f;
     float depth_ = 0.0f;
     float ampDecaySec_ = kAmpDecayMin;
+    float ampReleaseSec_ = kAmpReleaseMin;
     float velocity_ = 1.0f;
     AdEnvelope ampEnv_;
 };

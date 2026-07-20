@@ -34,14 +34,15 @@ namespace guraph {
 class FmVoice : public VoiceBase {
 public:
     enum ParamId : uint32_t {
-        kFmIndex, kRatio2, kRatio3, kDrive, kAmpDecay, kPitchAmt, kPitchDecay, kNumParams
+        kFmIndex, kRatio2, kRatio3, kDrive, kAmpDecay, kPitchAmt, kPitchDecay,
+        kAmpSustain, kAmpRelease, kNumParams
     };
 
     void prepare(double sampleRate) override {
         sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
         ampEnv_.prepare(sampleRate_);
         pitchEnv_.prepare(sampleRate_);
-        ampEnv_.setTimes(kFixedAttackSec, ampDecaySec_);
+        ampEnv_.setAdsrTimes(kFixedAttackSec, ampDecaySec_, ampReleaseSec_);
         pitchEnv_.setTimes(kFixedAttackSec, pitchDecaySec_);
     }
 
@@ -61,7 +62,12 @@ public:
             case kDrive:  drive_ = value; break;
             case kAmpDecay:
                 ampDecaySec_ = kAmpDecayMin * std::pow(kAmpDecayMax / kAmpDecayMin, value);
-                ampEnv_.setTimes(kFixedAttackSec, ampDecaySec_);
+                ampEnv_.setAdsrTimes(kFixedAttackSec, ampDecaySec_, ampReleaseSec_);
+                break;
+            case kAmpSustain: ampEnv_.setSustainLevel(value); break;
+            case kAmpRelease:
+                ampReleaseSec_ = kAmpReleaseMin * std::pow(kAmpReleaseMax / kAmpReleaseMin, value);
+                ampEnv_.setAdsrTimes(kFixedAttackSec, ampDecaySec_, ampReleaseSec_);
                 break;
             case kPitchAmt: pitchAmtSemitones_ = value * kMaxPitchSemitones; break;
             case kPitchDecay:
@@ -80,6 +86,11 @@ public:
         ampEnv_.trigger();
         pitchEnv_.trigger();
     }
+
+    // C8-2: release both envelopes. With sustainLevel=0 (FmVoice's default)
+    // the envelopes already head to Idle, so this is a no-op until a caller
+    // raises sustain; pitchEnv_.release() is harmless for the same reason.
+    void noteOff() override { ampEnv_.release(); pitchEnv_.release(); }
 
     float process() override {
         const float ampLevel = ampEnv_.process();
@@ -133,6 +144,7 @@ private:
     static constexpr float kMaxFmIndexRad = 10.0f;
     static constexpr float kRatioMin = 0.5f, kRatioMax = 8.0f;
     static constexpr float kAmpDecayMin = 0.02f, kAmpDecayMax = 2.0f;
+    static constexpr float kAmpReleaseMin = 0.005f, kAmpReleaseMax = 2.0f;
     static constexpr float kPitchDecayMin = 0.005f, kPitchDecayMax = 0.5f;
     static constexpr float kMaxPitchSemitones = 48.0f;
 
@@ -144,6 +156,7 @@ private:
     float ratio2_ = kRatioMin, ratio3_ = kRatioMin;
     float drive_ = 0.0f;
     float ampDecaySec_ = kAmpDecayMin;
+    float ampReleaseSec_ = kAmpReleaseMin;   // C8-3: sustain>0 turns this into a real release stage
     float pitchAmtSemitones_ = 0.0f;
     float pitchDecaySec_ = kPitchDecayMin;
     float velocity_ = 1.0f;
