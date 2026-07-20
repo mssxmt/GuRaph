@@ -150,6 +150,17 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - **TODO**: カメラ操作（ズーム/パン）追加
 - テスト: **122 ケース**（guraph_tests 影響なし）
 
+### Phase 3-3a（Engine 動的モジュール管理完了）
+- `slots_`/`modulators_`/`fxChain_` を `std::array` → `std::vector` に。動的 add/remove
+- `addSlot(VoiceType)`/`removeSlot(int)`、`addModulator()`/`removeModulator(int)`、`addFx(FxType)`/`removeFx(int)` API
+- `numSlots()`/`numModulators()`/`numFx()` を `vector.size()`
+- `kNumSlots`/`kNumMods`/`kNumFxSlots` 廃止 → `kInitialSlots=8`/`kInitialMods=4`（ctor で初期 push、既存テスト互換）
+- `setFx(slot, type)` は `slot >= size` なら `resize` で拡張
+- **既存テスト 122 全パス**（vector 化の回帰なし）、PluginProcessor も動作
+- **削除でインデックスずれ**（簡易許容）: 3-3c で id ベースに
+- 設計 doc: `docs/plans/2026-07-20-guraph-phase3-3-palette-dnd.md`
+- 次は **Phase 3-3b パレット UI + DnD + 削除（引き剥がす）**
+
 ## 次にやること（優先度順）
 
 1. **Phase 3-2: 軟体物理**（塊をドラッグ/ピンチで変形 → param 操作）。3D メッシュの質点-バネ or PBD。変形量 → FM index / depth / cutoff 等
@@ -202,6 +213,7 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - Phase 2 Task C7 設計: `docs/plans/2026-07-19-guraph-phase2-task-c7-mod-matrix.md`
 - Phase 2 Task C8 設計: `docs/plans/2026-07-20-guraph-phase2-task-c8-adsr.md`
 - Phase 3 設計: `docs/plans/2026-07-20-guraph-phase3-sculpt-ui.md`
+- Phase 3-3 設計: `docs/plans/2026-07-20-guraph-phase3-3-palette-dnd.md`
 - Phase 1 実装計画: `docs/plans/2026-07-18-guraph-phase1-implementation.md`
 - 実装済み（Phase 1 + Phase 2-A/B/A6/C1/C2）: `Source/core/{Rng,Dejavu,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice,Fx}.h`, `Source/engine/Engine.h`, `Source/ui/{CanvasGeometry.h,CanvasView.{h,cpp}}`, `Source/Plugin{Processor,Editor}.{h,cpp}`
 - テスト: `Source/core/tests/`(CMakeLists 集約), `Source/seq/tests/`, `Source/dsp/tests/`, `Source/engine/tests/`
