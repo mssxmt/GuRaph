@@ -140,6 +140,16 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - **ユーザー確認: 3D 空間で塊が見える / ドラッグで視点回転 / 音で脈動、全 OK**
 - テスト: **122 ケース**（guraph_tests 影響なし、SculptView は UI 層）
 
+### Phase 3-2（軟体物理 — 塊をこねて param 操作完了）
+- `SculptView` に質点-バネ軟体物理: ICO 球の頂点が `Mass`（pos/vel）、エッジがバネ。`physicsStep`（Hooke 復元力 + ダンピング + ドラッグ力）。VBO を毎フレーム動的更新（`GL_DYNAMIC_DRAW` + `glBufferSubData`）
+- **左ドラッグ = こねる**: ドラッグ力（bipolar factor `pos.x` で剛体移動を相殺、純粋なせん断変形）+ **FM index マッピング**（ドラッグ位置 → 音色）。**右ドラッグ = orbit**。離すと バネで戻る
+- **dragFx_/dragFy_ atomic**: message thread（mouseDrag）/ render thread（physicsStep）の data race 解消
+- カメラ: view z -6、scale 1.0（塊が画面内に収まる）
+- **バグ修正履歴**: 全質点同じ力 → 剛体移動で変形しない → 位置スケール（せん断）。0.5+0.5*pos.x → 全体移動残る → bipolar（pos.x）で相殺
+- **ユーザー確認: 変形する、戻る、画面外に出ない、良さそう**
+- **TODO**: カメラ操作（ズーム/パン）追加
+- テスト: **122 ケース**（guraph_tests 影響なし）
+
 ## 次にやること（優先度順）
 
 1. **Phase 3-2: 軟体物理**（塊をドラッグ/ピンチで変形 → param 操作）。3D メッシュの質点-バネ or PBD。変形量 → FM index / depth / cutoff 等
