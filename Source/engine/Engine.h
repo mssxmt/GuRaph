@@ -215,8 +215,15 @@ public:
             --modUpdateCounter_;
 
             float sum = 0.0f;
-            for (auto& s : slots_)
-                if (s->active) sum += s->gain * s->renderSample(i);
+            for (auto& s : slots_) {
+                if (!s->active) continue;
+                const float sample = s->renderSample(i);
+                // C9: drive Envelope modulators from note on/off edges so a
+                // single Envelope can shape any param (amp/pitch/FM/cutoff…).
+                if (s->consumeNoteOn())  for (auto& m : modulators_) m->trigger();
+                if (s->consumeNoteOff()) for (auto& m : modulators_) m->release();
+                sum += s->gain * sample;
+            }
             mono[i] = sum;
         }
 
@@ -241,7 +248,11 @@ public:
         for (const auto& r : modRoutes_) {
             if (r.sourceId < 0 || r.sourceId >= kNumMods) continue;
             const float modOut = modulators_[r.sourceId]->lastOutput();
-            const float delta  = r.amount * (modOut - 0.5f) * 2.0f;  // bipolar [-amount, +amount]
+            const bool  uni    = modulators_[r.sourceId]->isUnipolar();
+            // Unipolar (S&H, Envelope): amount*out added to base (0 = no change).
+            // Bipolar (LFO): amount*(out-0.5)*2 swings around base.
+            const float delta  = uni ? (r.amount * modOut)
+                                     : (r.amount * (modOut - 0.5f) * 2.0f);
             if (r.targetSlot >= 0 && r.targetSlot < kNumSlots) {
                 const auto& slot = slots_[r.targetSlot];
                 if (r.paramId < kMaxVoiceParams) {
@@ -305,6 +316,9 @@ private:
         }
 
         float renderSample(int i) {
+            // C9: reset edge flags; Engine reads them right after this call.
+            noteOnFired_ = false;
+            noteOffFired_ = false;
             // C8-2: count down a pending noteOff from a previous note first,
             // so it lands before today's noteOn (if any) at the same offset.
             // duration=0 left this at -1 (or 0 which the guard skips), so AD
@@ -312,6 +326,7 @@ private:
             if (noteOffSamplesLeft_ > 0 && --noteOffSamplesLeft_ == 0) {
                 voice->noteOff();
                 noteOffSamplesLeft_ = -1;
+                noteOffFired_ = true;
             }
             // Apply events carried over from the previous block at the very
             // first sample of this one — they conceptually fire at offset 0
@@ -320,15 +335,24 @@ private:
             if (i == 0 && carryCount > 0) {
                 for (int c = 0; c < carryCount; ++c) applyEvent(carry[c]);
                 carryCount = 0;
+                noteOnFired_ = true;
             }
             // seq.process emits in ascending beat order, so events[] is
             // non-decreasing in sampleOffset and a single cursor suffices.
-            while (cursor < eventCount && events[cursor].sampleOffset == i)
+            while (cursor < eventCount && events[cursor].sampleOffset == i) {
                 applyEvent(events[cursor++]);
+                noteOnFired_ = true;
+            }
             // Skip the FM/tanh cost when idle — output is 0 either way, and
             // not calling process() keeps phase frozen until next noteOn.
             return voice->isActive() ? voice->process() : 0.0f;
         }
+
+        // C9: edge signals for the mod matrix — Engine triggers/releases
+        // Envelope modulators off these. Consumed immediately after
+        // renderSample in the Engine loop.
+        bool consumeNoteOn()  { const bool f = noteOnFired_;  noteOnFired_  = false; return f; }
+        bool consumeNoteOff() { const bool f = noteOffFired_; noteOffFired_ = false; return f; }
 
         void flushCarryOver() {
             while (cursor < eventCount && carryCount < kCarryOverMax)
@@ -371,6 +395,8 @@ private:
         int carryCount = 0;
 
         int noteOffSamplesLeft_ = -1;   // C8-2: samples until noteOff; -1 = none pending
+        bool noteOnFired_  = false;     // C9: edge signal to Engine (Envelope trigger)
+        bool noteOffFired_ = false;     // C9: edge signal to Engine (Envelope release)
 
         std::array<float, kMaxVoiceParams> baseParams{};
         std::array<uint32_t, kMaxRevertedPerEvent> reverted{};

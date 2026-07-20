@@ -121,6 +121,15 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - 設計 doc: `docs/plans/2026-07-20-guraph-phase2-task-c8-adsr.md`
 - テスト: **122 ケース / 183282 assertions 全パス**（sustainLevel=0 で AD 互換、既存テスト維持）
 
+### Phase 2 Task C9（独立 Envelope modulator 完了）
+- Modulator に `Type::Envelope`（ADSR）追加。`trigger()`/`release()` で noteOn/noteOff 駆動。内部 `AdEnvelope`、`setEnvAdsr(attack, decay, sustain, release)`
+- Engine: Slot の noteOn/noteOff エッジ（`noteOnFired_`/`noteOffFired_`、`consumeNoteOn/Off`）で全 Envelope modulator を trigger/release
+- `isUnipolar()`（Envelope/S&H = unipolar、LFO = bipolar）。`applyModMatrix` で unipolar（`amount*out`）と bipolar（`amount*(out-0.5)*2`）を使い分け
+- **音源に縛られない**変調: Envelope → FM index / pitch / cutoff 等の任意 param。Max/MSP 的
+- **ユーザー指摘「エンベロープは独立モジュールで」を実現**: LFO/S&H/Envelope が並列の mod ソース
+- テスト: **122 ケース / 183282 assertions 全パス**（既存維持）
+- **次は視覚化が急務**: モジュールが裏設定で UI に現れない（ユーザー指摘）→ モジュールノード + パッチ線を CanvasView に
+
 ## 次にやること（優先度順）
 
 1. **C8: エンベロープ見直し（ADSR + noteOff）** — 【最優先】現状 AD で全音源がブツブツ（ユーザー指摘）。ADSR（サステイン+リリース）+ NoteEvent に duration + noteOff + サンプラーループ。音が伸びて初めて mod/FX/音源差が活きる
