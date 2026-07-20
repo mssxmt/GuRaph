@@ -130,15 +130,23 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - テスト: **122 ケース / 183282 assertions 全パス**（既存維持）
 - **次は視覚化が急務**: モジュールが裏設定で UI に現れない（ユーザー指摘）→ モジュールノード + パッチ線を CanvasView に
 
+### Phase 3-1（3D 彫刻 UI 開始 — SculptView + FM 塊完了）
+- `Source/ui/SculptView.{h,cpp}` 新規: `juce::Component` + `juce::OpenGLRenderer`。GLSL `#version 150` シェーダー + VBO/IBO で ICO 球ワイヤーフレーム描画。`Matrix3D::fromFrustum`（perspective）+ 手作り translation/scale + `rotation`
+- **ドラッグでカメラ orbit**（yaw/pitch）。**RMS で塊が脈動**（拡大縮小）
+- CanvasView（2D ノード）を置き換え。PluginEditor は SculptView を持つ
+- `CMakeLists.txt`: `juce_opengl` リンク、`SculptView.cpp` 追加
+- JUCE 8 API の落とし穴: `getUniformIDFromName`（getUniformID でない）、`glGetAttribLocation`（getAttributeID でない）、GLuint/GLint は生（`juce::gl::` でなく）、`fromFrustum`（`fromPerspective` なし）、translation/scaling コンストラクタなし（手作り）
+- 設計 doc: `docs/plans/2026-07-20-guraph-phase3-sculpt-ui.md`
+- **ユーザー確認: 3D 空間で塊が見える / ドラッグで視点回転 / 音で脈動、全 OK**
+- テスト: **122 ケース**（guraph_tests 影響なし、SculptView は UI 層）
+
 ## 次にやること（優先度順）
 
-1. **C8: エンベロープ見直し（ADSR + noteOff）** — 【最優先】現状 AD で全音源がブツブツ（ユーザー指摘）。ADSR（サステイン+リリース）+ NoteEvent に duration + noteOff + サンプラーループ。音が伸びて初めて mod/FX/音源差が活きる
-2. **C7-2: mod UI** — モジュレーターノード + パッチ UI（Phase 3 彫刻の前に throwaway で）
-3. **C8b: グラニュラー** — 粒度分解（サンプラーと統合）
-4. **C9: 動的パッチング**（Max/MSP 的）— アーキテクチャ改革、セミモジュラー → 緩いモジュラー
-5. **C10: フィルター**（モーフ LP/BP/HP）+ 空間系（Reverb 等）
-6. C3b/C2c/C3c（FX UI 拡張 / バス構造 / パッチングモデル）: 後回し
-7. **Phase 3: 彫刻 UI**（3D + 物理）— ビジョン v2 §7
+1. **Phase 3-2: 軟体物理**（塊をドラッグ/ピンチで変形 → param 操作）。3D メッシュの質点-バネ or PBD。変形量 → FM index / depth / cutoff 等
+2. **Phase 3-3: パレット DnD**（モジュール追加/削除）。削除は「引き剥がす（画面外ドラッグ）」仮採用
+3. **Phase 3-4: 粘土癒着パッチ**（モジュール間接続）
+4. **Phase 3-5: マルチタッチ、音声リアクティブ変形、グリッチアーティファクト**
+5. 音の中身（C8b グラニュラー / C10 フィルター / 動的パッチング）: Phase 3 UI が進んだら並行で
 
 ## A4 で残した申し送り
 
@@ -183,6 +191,7 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - Phase 2 Task C6b 設計: `docs/plans/2026-07-19-guraph-phase2-task-c6b-sampler.md`
 - Phase 2 Task C7 設計: `docs/plans/2026-07-19-guraph-phase2-task-c7-mod-matrix.md`
 - Phase 2 Task C8 設計: `docs/plans/2026-07-20-guraph-phase2-task-c8-adsr.md`
+- Phase 3 設計: `docs/plans/2026-07-20-guraph-phase3-sculpt-ui.md`
 - Phase 1 実装計画: `docs/plans/2026-07-18-guraph-phase1-implementation.md`
 - 実装済み（Phase 1 + Phase 2-A/B/A6/C1/C2）: `Source/core/{Rng,Dejavu,Event,Transport}.h`, `Source/seq/RhythmSeq.h`, `Source/dsp/{AdEnvelope,FmVoice,Fx}.h`, `Source/engine/Engine.h`, `Source/ui/{CanvasGeometry.h,CanvasView.{h,cpp}}`, `Source/Plugin{Processor,Editor}.{h,cpp}`
 - テスト: `Source/core/tests/`(CMakeLists 集約), `Source/seq/tests/`, `Source/dsp/tests/`, `Source/engine/tests/`

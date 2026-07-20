@@ -32,12 +32,13 @@ target_sources(GURAPH PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/ui/CanvasView.cpp
+    Source/ui/SculptView.cpp
 )
 target_include_directories(GURAPH PRIVATE Source)
 target_compile_definitions(GURAPH PUBLIC
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(GURAPH PRIVATE
-    juce::juce_audio_utils juce::juce_dsp
+    juce::juce_audio_utils juce::juce_dsp juce::juce_opengl
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 enable_testing()

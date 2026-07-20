@@ -2,7 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
-#include "ui/CanvasView.h"
+#include "ui/SculptView.h"
 
 //==============================================================================
 // GuRaphAudioProcessorEditor - main window (PluginEditor).
@@ -20,10 +20,10 @@ public:
     void resized() override;
 
 private:
-    // No processorRef: CanvasView holds the processor reference it needs.
+    // No processorRef: SculptView holds the processor reference it needs.
     // The editor reaches the processor through JUCE's base class if ever
     // required, keeping this class a pure layout shell.
-    CanvasView canvas_;
+    SculptView sculpt_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(GuRaphAudioProcessorEditor)
 };
