@@ -8,12 +8,13 @@
 
 class GuRaphAudioProcessor;
 
-// SculptView: Phase 3 sculpt UI — 3D clay lumps. Phase 3-2 adds a mass-spring
-// deformation: the FM lump's icosahedron vertices are masses on springs, so a
-// drag pulls the mesh and it springs back. Drag amount maps to FM index.
+// SculptView: Phase 3 sculpt UI — 3D clay lumps in an OpenGL canvas.
 //
-// Input: left-drag = knead the lump (apply force + set FM index), right-drag
-// = orbit the camera. Phase 3-3+ will add palette DnD, clay-adhesion patches.
+// Phase 3-3b-1: the view now holds a vector<Lump> rather than a single
+// fixed FM lump, so palette DnD (3-3b-2) can push new lumps. Each lump is
+// an independent mass-spring soft body at a 3D offset, bound to an Engine
+// module (slot/mod/fx) by kind+index. Initial state has one lump (Slot 0,
+// FM) so the scene matches Phase 3-2 until the user adds more.
 class SculptView : public juce::Component, private juce::OpenGLRenderer
 {
 public:
@@ -30,9 +31,20 @@ private:
     void newOpenGLContextCreated() override;
     void renderOpenGL() override;
     void openGLContextClosing() override;
-    void physicsStep(float dt);
 
     struct Mass { juce::Vector3D<float> pos, vel; };
+
+    struct Lump {
+        std::vector<Mass>                  masses;
+        std::vector<std::pair<int, int>>   springs;
+        std::vector<float>                 restLengths;
+        juce::Vector3D<float>              offset;        // scene position
+        int   moduleKind   = 0;   // 0=slot, 1=modulator, 2=fx
+        int   moduleIndex  = 0;   // Engine index
+    };
+
+    void initLumpAsIco(Lump& lump);
+    void physicsStep(Lump& lump, float dt, int lumpIndex);
 
     GuRaphAudioProcessor& processor_;
     juce::OpenGLContext   openGLContext_;
@@ -45,12 +57,9 @@ private:
     GLuint vbo_ = 0, ibo_ = 0;
     GLint  locMVP_ = 0, locColor_ = 0, locPos_ = 0;
 
-    // C3-2 soft body: masses at the ico verts, springs along the edges.
-    std::vector<Mass>                  masses_;
-    std::vector<std::pair<int, int>>   springs_;
-    std::vector<float>                 restLengths_;
-    // Drag force is written on the message thread (mouseDrag) and read on the
-    // GL render thread (physicsStep), so it needs to be atomic.
+    std::vector<Lump> lumps_;
+    int draggedLump_ = -1;   // index of the lump a left-drag is kneading
+    // Drag force is written on the message thread and read on the GL thread.
     std::atomic<float> dragFx_{0.0f};
     std::atomic<float> dragFy_{0.0f};
 

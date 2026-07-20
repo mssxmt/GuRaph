@@ -3,11 +3,10 @@
 #include <cmath>
 #include <vector>
 
-// Phase 3-2: mass-spring soft body. The FM lump's icosahedron vertices are
-// masses connected by springs along the edges. A left-drag applies a force
-// to every mass (kneading the whole lump), the mesh deforms and springs
-// back when released. The horizontal drag amount maps to FM index, so
-// kneading actually changes the timbre. Right-drag keeps the Phase 3-1 orbit.
+// Phase 3-3b-1: multiple clay lumps. Each Lump is an independent mass-spring
+// icosahedron at a 3D offset. Only the dragged lump receives the drag force;
+// the others settle. Initial state: one lump (Slot 0, FM) matching Phase 3-2.
+// Palette DnD (3-3b-2) will push more lumps.
 
 namespace {
 
@@ -74,23 +73,75 @@ SculptView::~SculptView() { openGLContext_.detach(); }
 void SculptView::paint(juce::Graphics&) {}
 void SculptView::resized() {}
 
-void SculptView::mouseDown(const juce::MouseEvent& e) { lastMouse_ = e.position; }
+void SculptView::initLumpAsIco(Lump& lump)
+{
+    lump.masses.clear();
+    lump.masses.reserve(12);
+    for (int i = 0; i < 12; ++i)
+        lump.masses.push_back({ juce::Vector3D<float>(kIcoVerts[i * 3],
+                                                      kIcoVerts[i * 3 + 1],
+                                                      kIcoVerts[i * 3 + 2]),
+                                {} });
+    lump.springs.clear();
+    lump.restLengths.clear();
+    for (size_t i = 0; i < kIcoEdges.size(); i += 2)
+    {
+        const int a = static_cast<int>(kIcoEdges[i]);
+        const int b = static_cast<int>(kIcoEdges[i + 1]);
+        lump.springs.push_back({ a, b });
+        const auto d = lump.masses[b].pos - lump.masses[a].pos;
+        lump.restLengths.push_back(d.length());
+    }
+}
+
+void SculptView::physicsStep(Lump& lump, float dt, int lumpIndex)
+{
+    // Spring forces along each edge (Hooke, toward rest length).
+    for (size_t i = 0; i < lump.springs.size(); ++i)
+    {
+        const auto [a, b] = lump.springs[i];
+        const auto d = lump.masses[b].pos - lump.masses[a].pos;
+        const float len = d.length();
+        if (len < 1e-5f) continue;
+        const auto dir = d / len;
+        const float force = (len - lump.restLengths[i]) * 25.0f;
+        lump.masses[a].vel += dir * (force * dt);
+        lump.masses[b].vel -= dir * (force * dt);
+    }
+    // Drag force (bipolar shear) applies only to the kneaded lump.
+    juce::Vector3D<float> dragForce{ 0.0f, 0.0f, 0.0f };
+    if (lumpIndex == draggedLump_)
+        dragForce = { dragFx_.load(std::memory_order_relaxed),
+                      dragFy_.load(std::memory_order_relaxed),
+                      0.0f };
+    for (auto& m : lump.masses)
+    {
+        const float factor = m.pos.x;   // bipolar: cancels rigid drift
+        m.vel += dragForce * (factor * dt);
+        m.vel *= 0.90f;
+        m.pos += m.vel * dt;
+    }
+}
+
+void SculptView::mouseDown(const juce::MouseEvent& e)
+{
+    lastMouse_ = e.position;
+    // Phase 3-3b-1: knead the nearest lump. For now, with one lump, that's
+    // index 0; multi-lump picking (ray-cast) arrives in 3-3b-2.
+    if (! lumps_.empty()) draggedLump_ = 0;
+}
 
 void SculptView::mouseDrag(const juce::MouseEvent& e)
 {
     const auto delta = e.position - lastMouse_;
     if (e.mods.isRightButtonDown())
     {
-        // Right-drag: orbit the camera (Phase 3-1 behaviour).
         cameraYaw_   += delta.x * 0.01f;
         cameraPitch_ += delta.y * 0.01f;
         cameraPitch_ = std::clamp(cameraPitch_, -1.4f, 1.4f);
     }
     else
     {
-        // Left-drag: knead. Apply a 3D force in the drag direction and map
-        // the absolute horizontal drag to FM index so the timbre tracks the
-        // gesture. Screen x -> world x, screen y -> world -y (math up).
         dragFx_.store(delta.x * 5.0f, std::memory_order_relaxed);
         dragFy_.store(-delta.y * 5.0f, std::memory_order_relaxed);
         const float idx = std::clamp(e.position.x / static_cast<float>(std::max(1, getWidth())), 0.0f, 1.0f);
@@ -101,41 +152,9 @@ void SculptView::mouseDrag(const juce::MouseEvent& e)
 
 void SculptView::mouseUp(const juce::MouseEvent&)
 {
+    draggedLump_ = -1;
     dragFx_.store(0.0f, std::memory_order_relaxed);
     dragFy_.store(0.0f, std::memory_order_relaxed);
-}
-
-void SculptView::physicsStep(float dt)
-{
-    // Spring forces along each edge (Hooke, toward rest length).
-    for (size_t i = 0; i < springs_.size(); ++i)
-    {
-        const auto [a, b] = springs_[i];
-        const auto d = masses_[b].pos - masses_[a].pos;
-        const float len = d.length();
-        if (len < 1e-5f) continue;
-        const auto dir = d / len;
-        const float force = (len - restLengths_[i]) * 25.0f;  // stiffness
-        masses_[a].vel += dir * (force * dt);
-        masses_[b].vel -= dir * (force * dt);
-    }
-    // Drag is scaled per-vertex by its x position: a uniform force on every
-    // vertex would just rigidly translate the lump (springs keep relative
-    // positions, no shape change). Scaling by pos.x shears it so the gesture
-    // actually deforms the lump. Reads atomics written by the message thread.
-    const juce::Vector3D<float> dragForce{ dragFx_.load(std::memory_order_relaxed),
-                                           dragFy_.load(std::memory_order_relaxed),
-                                           0.0f };
-    for (auto& m : masses_)
-    {
-        // Bipolar factor: +x verts get +force, -x verts get -force. The net
-        // translation cancels out (no rigid drift off-screen), leaving a pure
-        // shear so the lump deforms in place.
-        const float factor = m.pos.x;
-        m.vel += dragForce * (factor * dt);
-        m.vel *= 0.90f;       // damping (energy bleeds out)
-        m.pos += m.vel * dt;
-    }
 }
 
 void SculptView::newOpenGLContextCreated()
@@ -152,25 +171,6 @@ void SculptView::newOpenGLContextCreated()
     locColor_ = shader_->getUniformIDFromName("uColor");
     locPos_   = glGetAttribLocation(shader_->getProgramID(), "aPos");
 
-    // Phase 3-2: build the soft body (masses at ico verts, springs on edges).
-    masses_.clear();
-    masses_.reserve(12);
-    for (int i = 0; i < 12; ++i)
-        masses_.push_back({ juce::Vector3D<float>(kIcoVerts[i * 3],
-                                                  kIcoVerts[i * 3 + 1],
-                                                  kIcoVerts[i * 3 + 2]),
-                            {} });
-    springs_.clear();
-    restLengths_.clear();
-    for (size_t i = 0; i < kIcoEdges.size(); i += 2)
-    {
-        const int a = static_cast<int>(kIcoEdges[i]);
-        const int b = static_cast<int>(kIcoEdges[i + 1]);
-        springs_.push_back({ a, b });
-        const auto d = masses_[b].pos - masses_[a].pos;
-        restLengths_.push_back(d.length());
-    }
-
     glGenBuffers(1, &vbo_);
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
     glBufferData(GL_ARRAY_BUFFER, 12 * 3 * static_cast<GLsizeiptr>(sizeof(float)),
@@ -181,6 +181,17 @@ void SculptView::newOpenGLContextCreated()
     glBufferData(GL_ELEMENT_ARRAY_BUFFER,
                  static_cast<GLsizeiptr>(kIcoEdges.size() * sizeof(GLuint)),
                  kIcoEdges.data(), GL_STATIC_DRAW);
+
+    // Phase 3-3b-1: seed one lump (Slot 0, FM) to match Phase 3-2.
+    if (lumps_.empty())
+    {
+        Lump fm;
+        initLumpAsIco(fm);
+        fm.offset      = { 0.0f, 0.0f, 0.0f };
+        fm.moduleKind  = 0;
+        fm.moduleIndex = 0;
+        lumps_.push_back(std::move(fm));
+    }
 }
 
 void SculptView::openGLContextClosing()
@@ -197,34 +208,20 @@ void SculptView::renderOpenGL()
     const float target = processor_.outputRms.load(std::memory_order_relaxed);
     pulse_ += (target - pulse_) * 0.2f;
 
-    // Phase 3-2: advance the soft body before drawing.
-    physicsStep(0.016f);
-
     const int w = getWidth(), h = getHeight();
     glViewport(0, 0, w, h);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    if (!shader_) return;
-
-    // Upload the deformed vertex positions.
-    float verts[12 * 3];
-    for (int i = 0; i < 12; ++i)
-    {
-        verts[i * 3]     = masses_[i].pos.x;
-        verts[i * 3 + 1] = masses_[i].pos.y;
-        verts[i * 3 + 2] = masses_[i].pos.z;
-    }
-    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(verts), verts);
+    if (!shader_ || lumps_.empty()) return;
 
     const float aspect = (h > 0) ? static_cast<float>(w) / static_cast<float>(h) : 1.0f;
     const float fov = 0.7f, nearP = 0.1f, farP = 100.0f;
     const float t = nearP * std::tan(fov * 0.5f);
     const float r = t * aspect;
     const auto proj = juce::Matrix3D<float>::fromFrustum(-r, r, -t, t, nearP, farP);
-    auto view = juce::Matrix3D<float>();
-    view.mat[14] = -6.0f;   // camera further back so the lump stays on-screen
+    auto baseView = juce::Matrix3D<float>();
+    baseView.mat[14] = -6.0f;
     const float s = 1.0f * (1.0f + 0.5f * pulse_);
     auto scale = juce::Matrix3D<float>();
     scale.mat[0]  = s;
@@ -232,16 +229,40 @@ void SculptView::renderOpenGL()
     scale.mat[10] = s;
     const auto rot = juce::Matrix3D<float>::rotation(
                          juce::Vector3D<float>(cameraPitch_, cameraYaw_, 0.0f));
-    const auto mvp = proj * view * rot * scale;
 
     shader_->use();
-    glUniformMatrix4fv(locMVP_, 1, GL_FALSE, mvp.mat);
-    glUniform3f(locColor_, 1.0f, 1.0f, 1.0f);
 
-    glEnableVertexAttribArray(locPos_);
-    glVertexAttribPointer(locPos_, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_);
-    glDrawElements(GL_LINES, static_cast<GLsizei>(kIcoEdges.size()),
-                   GL_UNSIGNED_INT, nullptr);
-    glDisableVertexAttribArray(locPos_);
+    for (int li = 0; li < static_cast<int>(lumps_.size()); ++li)
+    {
+        auto& lump = lumps_[li];
+        physicsStep(lump, 0.016f, li);
+
+        // Upload this lump's deformed positions.
+        float verts[12 * 3];
+        for (int i = 0; i < 12; ++i)
+        {
+            verts[i * 3]     = lump.masses[i].pos.x;
+            verts[i * 3 + 1] = lump.masses[i].pos.y;
+            verts[i * 3 + 2] = lump.masses[i].pos.z;
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(verts), verts);
+
+        // Per-lump translation by its scene offset.
+        auto modelTrans = juce::Matrix3D<float>();
+        modelTrans.mat[12] = lump.offset.x;
+        modelTrans.mat[13] = lump.offset.y;
+        modelTrans.mat[14] = lump.offset.z + 0.0f;   // offset adds to base view
+        const auto mvp = proj * baseView * rot * scale * modelTrans;
+
+        glUniformMatrix4fv(locMVP_, 1, GL_FALSE, mvp.mat);
+        glUniform3f(locColor_, 1.0f, 1.0f, 1.0f);
+
+        glEnableVertexAttribArray(locPos_);
+        glVertexAttribPointer(locPos_, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_);
+        glDrawElements(GL_LINES, static_cast<GLsizei>(kIcoEdges.size()),
+                       GL_UNSIGNED_INT, nullptr);
+        glDisableVertexAttribArray(locPos_);
+    }
 }

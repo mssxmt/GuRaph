@@ -161,6 +161,14 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - 設計 doc: `docs/plans/2026-07-20-guraph-phase3-3-palette-dnd.md`
 - 次は **Phase 3-3b パレット UI + DnD + 削除（引き剥がす）**
 
+### Phase 3-3b-1（SculptView 複数塊対応完了）
+- SculptView を単一 FM 塊 → `std::vector<Lump>` に。各 Lump が独立の質点-バネ + 3D `offset` + Engine モジュール参照（`moduleKind`/`moduleIndex`）
+- `physicsStep(Lump&, dt, lumpIndex)`: draggedLump_ のみドラッグ力（bipolar せん断）。他は settle
+- 初期 1 塊（Slot 0, FM）で **Phase 3-2 と同じ動作**（複数塊の基盤、見た目不变）
+- mouseDown で `draggedLump_ = 0`（簡易、単一塊）。複数塊のレイキャスト拾いは 3-3b-2
+- renderOpenGL で各 Lump を `offset` translation で配置、独立描画
+- テスト: **122 ケース**（guraph_tests 影響なし）
+
 ## 次にやること（優先度順）
 
 1. **Phase 3-2: 軟体物理**（塊をドラッグ/ピンチで変形 → param 操作）。3D メッシュの質点-バネ or PBD。変形量 → FM index / depth / cutoff 等
