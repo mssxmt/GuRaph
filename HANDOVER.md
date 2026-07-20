@@ -169,6 +169,14 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - renderOpenGL で各 Lump を `offset` translation で配置、独立描画
 - テスト: **122 ケース**（guraph_tests 影響なし）
 
+### Phase 3-3b-2（パレット UI + クリックで追加完了）
+- `PaletteView`（画面左、モジュール種ボタン: FM/AM/Sampler/LFO/S&H/Env/Bitcrush/Delay/Comb/RingMod/Stutter）。クリック → `onAddModule(kind, sub)` コールバック
+- `PluginProcessor`: `addSlotModule`/`addModulatorModule`/`addFxModule`（public、Engine の addSlot/addModulator/addFx へ）
+- `SculptView`: `addLump(kind, index, offset)`、`numLumps()`。新塊は x 方向にずらして配置
+- `PluginEditor`: PaletteView + SculptView を配置（左 120px + 残り）、`onAddModule` で Engine 追加 + SculptView::addLump
+- **ユーザー確認: 塊が増える、OK**
+- 次は **3-3b-2b**: ドラッグで追加（DnD）、複数塊のヒットテスト、削除（画面外ドラッグ）、音的接続（追加モジュールを active/mod route）
+
 ## 次にやること（優先度順）
 
 1. **Phase 3-2: 軟体物理**（塊をドラッグ/ピンチで変形 → param 操作）。3D メッシュの質点-バネ or PBD。変形量 → FM index / depth / cutoff 等

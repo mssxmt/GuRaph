@@ -27,6 +27,11 @@ public:
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
 
+    // Phase 3-3b-2: add a clay lump bound to an Engine module (kind/index).
+    // offset is the lump's 3D position in the scene.
+    void addLump(int moduleKind, int moduleIndex, juce::Vector3D<float> offset);
+    int  numLumps() const { return static_cast<int>(lumps_.size()); }
+
 private:
     void newOpenGLContextCreated() override;
     void renderOpenGL() override;

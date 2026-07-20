@@ -157,6 +157,16 @@ void SculptView::mouseUp(const juce::MouseEvent&)
     dragFy_.store(0.0f, std::memory_order_relaxed);
 }
 
+void SculptView::addLump(int moduleKind, int moduleIndex, juce::Vector3D<float> offset)
+{
+    Lump lump;
+    initLumpAsIco(lump);
+    lump.offset      = offset;
+    lump.moduleKind  = moduleKind;
+    lump.moduleIndex = moduleIndex;
+    lumps_.push_back(std::move(lump));
+}
+
 void SculptView::newOpenGLContextCreated()
 {
     using namespace juce::gl;

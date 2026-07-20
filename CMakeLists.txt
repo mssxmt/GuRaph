@@ -33,6 +33,7 @@ target_sources(GURAPH PRIVATE
     Source/PluginEditor.cpp
     Source/ui/CanvasView.cpp
     Source/ui/SculptView.cpp
+    Source/ui/PaletteView.cpp
 )
 target_include_directories(GURAPH PRIVATE Source)
 target_compile_definitions(GURAPH PUBLIC

@@ -3,12 +3,14 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "ui/SculptView.h"
+#include "ui/PaletteView.h"
+
+class GuRaphAudioProcessor;
 
 //==============================================================================
-// GuRaphAudioProcessorEditor - main window (PluginEditor).
+// GuRaphAudioProcessorEditor - main window.
 //
-// Thin host for CanvasView (Task 9). All painting and interaction live in
-// CanvasView; this class just sizes it to fill the window.
+// Phase 3: hosts SculptView (3D canvas) + PaletteView (module buttons).
 //==============================================================================
 class GuRaphAudioProcessorEditor : public juce::AudioProcessorEditor
 {
@@ -16,14 +18,12 @@ public:
     explicit GuRaphAudioProcessorEditor(GuRaphAudioProcessor&);
     ~GuRaphAudioProcessorEditor() override;
 
-    //==========================================================================
     void resized() override;
 
 private:
-    // No processorRef: SculptView holds the processor reference it needs.
-    // The editor reaches the processor through JUCE's base class if ever
-    // required, keeping this class a pure layout shell.
-    SculptView sculpt_;
+    SculptView  sculpt_;
+    PaletteView palette_;
+    GuRaphAudioProcessor& processorRef_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(GuRaphAudioProcessorEditor)
 };

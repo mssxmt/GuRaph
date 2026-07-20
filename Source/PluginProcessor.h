@@ -69,6 +69,13 @@ public:
     // SamplerVoice's borrowed pointer stays valid.
     bool loadSampleFile(const juce::File& file);
 
+    // Phase 3-3b-2: dynamic module add (palette UI). Returns the new module's
+    // Engine index, or -1 on failure. Non-RT (Engine make_unique); call from
+    // the message thread while stopped.
+    int addSlotModule(int voiceSub) { return engine_.addSlot(guraph::Engine::VoiceType{ voiceSub }); }
+    int addModulatorModule()        { return engine_.addModulator(); }
+    int addFxModule(int fxSub)      { return engine_.addFx(guraph::Engine::FxType{ fxSub + 1 }); }
+
 private:
     // engine_ stays private on purpose: reaching into Transport/Seq/Voice
     // from the UI thread while audio runs is a data race. All UI -> audio
