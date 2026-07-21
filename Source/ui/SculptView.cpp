@@ -225,9 +225,9 @@ void SculptView::mouseUp(const juce::MouseEvent&)
     if (draggedLump_ >= 0 && removeOnRelease_)
     {
         const int kind = lumps_[draggedLump_].moduleKind;
-        const int eidx = lumps_[draggedLump_].moduleIndex;
+        const int mid  = lumps_[draggedLump_].moduleId;
         removeLump(draggedLump_);
-        if (onRemoveLump) onRemoveLump(kind, eidx);
+        if (onRemoveLump) onRemoveLump(kind, mid);
     }
     draggedLump_    = -1;
     removeOnRelease_ = false;
@@ -235,13 +235,13 @@ void SculptView::mouseUp(const juce::MouseEvent&)
     dragFy_.store(0.0f, std::memory_order_relaxed);
 }
 
-void SculptView::addLump(int moduleKind, int moduleIndex, juce::Vector3D<float> offset)
+void SculptView::addLump(int moduleKind, int moduleId, juce::Vector3D<float> offset)
 {
     Lump lump;
     initLumpAsIco(lump);
-    lump.offset      = offset;
-    lump.moduleKind  = moduleKind;
-    lump.moduleIndex = moduleIndex;
+    lump.offset     = offset;
+    lump.moduleKind = moduleKind;
+    lump.moduleId   = moduleId;
     lumps_.push_back(std::move(lump));
 }
 
@@ -282,8 +282,8 @@ void SculptView::newOpenGLContextCreated()
         Lump fm;
         initLumpAsIco(fm);
         fm.offset      = { 0.0f, 0.0f, 0.0f };
-        fm.moduleKind  = 0;
-        fm.moduleIndex = 0;
+        fm.moduleKind = 0;
+        fm.moduleId   = 0;
         lumps_.push_back(std::move(fm));
     }
 }

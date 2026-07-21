@@ -13,20 +13,20 @@ GuRaphAudioProcessorEditor::GuRaphAudioProcessorEditor(GuRaphAudioProcessor& p)
     // addFxModule seed an audible baseline (TEMPORARY wiring; see
     // PluginProcessor.cpp).
     sculpt_.onDropAddModule = [this](int kind, int sub, juce::Vector3D<float> offset) {
-        int idx = -1;
-        if      (kind == 0) idx = processorRef_.addSlotModule(sub);
-        else if (kind == 1) idx = processorRef_.addModulatorModule();
-        else if (kind == 2) idx = processorRef_.addFxModule(sub);
-        if (idx < 0) return;
-        sculpt_.addLump(kind, idx, offset);
+        int id = -1;
+        if      (kind == 0) id = processorRef_.addSlotModule(sub);
+        else if (kind == 1) id = processorRef_.addModulatorModule();
+        else if (kind == 2) id = processorRef_.addFxModule(sub);
+        if (id < 0) return;
+        sculpt_.addLump(kind, id, offset);   // Phase 3-3c: id is stable across removes
     };
 
-    // Phase 3-3b-2b: lump dragged off-canvas -> remove its Engine module.
-    // Index drift after removal is accepted until Phase 3-3c id-based refs.
-    sculpt_.onRemoveLump = [this](int kind, int engineIdx) {
-        if      (kind == 0) processorRef_.removeSlotModule(engineIdx);
-        else if (kind == 1) processorRef_.removeModulatorModule(engineIdx);
-        else if (kind == 2) processorRef_.removeFxModule(engineIdx);
+    // Phase 3-3c: lump dragged off-canvas -> remove its Engine module by the
+    // stable id the lump holds. No index drift: other lumps' ids stay valid.
+    sculpt_.onRemoveLump = [this](int kind, int moduleId) {
+        if      (kind == 0) processorRef_.removeSlotModule(moduleId);
+        else if (kind == 1) processorRef_.removeModulatorModule(moduleId);
+        else if (kind == 2) processorRef_.removeFxModule(moduleId);
     };
 
     setSize(1024, 600);

@@ -14,23 +14,25 @@
 #include "../dsp/Fx.h"
 namespace guraph {
 
-// C7: a modulation route. Routes a Modulator's output to a slot's voice param
-// (FX-param targets arrive in C7b). amount scales (output - 0.5) bipolar
-// around the base param.
+// C7: a modulation route. sourceId / targetSlotId are STABLE module ids (not
+// vector indices) — they survive add/remove of other modules (Phase 3-3c).
+// amount scales (output - 0.5) bipolar around the base param.
 struct ModRoute {
-    int       sourceId   = 0;
-    int       targetSlot = 0;
-    uint32_t  paramId    = 0;
-    float     amount     = 0.0f;   // -1..1
+    int      sourceId     = 0;   // modulator id
+    int      targetSlotId = 0;   // slot id (Phase 3-3c: was targetSlot = index)
+    uint32_t paramId      = 0;
+    float    amount       = 0.0f;   // -1..1
 };
 
 // Engine: sample-accurate wiring of N sequencer slots -> master gain.
 //
-// Phase 3-3a: slots/modulators/fxChain are now std::vectors (dynamic add/
-// remove via addSlot/removeSlot/addModulator/removeModulator/addFx/removeFx).
-// The constructor still pushes the historical initial counts (8 slots, 4
-// mods) so every pre-3-3a test keeps passing unchanged — indices 0..7 / 0..3
-// are valid out of the box, just as when these were fixed arrays.
+// Phase 3-3c: every module (slot/modulator/fx) carries a stable id assigned
+// at creation (0, 1, 2, ...). addSlot/addModulator/addFx return that id;
+// removeSlot/removeModulator/removeFx take an id. The palette UI and
+// ModRoute hold ids, so erasing one module never invalidates references to
+// the others (the Phase 3-3a index-drift problem). Index-based accessors
+// (seq(i), voice(i), setActive(i)) stay for tests and single-threaded
+// setup, where id == index until a remove happens.
 //
 // Threading: add/remove/mutators are non-RT (make_unique / vector erase);
 // call from the UI/init thread while stopped. process() is audio-thread only
@@ -55,9 +57,11 @@ public:
 
     Engine() : dejavu_{kDefaultSeed} {
         for (int i = 0; i < kInitialSlots; ++i)
-            slots_.push_back(std::make_unique<Slot>(dejavu_, i));
-        for (int i = 0; i < kInitialMods; ++i)
+            slots_.push_back(std::make_unique<Slot>(dejavu_, i, nextSlotId_++));
+        for (int i = 0; i < kInitialMods; ++i) {
             modulators_.push_back(std::make_unique<Modulator>(dejavu_, kModDejavuChannel + i));
+            modIds_.push_back(nextModId_++);
+        }
     }
 
     Engine(const Engine&)            = delete;
@@ -83,43 +87,69 @@ public:
     void setBpm(double bpm)                  { transport_.setBpm(bpm); }
     void setVoiceParam(uint32_t id, float v) { if (!slots_.empty()) slots_[0]->setVoiceParam(id, v); }
 
-    // ---- Phase 3-3a: dynamic module management (non-RT; call while stopped)
-    // Returns the new module's index. removeSlot/Modulator/Fx erase by index,
-    // which shifts later indices — callers re-fetch indices after a remove.
-    // (Stable ids arrive in Phase 3-3c.)
+    // ---- Phase 3-3c: dynamic module management by stable id (non-RT; call
+    // while stopped). add* return the new module's id; remove* take an id.
+    // Indices shift on erase, ids never do.
     int addSlot(VoiceType type = VoiceType::Fm) {
+        const int id  = nextSlotId_++;
         const int idx = static_cast<int>(slots_.size());
-        slots_.push_back(std::make_unique<Slot>(dejavu_, idx));
+        slots_.push_back(std::make_unique<Slot>(dejavu_, idx, id));
         slots_.back()->setVoiceType(type, sampleRate_);
-        return idx;
+        return id;
     }
-    void removeSlot(int slot) {
-        if (slot >= 0 && slot < static_cast<int>(slots_.size()))
-            slots_.erase(slots_.begin() + slot);
+    void removeSlot(int id) {
+        const int idx = slotIndexForId(id);
+        if (idx >= 0) slots_.erase(slots_.begin() + idx);
     }
     int addModulator() {
+        const int id  = nextModId_++;
         const int idx = static_cast<int>(modulators_.size());
         modulators_.push_back(std::make_unique<Modulator>(dejavu_, kModDejavuChannel + idx));
+        modIds_.push_back(id);
         if (sampleRate_ > 0.0) modulators_.back()->prepare(sampleRate_);
-        return idx;
+        return id;
     }
-    void removeModulator(int i) {
-        if (i >= 0 && i < static_cast<int>(modulators_.size()))
-            modulators_.erase(modulators_.begin() + i);
+    void removeModulator(int id) {
+        const int idx = modIndexForId(id);
+        if (idx >= 0) {
+            modulators_.erase(modulators_.begin() + idx);
+            modIds_.erase(modIds_.begin() + idx);
+        }
     }
     int addFx(FxType type) {
         if (type == FxType::None) return -1;
-        const int idx = static_cast<int>(fxChain_.size());
+        const int id = nextFxId_++;
         fxChain_.push_back(makeFx(type));
+        fxIds_.push_back(id);
         if (sampleRate_ > 0.0 && fxChain_.back()) fxChain_.back()->prepare(sampleRate_);
-        return idx;
+        return id;
     }
-    void removeFx(int slot) {
-        if (slot >= 0 && slot < static_cast<int>(fxChain_.size()))
-            fxChain_.erase(fxChain_.begin() + slot);
+    void removeFx(int id) {
+        const int idx = fxIndexForId(id);
+        if (idx >= 0) {
+            fxChain_.erase(fxChain_.begin() + idx);
+            fxIds_.erase(fxIds_.begin() + idx);
+        }
     }
 
-    // ---- per-slot voice/sample control
+    // id -> vector index (-1 if not found). Linear; module counts stay small.
+    int slotIndexForId(int id) const {
+        for (size_t i = 0; i < slots_.size(); ++i)
+            if (slots_[i]->id == id) return static_cast<int>(i);
+        return -1;
+    }
+    int modIndexForId(int id) const {
+        for (size_t i = 0; i < modIds_.size(); ++i)
+            if (modIds_[i] == id) return static_cast<int>(i);
+        return -1;
+    }
+    int fxIndexForId(int id) const {
+        for (size_t i = 0; i < fxIds_.size(); ++i)
+            if (fxIds_[i] == id) return static_cast<int>(i);
+        return -1;
+    }
+
+    // ---- per-slot voice/sample control (index-based, for setup/tests)
     void setVoiceType(int slot, VoiceType type) {
         if (slot < 0 || slot >= static_cast<int>(slots_.size())) return;
         slots_[slot]->setVoiceType(type, sampleRate_);
@@ -143,11 +173,15 @@ public:
         dejavu_.setProbability(channel, prob);
     }
 
-    // ---- insert FX chain. setFx grows the vector if the slot is past the end
-    // (Phase 3-3a); None resets that slot to bypass (nullptr).
+    // ---- insert FX chain. setFx is index-based (Phase 3-3a); None resets
+    // that slot to bypass (nullptr). It does NOT participate in the id system
+    // (fxIds_[slot] stays -1) — UI removes only addFx-created FX via id.
     void setFx(int slot, FxType type) {
         if (slot < 0) return;
-        if (slot >= static_cast<int>(fxChain_.size())) fxChain_.resize(slot + 1);
+        if (slot >= static_cast<int>(fxChain_.size())) {
+            fxChain_.resize(slot + 1);
+            fxIds_.resize(slot + 1, -1);
+        }
         fxChain_[slot] = makeFx(type);
         if (fxChain_[slot] && sampleRate_ > 0.0) fxChain_[slot]->prepare(sampleRate_);
     }
@@ -173,6 +207,8 @@ public:
     void setActive(int slot, bool a) { slots_[slot]->active = a; }
     float gain(int slot) const       { return slots_[slot]->gain; }
     void  setGain(int slot, float g) { slots_[slot]->gain = g; }
+    // Phase 3-3c: stable id of the slot at a given index (test/setup only).
+    int slotIdAt(int slot) const     { return slots_[slot]->id; }
 
     void process(float* mono, int n) {
         if (n <= 0) return;
@@ -206,20 +242,23 @@ public:
     }
 
     // C7: apply each route's modulator output to its target slot's voice param.
+    // Phase 3-3c: source/target resolve through stable ids, so routes survive
+    // removal of unrelated modules.
     void applyModMatrix() {
         for (const auto& r : modRoutes_) {
-            if (r.sourceId < 0 || r.sourceId >= static_cast<int>(modulators_.size())) continue;
-            const float modOut = modulators_[r.sourceId]->lastOutput();
-            const bool  uni    = modulators_[r.sourceId]->isUnipolar();
+            const int srcIdx = modIndexForId(r.sourceId);
+            if (srcIdx < 0) continue;
+            const float modOut = modulators_[srcIdx]->lastOutput();
+            const bool  uni    = modulators_[srcIdx]->isUnipolar();
             const float delta  = uni ? (r.amount * modOut)
                                      : (r.amount * (modOut - 0.5f) * 2.0f);
-            if (r.targetSlot >= 0 && r.targetSlot < static_cast<int>(slots_.size())) {
-                const auto& slot = slots_[r.targetSlot];
-                if (r.paramId < kMaxVoiceParams) {
-                    const float base = slot->baseParams[r.paramId];
-                    const float effective = std::clamp(base + delta, 0.0f, 1.0f);
-                    slot->voice->setParam(r.paramId, effective);
-                }
+            const int tgtIdx = slotIndexForId(r.targetSlotId);
+            if (tgtIdx < 0) continue;
+            const auto& slot = slots_[tgtIdx];
+            if (r.paramId < kMaxVoiceParams) {
+                const float base = slot->baseParams[r.paramId];
+                const float effective = std::clamp(base + delta, 0.0f, 1.0f);
+                slot->voice->setParam(r.paramId, effective);
             }
         }
     }
@@ -240,8 +279,8 @@ private:
 
     // One sound source slot: a sequencer + voice + carry/plock-revert state.
     struct Slot {
-        explicit Slot(Dejavu& d, int channel)
-            : seq(d, channel), voice(std::make_unique<FmVoice>()) {}
+        explicit Slot(Dejavu& d, int channel, int id)
+            : seq(d, channel), voice(std::make_unique<FmVoice>()), id(id) {}
 
         void prepare(double sampleRate) { voice->prepare(sampleRate); }
 
@@ -323,6 +362,7 @@ private:
 
         RhythmSeq seq;
         std::unique_ptr<VoiceBase> voice;
+        const int id;             // Phase 3-3c: stable id (survives erase)
         float gain   = 1.0f;
         bool  active = true;
 
@@ -349,6 +389,14 @@ private:
     std::vector<std::unique_ptr<FxBase>>    fxChain_;
     std::vector<std::unique_ptr<Modulator>> modulators_;
     std::vector<ModRoute> modRoutes_;
+
+    // Phase 3-3c: stable ids. Slot stores its own id; Modulator/Fx are
+    // tracked here in parallel (external classes without id fields).
+    int nextSlotId_ = 0;
+    int nextModId_  = 0;
+    int nextFxId_   = 0;
+    std::vector<int> modIds_;
+    std::vector<int> fxIds_;
 
     double sampleRate_ = 0.0;
     int    modUpdateCounter_ = 0;

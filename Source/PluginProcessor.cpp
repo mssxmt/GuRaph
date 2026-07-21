@@ -152,43 +152,50 @@ bool GuRaphAudioProcessor::loadSampleFile(const juce::File& file)
 // choices are TEMPORARY stopgaps, called out per-method.
 int GuRaphAudioProcessor::addSlotModule(int voiceSub)
 {
-    const int idx = engine_.addSlot(guraph::Engine::VoiceType{ voiceSub });
-    if (idx < 0) return idx;
+    const int id = engine_.addSlot(guraph::Engine::VoiceType{ voiceSub });
+    if (id < 0) return id;
+    // Phase 3-3c: addSlot returns a stable id; the index-based setters below
+    // need the slot's current vector index, so resolve id -> index.
+    const int idx = engine_.slotIndexForId(id);
     // TEMPORARY: clone Slot 0's rhythm so the new voice makes sound. Truly
     // modular: the voice is silent until a SEQ is patched in (Phase 3-4).
-    if (engine_.numSlots() > 0)
+    if (idx >= 0 && engine_.numSlots() > 0)
         engine_.seq(idx).copyPatternFrom(engine_.seq(0));
-    engine_.setActive(idx, true);
-    engine_.setGain(idx, 0.5f);   // leave headroom alongside Slot 0
-    return idx;
+    if (idx >= 0) {
+        engine_.setActive(idx, true);
+        engine_.setGain(idx, 0.5f);   // leave headroom alongside Slot 0
+    }
+    return id;
 }
 
 int GuRaphAudioProcessor::addModulatorModule()
 {
-    const int idx = engine_.addModulator();
-    if (idx < 0) return idx;
-    // TEMPORARY: wire to Slot 0's FM index at moderate depth so the user
+    const int id = engine_.addModulator();
+    if (id < 0) return id;
+    // TEMPORARY: wire to Slot id 0's FM index at moderate depth so the user
     // hears the modulator work. Real patching is Phase 3-4 clay-welding.
-    engine_.addModRoute({ idx, /*targetSlot*/ 0, guraph::FmVoice::kFmIndex, /*amount*/ 0.5f });
-    return idx;
+    // sourceId = new modulator id; targetSlotId = Slot 0's stable id.
+    engine_.addModRoute({ id, /*targetSlotId*/ 0, guraph::FmVoice::kFmIndex, /*amount*/ 0.5f });
+    return id;
 }
 
 int GuRaphAudioProcessor::addFxModule(int fxSub)
 {
     // Palette convention: 0=Bitcrush..4=Stutter (None excluded). +1 maps to
     // the Engine FxType enum (None=0).
-    const int idx = engine_.addFx(guraph::Engine::FxType{ fxSub + 1 });
-    if (idx < 0) return idx;
+    const int id = engine_.addFx(guraph::Engine::FxType{ fxSub + 1 });
+    if (id < 0) return id;
+    const int idx = engine_.fxIndexForId(id);
     if (auto* fx = engine_.fx(idx)) {
         applyFixedParams(fx, fxSub + 1);
         fx->setParam(representativeParamId(fxSub + 1), 0.5f);  // audible baseline
     }
-    return idx;
+    return id;
 }
 
-void GuRaphAudioProcessor::removeSlotModule(int idx)      { engine_.removeSlot(idx); }
-void GuRaphAudioProcessor::removeModulatorModule(int idx) { engine_.removeModulator(idx); }
-void GuRaphAudioProcessor::removeFxModule(int idx)        { engine_.removeFx(idx); }
+void GuRaphAudioProcessor::removeSlotModule(int id)      { engine_.removeSlot(id); }
+void GuRaphAudioProcessor::removeModulatorModule(int id) { engine_.removeModulator(id); }
+void GuRaphAudioProcessor::removeFxModule(int id)        { engine_.removeFx(id); }
 
 bool GuRaphAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 {

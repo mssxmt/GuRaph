@@ -38,7 +38,7 @@ public:
 
     // Phase 3-3b-2: add a clay lump bound to an Engine module (kind/index).
     // offset is the lump's 3D position in the scene.
-    void addLump(int moduleKind, int moduleIndex, juce::Vector3D<float> offset);
+    void addLump(int moduleKind, int moduleId, juce::Vector3D<float> offset);
     // Phase 3-3b-2b: remove a lump by its vector index. Engine module
     // removal is the editor's job — it owns the kind/index binding lookup.
     void removeLump(int lumpIndex);
@@ -49,7 +49,7 @@ public:
     std::function<void(int kind, int sub, juce::Vector3D<float> offset)> onDropAddModule;
     // Phase 3-3b-2b: fired when a lump is dragged off-canvas. Editor removes
     // the Engine module bound to (kind, engineIndex).
-    std::function<void(int kind, int engineIndex)> onRemoveLump;
+    std::function<void(int kind, int moduleId)> onRemoveLump;
 
 private:
     void newOpenGLContextCreated() override;
@@ -63,8 +63,8 @@ private:
         std::vector<std::pair<int, int>>   springs;
         std::vector<float>                 restLengths;
         juce::Vector3D<float>              offset;        // scene position
-        int   moduleKind   = 0;   // 0=slot, 1=modulator, 2=fx
-        int   moduleIndex  = 0;   // Engine index
+        int   moduleKind = 0;   // 0=slot, 1=modulator, 2=fx
+        int   moduleId   = 0;   // Phase 3-3c: stable Engine id (survives erase)
     };
 
     void initLumpAsIco(Lump& lump);

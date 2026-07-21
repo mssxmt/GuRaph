@@ -468,3 +468,56 @@ TEST_CASE("C7: mod matrix render is deterministic and blockSize-independent") {
         REQUIRE(renderAt(bs) == ref);
     }
 }
+
+// --- Phase 3-3c: stable module ids ------------------------------------------
+// Modules carry ids that survive add/remove of others. These cover the
+// invariant the palette UI and ModRoute rely on: erasing one module never
+// invalidates references (by id) to the rest.
+
+TEST_CASE("Phase 3-3c: ctor assigns slot ids 0..N-1") {
+    Engine e;
+    REQUIRE(e.numSlots() == Engine::kInitialSlots);
+    for (int i = 0; i < Engine::kInitialSlots; ++i)
+        REQUIRE(e.slotIdAt(i) == i);
+}
+
+TEST_CASE("Phase 3-3c: addSlot returns the next stable id") {
+    Engine e;
+    REQUIRE(e.addSlot() == Engine::kInitialSlots);       // id 8
+    REQUIRE(e.addSlot() == Engine::kInitialSlots + 1);   // id 9
+}
+
+TEST_CASE("Phase 3-3c: removeSlot keeps remaining slot ids stable") {
+    Engine e;
+    e.removeSlot(0);   // remove id 0
+    REQUIRE(e.numSlots() == Engine::kInitialSlots - 1);
+    REQUIRE(e.slotIdAt(0) == 1);   // former id 1 now at index 0; id unchanged
+    REQUIRE(e.slotIdAt(6) == 7);
+}
+
+TEST_CASE("Phase 3-3c: slotIndexForId tracks slots after removal") {
+    Engine e;
+    e.removeSlot(2);   // remove id 2; former ids 3..7 shift to indices 2..6
+    REQUIRE(e.slotIndexForId(0) == 0);
+    REQUIRE(e.slotIndexForId(1) == 1);
+    REQUIRE(e.slotIndexForId(2) == -1);   // gone
+    REQUIRE(e.slotIndexForId(3) == 2);    // shifted left
+    REQUIRE(e.slotIndexForId(7) == 6);
+}
+
+TEST_CASE("Phase 3-3c: modulator/fx ids are stable across removes") {
+    Engine e;
+    const int m0 = e.addModulator();
+    const int m1 = e.addModulator();
+    REQUIRE(m0 == Engine::kInitialMods);        // after the 4 initial mods
+    REQUIRE(m1 == Engine::kInitialMods + 1);
+    e.removeModulator(m0);
+    REQUIRE(e.modIndexForId(m0) == -1);
+    // m1 still resolves; its id is unchanged, now at a lower index.
+    REQUIRE(e.modIndexForId(m1) == Engine::kInitialMods);
+
+    const int f0 = e.addFx(Engine::FxType::Delay);
+    REQUIRE(f0 == 0);
+    e.removeFx(f0);
+    REQUIRE(e.fxIndexForId(f0) == -1);
+}

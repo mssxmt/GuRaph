@@ -69,18 +69,19 @@ public:
     // SamplerVoice's borrowed pointer stays valid.
     bool loadSampleFile(const juce::File& file);
 
-    // Phase 3-3b-2b: dynamic module add/remove (palette DnD). Returns the new
-    // module's Engine index, or -1 on failure. Non-RT (make_unique / erase +
-    // pattern copy / route add); call from the message thread while stopped.
-    // TEMPORARY wiring (see .cpp): add seeds an audible baseline (cloned
-    // rhythm / mod route / fixed FX params). A truly modular system would
-    // leave new modules silent until patched (Phase 3-4 clay-welding).
+    // Phase 3-3b-2b: dynamic module add/remove (palette DnD). add* return the
+    // new module's Engine id (stable across removes, Phase 3-3c), or -1 on
+    // failure. Non-RT (make_unique / erase + pattern copy / route add); call
+    // from the message thread while stopped. TEMPORARY wiring (see .cpp): add
+    // seeds an audible baseline (cloned rhythm / mod route / fixed FX params).
+    // A truly modular system would leave new modules silent until patched
+    // (Phase 3-4 clay-welding).
     int  addSlotModule(int voiceSub);
     int  addModulatorModule();
     int  addFxModule(int fxSub);
-    void removeSlotModule(int idx);
-    void removeModulatorModule(int idx);
-    void removeFxModule(int idx);
+    void removeSlotModule(int id);
+    void removeModulatorModule(int id);
+    void removeFxModule(int id);
 
 private:
     // engine_ stays private on purpose: reaching into Transport/Seq/Voice

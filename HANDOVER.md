@@ -185,14 +185,23 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - **JUCE 8 落とし穴**: `findParentDragContainerFor`（`findDragContainerFor` でない）、`isAlreadyDragging` は private（`pressedItem_` クリアでリエントラ防止）
 - テスト: **128 ケース / 183295 assertions 全パス**（SculptGeometry 単体 6 追加、既存 122 は不変）
 - **手動テスト**: DnD 追加/ヒットテスト/削除の実機操作はユーザー確認待ち
-- **申し送り**: 削除後インデックスずれ（lumps_ ↔ Engine）は 3-3c id 化で解消。FM index ジェスチャは Slot 0 固定（per-module param マッピングは Phase 3-4+）。**塊のドラッグ移動**（現状は左ドラッグ=変形のみ、位置移動は別ジェスチャーが必要 — 画面外ドラッグ削除も、本来は「掴んで放り出す」形へ）。SEQ/Voice 分離 + 本格パッチは Phase 3-4
+- **申し送り**: ~~削除後インデックスずれ~~（→ Phase 3-3c で解消）。FM index ジェスチャは Slot 0 固定（per-module param マッピングは Phase 3-4+）。**塊のドラッグ移動**（現状は左ドラッグ=変形のみ、位置移動は別ジェスチャーが必要 — 画面外ドラッグ削除も、本来は「掴んで放り出す」形へ）。SEQ/Voice 分離 + 本格パッチは Phase 3-4
+
+### Phase 3-3c（id ベース参照 完了）
+- **安定 id**: Slot/Modulator/Fx に id（0 から採番、削除で変わらない）。`addSlot/addModulator/addFx` が id を返す（従来 index）。`removeSlot/removeModulator/removeFx(id)`。id→index lookup（`slotIndexForId/modIndexForId/fxIndexForId`）
+- **ModRoute**: `targetSlot` → `targetSlotId`（id 参照）。`sourceId` も modulator id。`applyModMatrix` は id lookup → 削除で壊れない
+- **lumps_**: `Lump.moduleIndex` → `moduleId`。`onRemoveLump(kind, moduleId)`。UI は id で安定参照
+- **setFx は id 管理外**: index ベース（Phase 3-3a）を維持、`fxIds_[slot] = -1`。UI は `addFx` で追加した FX のみ id 削除
+- **index API 維持**: `seq(i)/voice(i)/setActive(i)` 等は index のまま（既存テスト互換、id == index は削除前）
+- **id 採番 0 開始**: 削除を呼ばない既存テスト（`ModRoute{0,0,...}` 等）は id == index で維持
+- テスト: **133 ケース / 183320 assertions 全パス**（id 安定性 5 追加、既存 128 は不変）
+- **解消**: Phase 3-3b-2b の「削除後インデックスずれ」申し送り
 
 ## 次にやること（優先度順）
 
 1. **Phase 3-4: 粘土癒着パッチ**（モジュール間接続）。lump 同士を引き寄せて接着 → Engine の mod route / SEQ→Voice 接続。これが「本来モジュラー」の姿（SEQ/Voice 分離の契機、[[guraph-modular-philosophy]]）
-2. **Phase 3-3c**: id ベース参照（削除でインデックスずれ解消、lumps_ ↔ Engine index 同期）
-3. **Phase 3-5: マルチタッチ、音声リアクティブ変形、グリッチアーティファクト**
-4. 音の中身（C8b グラニュラー / C10 フィルター / 動的パッチング）: Phase 3 UI が進んだら並行で
+2. **Phase 3-5: マルチタッチ、音声リアクティブ変形、グリッチアーティファクト**
+3. 音の中身（C8b グラニュラー / C10 フィルター / 動的パッチング）: Phase 3 UI が進んだら並行で
 
 ## A4 で残した申し送り
 
