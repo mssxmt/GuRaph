@@ -10,6 +10,13 @@ PaletteView::PaletteView(GuRaphAudioProcessor& p) : processor_(p)
     };
 }
 
+int PaletteView::itemAt(juce::Point<int> p) const
+{
+    for (size_t i = 0; i < buttonRects_.size(); ++i)
+        if (buttonRects_[i].contains(p)) return static_cast<int>(i);
+    return -1;
+}
+
 void PaletteView::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xff141414));
@@ -39,13 +46,30 @@ void PaletteView::resized()
 
 void PaletteView::mouseDown(const juce::MouseEvent& e)
 {
-    const auto p = e.position.toInt();
-    for (size_t i = 0; i < buttonRects_.size(); ++i)
-    {
-        if (buttonRects_[i].contains(p))
-        {
-            if (onAddModule) onAddModule(items_[i].kind, items_[i].sub);
-            return;
-        }
-    }
+    // Record the item the press landed on; the drag itself starts in
+    // mouseDrag once the mouse moves past a small dead zone. Click-to-add
+    // was removed in Phase 3-3b-2b — adding now requires a drag onto the
+    // canvas.
+    pressedItem_ = itemAt(e.position.toInt());
+}
+
+void PaletteView::mouseDrag(const juce::MouseEvent& e)
+{
+    if (pressedItem_ < 0) return;
+    if (e.getDistanceFromDragStart() < 6) return;   // dead zone: ignore tiny moves
+    // findParentDragContainerFor walks ancestors for a DragAndDropContainer
+    // (the editor). Re-entry is blocked by clearing pressedItem_ below — we
+    // only start one drag per press.
+    auto* container = juce::DragAndDropContainer::findParentDragContainerFor(this);
+    if (container == nullptr) return;
+    const auto& item = items_[static_cast<size_t>(pressedItem_)];
+    // Pack "kind:sub" — SculptView parses this on drop.
+    const juce::String desc = juce::String(item.kind) + ":" + juce::String(item.sub);
+    // Snapshot only the pressed button for the drag image. Without this the
+    // default drag image (the whole PaletteView) makes the entire list look
+    // like it moves with the cursor.
+    const auto& btnRect = buttonRects_[static_cast<size_t>(pressedItem_)];
+    const juce::Image snapshot = createComponentSnapshot(btnRect, false, 1.0f);
+    container->startDragging(desc, this, juce::ScaledImage(snapshot), /*allowCrossWindow*/ true);
+    pressedItem_ = -1;   // the DnD system owns the gesture now
 }

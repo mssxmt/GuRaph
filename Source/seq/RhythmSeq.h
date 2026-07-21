@@ -48,6 +48,18 @@ public:
         if (st.plockCount < 4) st.plocks[st.plockCount++] = {paramId, value};
     }
 
+    // Phase 3-3b-2b: duplicate just the pattern (steps + length) from another
+    // seq. RhythmSeq itself stays non-copyable (Dejavu& member), but the note
+    // grid is plain data we can clone. The palette "add slot" gesture uses
+    // this to seed a new slot with an audible rhythm.
+    // TEMPORARY stopgap: a truly modular system leaves a new voice silent
+    // until a SEQ module is patched into it (Phase 3-4 clay-welding). We
+    // clone Slot 0's pattern so added slots make sound right away.
+    void copyPatternFrom(const RhythmSeq& src) {
+        steps_ = src.steps_;
+        length_ = src.length_;
+    }
+
     template <typename Emit>
     void process(const BeatRange& r, const Transport& t, Emit emit) {
         // Global grid index k covers positions in half-open [startBeat, endBeat).

@@ -69,12 +69,18 @@ public:
     // SamplerVoice's borrowed pointer stays valid.
     bool loadSampleFile(const juce::File& file);
 
-    // Phase 3-3b-2: dynamic module add (palette UI). Returns the new module's
-    // Engine index, or -1 on failure. Non-RT (Engine make_unique); call from
-    // the message thread while stopped.
-    int addSlotModule(int voiceSub) { return engine_.addSlot(guraph::Engine::VoiceType{ voiceSub }); }
-    int addModulatorModule()        { return engine_.addModulator(); }
-    int addFxModule(int fxSub)      { return engine_.addFx(guraph::Engine::FxType{ fxSub + 1 }); }
+    // Phase 3-3b-2b: dynamic module add/remove (palette DnD). Returns the new
+    // module's Engine index, or -1 on failure. Non-RT (make_unique / erase +
+    // pattern copy / route add); call from the message thread while stopped.
+    // TEMPORARY wiring (see .cpp): add seeds an audible baseline (cloned
+    // rhythm / mod route / fixed FX params). A truly modular system would
+    // leave new modules silent until patched (Phase 3-4 clay-welding).
+    int  addSlotModule(int voiceSub);
+    int  addModulatorModule();
+    int  addFxModule(int fxSub);
+    void removeSlotModule(int idx);
+    void removeModulatorModule(int idx);
+    void removeFxModule(int idx);
 
 private:
     // engine_ stays private on purpose: reaching into Transport/Seq/Voice

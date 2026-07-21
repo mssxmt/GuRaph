@@ -146,6 +146,50 @@ bool GuRaphAudioProcessor::loadSampleFile(const juce::File& file)
     return true;
 }
 
+// Phase 3-3b-2b: palette DnD add/remove. Each add seeds an audible baseline
+// so the user hears the new module immediately; a truly modular system would
+// leave it silent until patched (Phase 3-4 clay-welding). These wiring
+// choices are TEMPORARY stopgaps, called out per-method.
+int GuRaphAudioProcessor::addSlotModule(int voiceSub)
+{
+    const int idx = engine_.addSlot(guraph::Engine::VoiceType{ voiceSub });
+    if (idx < 0) return idx;
+    // TEMPORARY: clone Slot 0's rhythm so the new voice makes sound. Truly
+    // modular: the voice is silent until a SEQ is patched in (Phase 3-4).
+    if (engine_.numSlots() > 0)
+        engine_.seq(idx).copyPatternFrom(engine_.seq(0));
+    engine_.setActive(idx, true);
+    engine_.setGain(idx, 0.5f);   // leave headroom alongside Slot 0
+    return idx;
+}
+
+int GuRaphAudioProcessor::addModulatorModule()
+{
+    const int idx = engine_.addModulator();
+    if (idx < 0) return idx;
+    // TEMPORARY: wire to Slot 0's FM index at moderate depth so the user
+    // hears the modulator work. Real patching is Phase 3-4 clay-welding.
+    engine_.addModRoute({ idx, /*targetSlot*/ 0, guraph::FmVoice::kFmIndex, /*amount*/ 0.5f });
+    return idx;
+}
+
+int GuRaphAudioProcessor::addFxModule(int fxSub)
+{
+    // Palette convention: 0=Bitcrush..4=Stutter (None excluded). +1 maps to
+    // the Engine FxType enum (None=0).
+    const int idx = engine_.addFx(guraph::Engine::FxType{ fxSub + 1 });
+    if (idx < 0) return idx;
+    if (auto* fx = engine_.fx(idx)) {
+        applyFixedParams(fx, fxSub + 1);
+        fx->setParam(representativeParamId(fxSub + 1), 0.5f);  // audible baseline
+    }
+    return idx;
+}
+
+void GuRaphAudioProcessor::removeSlotModule(int idx)      { engine_.removeSlot(idx); }
+void GuRaphAudioProcessor::removeModulatorModule(int idx) { engine_.removeModulator(idx); }
+void GuRaphAudioProcessor::removeFxModule(int idx)        { engine_.removeFx(idx); }
+
 bool GuRaphAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 {
     return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();

@@ -11,8 +11,12 @@ class GuRaphAudioProcessor;
 // GuRaphAudioProcessorEditor - main window.
 //
 // Phase 3: hosts SculptView (3D canvas) + PaletteView (module buttons).
+// Phase 3-3b-2b: also a DragAndDropContainer so PaletteView can start drags
+// that land on SculptView (drop = add module + lump; off-canvas drag on a
+// lump = remove).
 //==============================================================================
-class GuRaphAudioProcessorEditor : public juce::AudioProcessorEditor
+class GuRaphAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                   public juce::DragAndDropContainer
 {
 public:
     explicit GuRaphAudioProcessorEditor(GuRaphAudioProcessor&);

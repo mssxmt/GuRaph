@@ -1,12 +1,14 @@
 #include "SculptView.h"
+#include "SculptGeometry.h"
 #include "../PluginProcessor.h"
 #include <cmath>
 #include <vector>
 
-// Phase 3-3b-1: multiple clay lumps. Each Lump is an independent mass-spring
-// icosahedron at a 3D offset. Only the dragged lump receives the drag force;
-// the others settle. Initial state: one lump (Slot 0, FM) matching Phase 3-2.
-// Palette DnD (3-3b-2) will push more lumps.
+// Phase 3-3b-2b: palette DnD lands on this view. Lumps are picked by
+// projecting each lump centre to screen (SculptGeometry::pickNearestLump);
+// dragging a lump off-canvas marks it for removal on mouseUp. The FM-index
+// gesture stays wired to Slot 0 for now — per-module param mapping arrives
+// with the per-module gesture surface (Phase 3-4+).
 
 namespace {
 
@@ -123,12 +125,70 @@ void SculptView::physicsStep(Lump& lump, float dt, int lumpIndex)
     }
 }
 
+int SculptView::pickLump(juce::Point<float> screenPos) const
+{
+    if (lumps_.empty()) return -1;
+    // Fold the renderer's rotation*scale into the lump centres before
+    // projecting. worldToScreen itself is rotation-free (pure, JUCE-free);
+    // applying orbit+scale here keeps the projected centres aligned with
+    // where the lumps actually render, so picking tracks the camera instead
+    // of drifting as the user orbits. (mat is column-major, so tx uses the
+    // first row of each column: m[0], m[4], m[8].)
+    const auto rot = juce::Matrix3D<float>::rotation(
+        juce::Vector3D<float>(cameraPitch_, cameraYaw_, 0.0f));
+    const auto& m = rot.mat;
+    const float s = 1.0f * (1.0f + 0.5f * pulse_);
+    std::vector<guraph::sculpt::Vec3> centres;
+    centres.reserve(lumps_.size());
+    for (const auto& l : lumps_) {
+        const float x = l.offset.x, y = l.offset.y, z = l.offset.z;
+        centres.push_back({
+            s * (m[0]*x + m[4]*y + m[8]*z),
+            s * (m[1]*x + m[5]*y + m[9]*z),
+            0.0f
+        });
+    }
+    // Generous threshold: a lump renders ~1.0 world unit across, so its
+    // screen footprint is large; we want "comfortably grab the nearest
+    // lump", not pixel-accurate aim.
+    return guraph::sculpt::pickNearestLump(
+        centres,
+        { screenPos.x, screenPos.y },
+        getWidth(), getHeight(),
+        120.0f);
+}
+
+bool SculptView::isInterestedInDragSource(const SourceDetails&)
+{
+    return true;   // accept any drag originating from the palette
+}
+
+void SculptView::itemDropped(const SourceDetails& details)
+{
+    // PaletteView packs "kind:sub" into the drag description.
+    const juce::String desc = details.description.toString();
+    const int sep = desc.indexOfChar(':');
+    if (sep < 0) return;
+    const int kind = desc.substring(0, sep).getIntValue();
+    const int sub  = desc.substring(sep + 1).getIntValue();
+    // Drop point (component-local) -> world offset on the z=0 plane.
+    // Approximate (ignores camera orbit); good enough for "place roughly
+    // here".
+    const auto wp = guraph::sculpt::screenToWorld(
+        { static_cast<float>(details.localPosition.x),
+          static_cast<float>(details.localPosition.y) },
+        getWidth(), getHeight());
+    if (onDropAddModule)
+        onDropAddModule(kind, sub, juce::Vector3D<float>(wp.x, wp.y, wp.z));
+}
+
 void SculptView::mouseDown(const juce::MouseEvent& e)
 {
     lastMouse_ = e.position;
-    // Phase 3-3b-1: knead the nearest lump. For now, with one lump, that's
-    // index 0; multi-lump picking (ray-cast) arrives in 3-3b-2.
-    if (! lumps_.empty()) draggedLump_ = 0;
+    // Phase 3-3b-2b: pick the nearest lump by projecting each lump centre
+    // to screen. -1 = empty space; a left-drag there does nothing.
+    draggedLump_ = pickLump(e.position);
+    removeOnRelease_ = false;
 }
 
 void SculptView::mouseDrag(const juce::MouseEvent& e)
@@ -140,19 +200,37 @@ void SculptView::mouseDrag(const juce::MouseEvent& e)
         cameraPitch_ += delta.y * 0.01f;
         cameraPitch_ = std::clamp(cameraPitch_, -1.4f, 1.4f);
     }
-    else
+    else if (draggedLump_ >= 0)
     {
+        // Phase 3-3b-2b: dragging a lump outside the canvas marks it for
+        // removal on release; otherwise the drag kneads it. The FM-index
+        // gesture stays on Slot 0 — per-module param mapping is Phase 3-4+.
+        removeOnRelease_ = ! getLocalBounds().contains(e.position.toInt());
         dragFx_.store(delta.x * 5.0f, std::memory_order_relaxed);
         dragFy_.store(-delta.y * 5.0f, std::memory_order_relaxed);
-        const float idx = std::clamp(e.position.x / static_cast<float>(std::max(1, getWidth())), 0.0f, 1.0f);
-        processor_.fmIndexValue.store(idx, std::memory_order_relaxed);
+        if (draggedLump_ == 0)
+        {
+            const float idx = std::clamp(e.position.x / static_cast<float>(std::max(1, getWidth())), 0.0f, 1.0f);
+            processor_.fmIndexValue.store(idx, std::memory_order_relaxed);
+        }
     }
     lastMouse_ = e.position;
 }
 
 void SculptView::mouseUp(const juce::MouseEvent&)
 {
-    draggedLump_ = -1;
+    // Phase 3-3b-2b: tear off the lump if it was dragged off-canvas. Read
+    // its Engine binding first, erase the lump, then ask the editor to
+    // remove the Engine module.
+    if (draggedLump_ >= 0 && removeOnRelease_)
+    {
+        const int kind = lumps_[draggedLump_].moduleKind;
+        const int eidx = lumps_[draggedLump_].moduleIndex;
+        removeLump(draggedLump_);
+        if (onRemoveLump) onRemoveLump(kind, eidx);
+    }
+    draggedLump_    = -1;
+    removeOnRelease_ = false;
     dragFx_.store(0.0f, std::memory_order_relaxed);
     dragFy_.store(0.0f, std::memory_order_relaxed);
 }
@@ -165,6 +243,12 @@ void SculptView::addLump(int moduleKind, int moduleIndex, juce::Vector3D<float> 
     lump.moduleKind  = moduleKind;
     lump.moduleIndex = moduleIndex;
     lumps_.push_back(std::move(lump));
+}
+
+void SculptView::removeLump(int lumpIndex)
+{
+    if (lumpIndex >= 0 && lumpIndex < static_cast<int>(lumps_.size()))
+        lumps_.erase(lumps_.begin() + lumpIndex);
 }
 
 void SculptView::newOpenGLContextCreated()
@@ -266,7 +350,11 @@ void SculptView::renderOpenGL()
         const auto mvp = proj * baseView * rot * scale * modelTrans;
 
         glUniformMatrix4fv(locMVP_, 1, GL_FALSE, mvp.mat);
-        glUniform3f(locColor_, 1.0f, 1.0f, 1.0f);
+        // Phase 3-3b-2b: tint the lump being torn off red as feedback.
+        if (li == draggedLump_ && removeOnRelease_)
+            glUniform3f(locColor_, 1.0f, 0.3f, 0.3f);
+        else
+            glUniform3f(locColor_, 1.0f, 1.0f, 1.0f);
 
         glEnableVertexAttribArray(locPos_);
         glVertexAttribPointer(locPos_, 3, GL_FLOAT, GL_FALSE, 0, nullptr);

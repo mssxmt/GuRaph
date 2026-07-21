@@ -19,6 +19,7 @@ add_executable(guraph_tests
     ../../dsp/tests/ModulatorTests.cpp
     ../../engine/tests/EngineTests.cpp
     ../../ui/tests/CanvasGeometryTests.cpp
+    ../../ui/tests/SculptGeometryTests.cpp
 )
 target_include_directories(guraph_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
 target_link_libraries(guraph_tests PRIVATE Catch2::Catch2WithMain)

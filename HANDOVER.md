@@ -175,15 +175,24 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - `SculptView`: `addLump(kind, index, offset)`、`numLumps()`。新塊は x 方向にずらして配置
 - `PluginEditor`: PaletteView + SculptView を配置（左 120px + 残り）、`onAddModule` で Engine 追加 + SculptView::addLump
 - **ユーザー確認: 塊が増える、OK**
-- 次は **3-3b-2b**: ドラッグで追加（DnD）、複数塊のヒットテスト、削除（画面外ドラッグ）、音的接続（追加モジュールを active/mod route）
+
+### Phase 3-3b-2b（DnD 追加 + ヒットテスト + 削除 + 音的接続 完了）
+- **DnD 追加**: `PaletteView::mouseDrag` → `findParentDragContainerFor` → `startDragging`（description "kind:sub" を pack、クリック追加廃止）。`PluginEditor` を `DragAndDropContainer` 化、`SculptView` を `DragAndDropTarget` 化（`itemDropped` で `SculptGeometry::screenToWorld` によりドロップ位置→3D offset → `onDropAddModule`）
+- **複数塊ヒットテスト**: `SculptGeometry::pickNearestLump`（各 lump の offset をスクリーン投影、最近傍を閾値 120px で選択）。`mouseDown` が常に index 0 だったのを切替
+- **削除（画面外ドラッグ）**: lump を SculptView bounds 外に左ドラッグ → `removeOnRelease_`（赤 tint でフィードバック）→ `mouseUp` で `removeLump` + `onRemoveLump` → `removeSlot/Modulator/FxModule`
+- **音的接続（TEMPORARY）**: `addSlotModule` = Slot 0 の rhythm コピー（`RhythmSeq::copyPatternFrom` 新設）+ `setActive` + `setGain(0.5)`。`addModulatorModule` = FM index へ mod route（amount 0.5）。`addFxModule` = fixed params + representative param(0.5)。本来モジュラーでは「SEQ をパッチで繋いではじめて発音」であり Phase 3-4 までの暫定ハック（[[guraph-modular-philosophy]] 参照）
+- `Source/ui/SculptGeometry.h` 新設（JUCE 非依存 pure: screenToWorld/worldToScreen/pickNearestLump）。`RhythmSeq::copyPatternFrom` 追加（non-copyable 維持で pattern のみ複製）
+- **JUCE 8 落とし穴**: `findParentDragContainerFor`（`findDragContainerFor` でない）、`isAlreadyDragging` は private（`pressedItem_` クリアでリエントラ防止）
+- テスト: **128 ケース / 183295 assertions 全パス**（SculptGeometry 単体 6 追加、既存 122 は不変）
+- **手動テスト**: DnD 追加/ヒットテスト/削除の実機操作はユーザー確認待ち
+- **申し送り**: 削除後インデックスずれ（lumps_ ↔ Engine）は 3-3c id 化で解消。FM index ジェスチャは Slot 0 固定（per-module param マッピングは Phase 3-4+）。**塊のドラッグ移動**（現状は左ドラッグ=変形のみ、位置移動は別ジェスチャーが必要 — 画面外ドラッグ削除も、本来は「掴んで放り出す」形へ）。SEQ/Voice 分離 + 本格パッチは Phase 3-4
 
 ## 次にやること（優先度順）
 
-1. **Phase 3-2: 軟体物理**（塊をドラッグ/ピンチで変形 → param 操作）。3D メッシュの質点-バネ or PBD。変形量 → FM index / depth / cutoff 等
-2. **Phase 3-3: パレット DnD**（モジュール追加/削除）。削除は「引き剥がす（画面外ドラッグ）」仮採用
-3. **Phase 3-4: 粘土癒着パッチ**（モジュール間接続）
-4. **Phase 3-5: マルチタッチ、音声リアクティブ変形、グリッチアーティファクト**
-5. 音の中身（C8b グラニュラー / C10 フィルター / 動的パッチング）: Phase 3 UI が進んだら並行で
+1. **Phase 3-4: 粘土癒着パッチ**（モジュール間接続）。lump 同士を引き寄せて接着 → Engine の mod route / SEQ→Voice 接続。これが「本来モジュラー」の姿（SEQ/Voice 分離の契機、[[guraph-modular-philosophy]]）
+2. **Phase 3-3c**: id ベース参照（削除でインデックスずれ解消、lumps_ ↔ Engine index 同期）
+3. **Phase 3-5: マルチタッチ、音声リアクティブ変形、グリッチアーティファクト**
+4. 音の中身（C8b グラニュラー / C10 フィルター / 動的パッチング）: Phase 3 UI が進んだら並行で
 
 ## A4 で残した申し送り
 
