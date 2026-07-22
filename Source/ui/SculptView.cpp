@@ -284,13 +284,26 @@ void SculptView::mouseUp(const juce::MouseEvent&)
     dragFy_.store(0.0f, std::memory_order_relaxed);
 }
 
-void SculptView::addLump(int moduleKind, int moduleId, juce::Vector3D<float> offset)
+void SculptView::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    // Phase 3-fix: double-click a Sampler lump to (re)load its sample via a
+    // FileChooser. Only Slot lumps whose voice is Sampler qualify, so the
+    // gesture stays a Sampler-only affordance (FM/AM/FX lumps ignore it).
+    const int li = pickLump(e.position);
+    if (li < 0) return;
+    const Lump& l = lumps_[li];
+    if (l.moduleKind == 0 && l.voiceSub == 2 && onRequestLoadSample)
+        onRequestLoadSample();
+}
+
+void SculptView::addLump(int moduleKind, int moduleId, int voiceSub, juce::Vector3D<float> offset)
 {
     Lump lump;
     initLumpAsIco(lump);
     lump.offset     = offset;
     lump.moduleKind = moduleKind;
     lump.moduleId   = moduleId;
+    lump.voiceSub   = voiceSub;
     lumps_.push_back(std::move(lump));
 }
 

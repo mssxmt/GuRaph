@@ -32,11 +32,12 @@ public:
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
+    void mouseDoubleClick(const juce::MouseEvent&) override;   // Phase 3-fix: Sampler reload
 
     bool isInterestedInDragSource(const SourceDetails&) override;
     void itemDropped(const SourceDetails&) override;
 
-    void addLump(int moduleKind, int moduleId, juce::Vector3D<float> offset);
+    void addLump(int moduleKind, int moduleId, int voiceSub, juce::Vector3D<float> offset);
     void removeLump(int lumpIndex);
     int  numLumps() const { return static_cast<int>(lumps_.size()); }
 
@@ -47,6 +48,9 @@ public:
     // weld/unweld distance of a Slot lump.
     std::function<void(int modId, int slotId)> onWeld;
     std::function<void(int modId, int slotId)> onUnweld;
+    // Phase 3-fix: a Sampler lump was double-clicked -> host opens a FileChooser
+    // to (re)load the sample (broadcast to every Sampler slot).
+    std::function<void()> onRequestLoadSample;
 
 private:
     void newOpenGLContextCreated() override;
@@ -64,6 +68,9 @@ private:
         juce::Vector3D<float>              offset;        // scene position
         int   moduleKind = 0;   // 0=slot, 1=modulator, 2=fx
         int   moduleId   = 0;   // Phase 3-3c: stable Engine id (survives erase)
+        // Phase 3-fix: voice subtype when moduleKind==0 (0=Fm, 1=Am, 2=Sampler).
+        // Identifies Sampler lumps for the double-click reload gesture.
+        int   voiceSub   = 0;
     };
 
     void initLumpAsIco(Lump& lump);

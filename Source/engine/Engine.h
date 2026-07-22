@@ -160,6 +160,17 @@ public:
         if (auto* sv = dynamic_cast<SamplerVoice*>(slots_[slot]->voice.get()))
             sv->setBuffer(data, length, sampleRate);
     }
+    // Phase 3-fix: hand the same sample buffer to EVERY Sampler slot. A sample
+    // loaded once (FileChooser) must be heard on dynamically-added Sampler
+    // slots too — the Phase 2 single-slot code only armed Slot 0, so Palette
+    // DnD Sampler lumps (added as id >= 1) played silence. RT-safe leaf: just
+    // pointer + length + sr copies into each SamplerVoice.
+    void setSamplerBufferAll(const float* data, int length, double sampleRate) {
+        for (auto& s : slots_)
+            if (s->voiceType == VoiceType::Sampler)
+                if (auto* sv = dynamic_cast<SamplerVoice*>(s->voice.get()))
+                    sv->setBuffer(data, length, sampleRate);
+    }
     void setSamplerNumSlices(int slot, int n) {
         if (slot < 0 || slot >= static_cast<int>(slots_.size())) return;
         if (auto* sv = dynamic_cast<SamplerVoice*>(slots_[slot]->voice.get()))

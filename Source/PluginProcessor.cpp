@@ -154,6 +154,10 @@ bool GuRaphAudioProcessor::loadSampleFile(const juce::File& file)
     }
     sampleOriginalSr_ = reader->sampleRate > 0.0 ? reader->sampleRate : 48000.0;
     sampleLoaded_ = true;
+    // Phase 3-fix: re-arm every Sampler slot, not just Slot 0. A load mid-
+    // session must reach dynamically-added Sampler lumps (Palette DnD) too.
+    engine_.setSamplerBufferAll(sampleBuffer_.getReadPointer(0),
+                                sampleBuffer_.getNumSamples(), sampleOriginalSr_);
     return true;
 }
 
@@ -176,6 +180,11 @@ int GuRaphAudioProcessor::addSlotModule(int voiceSub)
         engine_.setActive(idx, true);
         engine_.setGain(idx, 0.5f);   // leave headroom alongside Slot 0
     }
+    // Phase 3-fix: a freshly-added Sampler slot must inherit the loaded sample
+    // now, otherwise it stays silent until the next FileChooser load.
+    if (idx >= 0 && voiceSub == 2 && sampleLoaded_)
+        engine_.setSamplerBuffer(idx, sampleBuffer_.getReadPointer(0),
+                                 sampleBuffer_.getNumSamples(), sampleOriginalSr_);
     return id;
 }
 

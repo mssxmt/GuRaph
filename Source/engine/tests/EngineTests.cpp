@@ -419,6 +419,35 @@ TEST_CASE("C6b: SamplerVoice plays a buffer through the engine (a==b, blockSize)
     REQUIRE(peak > 0.05f);
 }
 
+// --- Phase 3-fix: sampler buffer broadcast to every Sampler slot -----------
+
+TEST_CASE("Phase 3-fix: setSamplerBufferAll broadcasts the buffer to every Sampler slot") {
+    constexpr double kPi = 3.14159265358979323846;
+    std::vector<float> buf(2000);
+    for (int i = 0; i < 2000; ++i)
+        buf[i] = static_cast<float>(std::sin(2.0 * kPi * 100.0 * i / 48000.0));
+
+    Engine e;
+    e.prepare(48000.0, 256);
+    e.transport().setBpm(140.0);
+    // Two Sampler slots: the default index 0, plus a dynamically added one.
+    e.setVoiceType(0, Engine::VoiceType::Sampler);
+    e.addSlot(Engine::VoiceType::Sampler);
+    e.setSamplerBufferAll(buf.data(), (int)buf.size(), 48000.0);
+    // Mute slot 0 and trigger only slot 1 — if the broadcast missed slot 1 it
+    // stays silent. This proves setSamplerBufferAll reaches added slots, not
+    // just Slot 0 (the Phase 2 single-slot assumption that broke in Phase 3).
+    e.setActive(0, false);
+    e.seq(1).setLength(4);
+    e.seq(1).setStep(0, true, 1.0f, 60, 1.0f);
+    e.transport().play();
+    std::vector<float> out(48000);
+    render(e, out.data(), (int)out.size(), 256);
+    float peak = 0.0f;
+    for (float s : out) peak = std::max(peak, std::fabs(s));
+    REQUIRE(peak > 0.05f);
+}
+
 // --- Task C7: mod matrix -----------------------------------------------------
 
 TEST_CASE("C7: LFO mod route changes the render vs no-mod") {
