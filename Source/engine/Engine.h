@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <vector>
@@ -168,6 +169,18 @@ public:
     // ---- mod matrix
     Modulator& modulator(int i)             { return *modulators_[i]; }
     void addModRoute(const ModRoute& r)     { modRoutes_.push_back(r); }
+    // Phase 3-4a: remove the route matching (sourceId, targetSlotId, paramId).
+    // Used by clay-welding's unweld gesture. Id-based, so it survives removes.
+    void removeModRoute(int sourceId, int targetSlotId, uint32_t paramId) {
+        modRoutes_.erase(
+            std::remove_if(modRoutes_.begin(), modRoutes_.end(),
+                [&](const ModRoute& r) {
+                    return r.sourceId == sourceId
+                        && r.targetSlotId == targetSlotId
+                        && r.paramId == paramId;
+                }),
+            modRoutes_.end());
+    }
     void clearModRoutes()                   { modRoutes_.clear(); }
     void setDejavuProbability(int channel, float prob) {
         dejavu_.setProbability(channel, prob);

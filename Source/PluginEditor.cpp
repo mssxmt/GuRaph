@@ -29,6 +29,16 @@ GuRaphAudioProcessorEditor::GuRaphAudioProcessorEditor(GuRaphAudioProcessor& p)
         else if (kind == 2) processorRef_.removeFxModule(moduleId);
     };
 
+    // Phase 3-4a: clay-welding. A Mod lump dragged onto a Slot lump welds ->
+    // Engine gains a ModRoute (Mod -> Slot FM index). Dragged apart, the
+    // route is severed. TEMPORARY target (FM index); param selection UI later.
+    sculpt_.onWeld = [this](int modId, int slotId) {
+        processorRef_.addModRouteForModule(modId, slotId);
+    };
+    sculpt_.onUnweld = [this](int modId, int slotId) {
+        processorRef_.removeModRouteForModule(modId, slotId);
+    };
+
     setSize(1024, 600);
 }
 

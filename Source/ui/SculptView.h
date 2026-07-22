@@ -1,23 +1,24 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_opengl/juce_opengl.h>
+#include "SculptGeometry.h"
 #include <atomic>
 #include <functional>
 #include <memory>
-#include <vector>
+#include <set>
 #include <utility>
+#include <vector>
 
 class GuRaphAudioProcessor;
 
 // SculptView: Phase 3 sculpt UI — 3D clay lumps in an OpenGL canvas.
 //
-// Phase 3-3b-2b: the view is now a DragAndDropTarget so palette items can be
-// dropped onto it to add a lump at the drop point (world offset derived from
-// the screen position via SculptGeometry). Left-dragging a lump off-canvas
-// marks it for removal — release tears it off and asks the editor to remove
-// the bound Engine module. Picking uses SculptGeometry::pickNearestLump so
-// the kneading drag targets the lump under the cursor instead of always
-// index 0.
+// Phase 3-4a: clay-welding. Drag a lump by its CORE (centre ~40% of its
+// screen footprint) to MOVE it; drag the RING to KNEAD it (FM-index gesture
+// on Slot 0). Drag a Modulator lump near a Slot lump and they weld — a
+// green line appears and the Engine gains a ModRoute (Mod -> Slot's FM
+// index). Drag them apart and the weld severs (hysteresis prevents chatter).
+// This is the modular patch surface; SEQ/Voice separation arrives later.
 class SculptView : public juce::Component,
                    private juce::OpenGLRenderer,
                    public juce::DragAndDropTarget
@@ -32,29 +33,27 @@ public:
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
 
-    // DragAndDropTarget (Phase 3-3b-2b): accept palette drags.
     bool isInterestedInDragSource(const SourceDetails&) override;
     void itemDropped(const SourceDetails&) override;
 
-    // Phase 3-3b-2: add a clay lump bound to an Engine module (kind/index).
-    // offset is the lump's 3D position in the scene.
     void addLump(int moduleKind, int moduleId, juce::Vector3D<float> offset);
-    // Phase 3-3b-2b: remove a lump by its vector index. Engine module
-    // removal is the editor's job — it owns the kind/index binding lookup.
     void removeLump(int lumpIndex);
     int  numLumps() const { return static_cast<int>(lumps_.size()); }
 
-    // Phase 3-3b-2b: fired on palette drop. Editor adds the Engine module
-    // and calls addLump with the returned index.
     std::function<void(int kind, int sub, juce::Vector3D<float> offset)> onDropAddModule;
-    // Phase 3-3b-2b: fired when a lump is dragged off-canvas. Editor removes
-    // the Engine module bound to (kind, engineIndex).
     std::function<void(int kind, int moduleId)> onRemoveLump;
+    // Phase 3-4a: clay-welding edges. Fired (modId, slotId) on the message
+    // thread (via MessageManager::callAsync) when a Mod lump crosses the
+    // weld/unweld distance of a Slot lump.
+    std::function<void(int modId, int slotId)> onWeld;
+    std::function<void(int modId, int slotId)> onUnweld;
 
 private:
     void newOpenGLContextCreated() override;
     void renderOpenGL() override;
     void openGLContextClosing() override;
+
+    enum class DragMode { None, Move, Knead };
 
     struct Mass { juce::Vector3D<float> pos, vel; };
 
@@ -69,7 +68,15 @@ private:
 
     void initLumpAsIco(Lump& lump);
     void physicsStep(Lump& lump, float dt, int lumpIndex);
-    int  pickLump(juce::Point<float> screenPos) const;   // -1 if none under cursor
+    int  pickLump(juce::Point<float> screenPos) const;
+    // Phase 3-4a: lump centre transformed by the renderer's rotation*scale
+    // (shared by pickLump and the core/ring split). Pure of side effects.
+    guraph::sculpt::Vec3 lumpCentreWorld(int lumpIndex) const;
+    juce::Point<float>   lumpCentreOnScreen(int lumpIndex) const;
+    const Lump* findLumpByModuleId(int id) const;
+    // Phase 3-4a: sever (and notify onUnweld for) any weld involving this
+    // module id — called before erasing a lump so routes don't dangle.
+    void severWeldsForModule(int moduleId);
 
     GuRaphAudioProcessor& processor_;
     juce::OpenGLContext   openGLContext_;
@@ -79,13 +86,16 @@ private:
     float pulse_ = 0.0f;
 
     std::unique_ptr<juce::OpenGLShaderProgram> shader_;
-    GLuint vbo_ = 0, ibo_ = 0;
+    GLuint vbo_ = 0, ibo_ = 0, weldVbo_ = 0;   // weldVbo_: Phase 3-4a weld lines
     GLint  locMVP_ = 0, locColor_ = 0, locPos_ = 0;
 
     std::vector<Lump> lumps_;
-    int  draggedLump_   = -1;    // index of the lump a left-drag is kneading
-    bool removeOnRelease_ = false;   // Phase 3-3b-2b: dragged off-canvas
-    // Drag force is written on the message thread and read on the GL thread.
+    int      draggedLump_    = -1;
+    DragMode dragMode_       = DragMode::None;   // Phase 3-4a: move vs knead
+    bool     removeOnRelease_ = false;
+    // Phase 3-4a: welded (modId, slotId) pairs. Id-keyed so it survives removes.
+    std::set<std::pair<int, int>> welded_;
+
     std::atomic<float> dragFx_{0.0f};
     std::atomic<float> dragFy_{0.0f};
 

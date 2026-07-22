@@ -171,11 +171,9 @@ int GuRaphAudioProcessor::addSlotModule(int voiceSub)
 int GuRaphAudioProcessor::addModulatorModule()
 {
     const int id = engine_.addModulator();
-    if (id < 0) return id;
-    // TEMPORARY: wire to Slot id 0's FM index at moderate depth so the user
-    // hears the modulator work. Real patching is Phase 3-4 clay-welding.
-    // sourceId = new modulator id; targetSlotId = Slot 0's stable id.
-    engine_.addModRoute({ id, /*targetSlotId*/ 0, guraph::FmVoice::kFmIndex, /*amount*/ 0.5f });
+    // Phase 3-4a: no auto-route. The modulator is silent until the user
+    // welds it to a slot (onWeld) — modular principle: a module affects
+    // sound only when patched.
     return id;
 }
 
@@ -196,6 +194,17 @@ int GuRaphAudioProcessor::addFxModule(int fxSub)
 void GuRaphAudioProcessor::removeSlotModule(int id)      { engine_.removeSlot(id); }
 void GuRaphAudioProcessor::removeModulatorModule(int id) { engine_.removeModulator(id); }
 void GuRaphAudioProcessor::removeFxModule(int id)        { engine_.removeFx(id); }
+
+void GuRaphAudioProcessor::addModRouteForModule(int modId, int slotId)
+{
+    // Phase 3-4a: weld routes a modulator to a slot's FM index (param
+    // selection UI arrives later). amount 0.5 = moderate depth.
+    engine_.addModRoute({ modId, slotId, guraph::FmVoice::kFmIndex, 0.5f });
+}
+void GuRaphAudioProcessor::removeModRouteForModule(int modId, int slotId)
+{
+    engine_.removeModRoute(modId, slotId, guraph::FmVoice::kFmIndex);
+}
 
 bool GuRaphAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 {

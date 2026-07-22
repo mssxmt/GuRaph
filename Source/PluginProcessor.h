@@ -82,6 +82,11 @@ public:
     void removeSlotModule(int id);
     void removeModulatorModule(int id);
     void removeFxModule(int id);
+    // Phase 3-4a: clay-welding patch. Weld a modulator to a slot's FM index
+    // (onWeld), or sever it (onUnweld). Non-RT (modRoutes_ vector mutation);
+    // call from the message thread. Param selection UI arrives later.
+    void addModRouteForModule(int modId, int slotId);
+    void removeModRouteForModule(int modId, int slotId);
 
 private:
     // engine_ stays private on purpose: reaching into Transport/Seq/Voice

@@ -197,9 +197,21 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - テスト: **133 ケース / 183320 assertions 全パス**（id 安定性 5 追加、既存 128 は不変）
 - **解消**: Phase 3-3b-2b の「削除後インデックスずれ」申し送り
 
+### Phase 3-4a（粘土癒着パッチ — Mod→Slot 接着 完了）
+- **lump ドラッグ移動**: 左ドラッグで lump の **core（中心 40%）= 移動**、**ring = 変形**（FM index）。`lumpCentreWorld/OnScreen`（カメラ rot+scale 畳み込み）で core/ring 判定
+- **粘土癒着**: Mod lump を Slot lump に近接（距離 < 1.2）→ **接着**（緑の線 + Engine ModRoute Mod→FM index）。引き離し（> 2.0）→ **解除**。ヒステリシス（kWeld < kUnweld）でチャタリング防止
+- **onWeld/onUnweld**: `MessageManager::callAsync` で message thread に deferred（Engine の ModRoute 追加/削除は message thread、GL thread で直接触らない）
+- **addModulatorModule 仮接続廃止**: Modulator 単体は無効、接着で初めて変調（**モジュラー原則**: パッチされて初めて効く、[[guraph-modular-philosophy]]）
+- **Engine**: `removeModRoute(sourceId, targetSlotId, paramId)` 追加（unweld 用、id ベース）
+- **PluginProcessor**: `addModRouteForModule/removeModRouteForModule`（target=FM index 固定、amount 0.5）
+- **削除時の weld 解除**: `severWeldsForModule` が lump 削除前にその lump の weld を解除（onUnweld で ModRoute 削除、dangle 防止）
+- テスト: **133 ケース / 183320 assertions 全パス**（Phase 3-4a は UI 層、既存維持）
+- **手動テスト**: lump 移動/接着/解除の実機操作はユーザー確認待ち
+- **申し送り**: target param が FM index 固定（param 選択 UI は将来 Phase 3-4b）。Slot/Slot、FX 系の接着は未対応（現状 Mod→Slot のみ）。SEQ/Voice 分離は別 Phase（3-4c or 3-6）
+
 ## 次にやること（優先度順）
 
-1. **Phase 3-4: 粘土癒着パッチ**（モジュール間接続）。lump 同士を引き寄せて接着 → Engine の mod route / SEQ→Voice 接続。これが「本来モジュラー」の姿（SEQ/Voice 分離の契機、[[guraph-modular-philosophy]]）
+1. **Phase 3-4b**: 接着の target param 選択 UI、Slot/Slot・FX 系接着。SEQ/Voice 分離（3-4c）で本来モジュラーへ
 2. **Phase 3-5: マルチタッチ、音声リアクティブ変形、グリッチアーティファクト**
 3. 音の中身（C8b グラニュラー / C10 フィルター / 動的パッチング）: Phase 3 UI が進んだら並行で
 

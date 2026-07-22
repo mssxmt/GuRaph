@@ -1,14 +1,14 @@
 #include "SculptView.h"
 #include "SculptGeometry.h"
 #include "../PluginProcessor.h"
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
-// Phase 3-3b-2b: palette DnD lands on this view. Lumps are picked by
-// projecting each lump centre to screen (SculptGeometry::pickNearestLump);
-// dragging a lump off-canvas marks it for removal on mouseUp. The FM-index
-// gesture stays wired to Slot 0 for now — per-module param mapping arrives
-// with the per-module gesture surface (Phase 3-4+).
+// Phase 3-4a: clay-welding. Drag a lump's core to move it; drag its ring to
+// knead it. A Modulator lump dragged near a Slot lump welds (green line +
+// Engine ModRoute, Mod -> Slot FM index); dragged apart, unwelds. Hysteresis
+// on the weld/unweld distance prevents chatter.
 
 namespace {
 
@@ -57,6 +57,15 @@ void main() {
     frag = vec4(uColor, 1.0);
 }
 )";
+
+// Phase 3-4a: weld/unweld thresholds in world units, with hysteresis.
+constexpr float kWeldDist   = 1.2f;    // closer than this -> weld
+constexpr float kUnweldDist = 2.0f;    // farther than this -> unweld
+// Core (move) vs ring (knead) split, in approximate screen pixels.
+constexpr float kLumpScreenR = 60.0f;
+constexpr float kCoreRatio   = 0.6f;  // core (move) vs ring (knead) — generous so the move handle is easy to grab
+// Weld-line vertex buffer cap (pairs of endpoints).
+constexpr int kWeldVboVerts = 256;
 
 } // namespace
 
@@ -112,7 +121,7 @@ void SculptView::physicsStep(Lump& lump, float dt, int lumpIndex)
     }
     // Drag force (bipolar shear) applies only to the kneaded lump.
     juce::Vector3D<float> dragForce{ 0.0f, 0.0f, 0.0f };
-    if (lumpIndex == draggedLump_)
+    if (lumpIndex == draggedLump_ && dragMode_ == DragMode::Knead)
         dragForce = { dragFx_.load(std::memory_order_relaxed),
                       dragFy_.load(std::memory_order_relaxed),
                       0.0f };
@@ -125,32 +134,58 @@ void SculptView::physicsStep(Lump& lump, float dt, int lumpIndex)
     }
 }
 
-int SculptView::pickLump(juce::Point<float> screenPos) const
+guraph::sculpt::Vec3 SculptView::lumpCentreWorld(int lumpIndex) const
 {
-    if (lumps_.empty()) return -1;
-    // Fold the renderer's rotation*scale into the lump centres before
-    // projecting. worldToScreen itself is rotation-free (pure, JUCE-free);
-    // applying orbit+scale here keeps the projected centres aligned with
-    // where the lumps actually render, so picking tracks the camera instead
-    // of drifting as the user orbits. (mat is column-major, so tx uses the
-    // first row of each column: m[0], m[4], m[8].)
+    // Match the renderer's rotation*scale so the centre tracks the lump on
+    // screen as the camera orbits/pulses. (mat is column-major.)
     const auto rot = juce::Matrix3D<float>::rotation(
         juce::Vector3D<float>(cameraPitch_, cameraYaw_, 0.0f));
     const auto& m = rot.mat;
     const float s = 1.0f * (1.0f + 0.5f * pulse_);
-    std::vector<guraph::sculpt::Vec3> centres;
-    centres.reserve(lumps_.size());
-    for (const auto& l : lumps_) {
-        const float x = l.offset.x, y = l.offset.y, z = l.offset.z;
-        centres.push_back({
-            s * (m[0]*x + m[4]*y + m[8]*z),
-            s * (m[1]*x + m[5]*y + m[9]*z),
-            0.0f
+    const auto& off = lumps_[lumpIndex].offset;
+    return { s * (m[0]*off.x + m[4]*off.y + m[8]*off.z),
+             s * (m[1]*off.x + m[5]*off.y + m[9]*off.z),
+             0.0f };
+}
+
+juce::Point<float> SculptView::lumpCentreOnScreen(int lumpIndex) const
+{
+    const auto sp = guraph::sculpt::worldToScreen(
+        lumpCentreWorld(lumpIndex), getWidth(), getHeight());
+    return { sp.x, sp.y };
+}
+
+const SculptView::Lump* SculptView::findLumpByModuleId(int id) const
+{
+    for (const auto& l : lumps_)
+        if (l.moduleId == id) return &l;
+    return nullptr;
+}
+
+void SculptView::severWeldsForModule(int moduleId)
+{
+    // Collect pairs touching this module, then erase + notify. Deferred via
+    // callAsync so Engine mutation runs on the message thread.
+    std::vector<std::pair<int, int>> toErase;
+    for (const auto& kv : welded_)
+        if (kv.first == moduleId || kv.second == moduleId)
+            toErase.push_back(kv);
+    for (const auto& kv : toErase) {
+        welded_.erase(kv);
+        const int modId = kv.first, slotId = kv.second;
+        juce::MessageManager::callAsync([this, modId, slotId] {
+            if (onUnweld) onUnweld(modId, slotId);
         });
     }
-    // Generous threshold: a lump renders ~1.0 world unit across, so its
-    // screen footprint is large; we want "comfortably grab the nearest
-    // lump", not pixel-accurate aim.
+}
+
+int SculptView::pickLump(juce::Point<float> screenPos) const
+{
+    if (lumps_.empty()) return -1;
+    std::vector<guraph::sculpt::Vec3> centres;
+    centres.reserve(lumps_.size());
+    for (int i = 0; i < static_cast<int>(lumps_.size()); ++i)
+        centres.push_back(lumpCentreWorld(i));
     return guraph::sculpt::pickNearestLump(
         centres,
         { screenPos.x, screenPos.y },
@@ -165,15 +200,11 @@ bool SculptView::isInterestedInDragSource(const SourceDetails&)
 
 void SculptView::itemDropped(const SourceDetails& details)
 {
-    // PaletteView packs "kind:sub" into the drag description.
     const juce::String desc = details.description.toString();
     const int sep = desc.indexOfChar(':');
     if (sep < 0) return;
     const int kind = desc.substring(0, sep).getIntValue();
     const int sub  = desc.substring(sep + 1).getIntValue();
-    // Drop point (component-local) -> world offset on the z=0 plane.
-    // Approximate (ignores camera orbit); good enough for "place roughly
-    // here".
     const auto wp = guraph::sculpt::screenToWorld(
         { static_cast<float>(details.localPosition.x),
           static_cast<float>(details.localPosition.y) },
@@ -185,10 +216,16 @@ void SculptView::itemDropped(const SourceDetails& details)
 void SculptView::mouseDown(const juce::MouseEvent& e)
 {
     lastMouse_ = e.position;
-    // Phase 3-3b-2b: pick the nearest lump by projecting each lump centre
-    // to screen. -1 = empty space; a left-drag there does nothing.
     draggedLump_ = pickLump(e.position);
     removeOnRelease_ = false;
+    dragMode_ = DragMode::None;
+    if (draggedLump_ >= 0)
+    {
+        // Phase 3-4a: core (move) vs ring (knead) by distance from the
+        // lump's projected centre.
+        const float dist = lumpCentreOnScreen(draggedLump_).getDistanceFrom(e.position);
+        dragMode_ = (dist < kLumpScreenR * kCoreRatio) ? DragMode::Move : DragMode::Knead;
+    }
 }
 
 void SculptView::mouseDrag(const juce::MouseEvent& e)
@@ -202,16 +239,28 @@ void SculptView::mouseDrag(const juce::MouseEvent& e)
     }
     else if (draggedLump_ >= 0)
     {
-        // Phase 3-3b-2b: dragging a lump outside the canvas marks it for
-        // removal on release; otherwise the drag kneads it. The FM-index
-        // gesture stays on Slot 0 — per-module param mapping is Phase 3-4+.
         removeOnRelease_ = ! getLocalBounds().contains(e.position.toInt());
-        dragFx_.store(delta.x * 5.0f, std::memory_order_relaxed);
-        dragFy_.store(-delta.y * 5.0f, std::memory_order_relaxed);
-        if (draggedLump_ == 0)
+        if (dragMode_ == DragMode::Move)
         {
-            const float idx = std::clamp(e.position.x / static_cast<float>(std::max(1, getWidth())), 0.0f, 1.0f);
-            processor_.fmIndexValue.store(idx, std::memory_order_relaxed);
+            // Phase 3-4a: move the lump's offset by the world-space drag
+            // delta. Approximate (ignores camera rotation); the weld
+            // detector reads offset, so a moved lump welds/unwelds correctly.
+            const auto w0 = guraph::sculpt::screenToWorld(
+                { lastMouse_.x, lastMouse_.y }, getWidth(), getHeight());
+            const auto w1 = guraph::sculpt::screenToWorld(
+                { e.position.x, e.position.y }, getWidth(), getHeight());
+            lumps_[draggedLump_].offset.x += w1.x - w0.x;
+            lumps_[draggedLump_].offset.y += w1.y - w0.y;
+        }
+        else  // Knead
+        {
+            dragFx_.store(delta.x * 5.0f, std::memory_order_relaxed);
+            dragFy_.store(-delta.y * 5.0f, std::memory_order_relaxed);
+            if (draggedLump_ == 0)
+            {
+                const float idx = std::clamp(e.position.x / static_cast<float>(std::max(1, getWidth())), 0.0f, 1.0f);
+                processor_.fmIndexValue.store(idx, std::memory_order_relaxed);
+            }
         }
     }
     lastMouse_ = e.position;
@@ -219,17 +268,17 @@ void SculptView::mouseDrag(const juce::MouseEvent& e)
 
 void SculptView::mouseUp(const juce::MouseEvent&)
 {
-    // Phase 3-3b-2b: tear off the lump if it was dragged off-canvas. Read
-    // its Engine binding first, erase the lump, then ask the editor to
-    // remove the Engine module.
     if (draggedLump_ >= 0 && removeOnRelease_)
     {
         const int kind = lumps_[draggedLump_].moduleKind;
         const int mid  = lumps_[draggedLump_].moduleId;
+        // Sever any welds involving this lump before erasing it.
+        severWeldsForModule(mid);
         removeLump(draggedLump_);
         if (onRemoveLump) onRemoveLump(kind, mid);
     }
-    draggedLump_    = -1;
+    draggedLump_     = -1;
+    dragMode_        = DragMode::None;
     removeOnRelease_ = false;
     dragFx_.store(0.0f, std::memory_order_relaxed);
     dragFy_.store(0.0f, std::memory_order_relaxed);
@@ -276,12 +325,19 @@ void SculptView::newOpenGLContextCreated()
                  static_cast<GLsizeiptr>(kIcoEdges.size() * sizeof(GLuint)),
                  kIcoEdges.data(), GL_STATIC_DRAW);
 
-    // Phase 3-3b-1: seed one lump (Slot 0, FM) to match Phase 3-2.
+    // Phase 3-4a: weld-line vertex buffer (line endpoints, world-space).
+    glGenBuffers(1, &weldVbo_);
+    glBindBuffer(GL_ARRAY_BUFFER, weldVbo_);
+    glBufferData(GL_ARRAY_BUFFER,
+                 kWeldVboVerts * 3 * static_cast<GLsizeiptr>(sizeof(float)),
+                 nullptr, GL_DYNAMIC_DRAW);
+
+    // Seed one lump (Slot 0, FM) to match Phase 3-2.
     if (lumps_.empty())
     {
         Lump fm;
         initLumpAsIco(fm);
-        fm.offset      = { 0.0f, 0.0f, 0.0f };
+        fm.offset     = { 0.0f, 0.0f, 0.0f };
         fm.moduleKind = 0;
         fm.moduleId   = 0;
         lumps_.push_back(std::move(fm));
@@ -291,8 +347,9 @@ void SculptView::newOpenGLContextCreated()
 void SculptView::openGLContextClosing()
 {
     using namespace juce::gl;
-    if (vbo_) { glDeleteBuffers(1, &vbo_); vbo_ = 0; }
-    if (ibo_) { glDeleteBuffers(1, &ibo_); ibo_ = 0; }
+    if (vbo_)     { glDeleteBuffers(1, &vbo_);     vbo_     = 0; }
+    if (ibo_)     { glDeleteBuffers(1, &ibo_);     ibo_     = 0; }
+    if (weldVbo_) { glDeleteBuffers(1, &weldVbo_); weldVbo_ = 0; }
     shader_.reset();
 }
 
@@ -331,7 +388,6 @@ void SculptView::renderOpenGL()
         auto& lump = lumps_[li];
         physicsStep(lump, 0.016f, li);
 
-        // Upload this lump's deformed positions.
         float verts[12 * 3];
         for (int i = 0; i < 12; ++i)
         {
@@ -342,17 +398,15 @@ void SculptView::renderOpenGL()
         glBindBuffer(GL_ARRAY_BUFFER, vbo_);
         glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(verts), verts);
 
-        // Per-lump translation by its scene offset.
         auto modelTrans = juce::Matrix3D<float>();
         modelTrans.mat[12] = lump.offset.x;
         modelTrans.mat[13] = lump.offset.y;
-        modelTrans.mat[14] = lump.offset.z + 0.0f;   // offset adds to base view
+        modelTrans.mat[14] = lump.offset.z + 0.0f;
         const auto mvp = proj * baseView * rot * scale * modelTrans;
 
         glUniformMatrix4fv(locMVP_, 1, GL_FALSE, mvp.mat);
-        // Phase 3-3b-2b: tint the lump being torn off red as feedback.
         if (li == draggedLump_ && removeOnRelease_)
-            glUniform3f(locColor_, 1.0f, 0.3f, 0.3f);
+            glUniform3f(locColor_, 1.0f, 0.3f, 0.3f);   // tearing off
         else
             glUniform3f(locColor_, 1.0f, 1.0f, 1.0f);
 
@@ -361,6 +415,89 @@ void SculptView::renderOpenGL()
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_);
         glDrawElements(GL_LINES, static_cast<GLsizei>(kIcoEdges.size()),
                        GL_UNSIGNED_INT, nullptr);
+        glDisableVertexAttribArray(locPos_);
+
+        // Phase 3-4a: core marker — a yellow dot at the lump's centre, so the
+        // move handle (core) is visible without having to guess where the
+        // core/ring split is. Drawn as a single GL_POINTS vertex at the
+        // lump's offset (modelTrans = offset translation, vertex = origin).
+        const float origin[3] = { 0.0f, 0.0f, 0.0f };
+        glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(origin), origin);
+        auto coreTrans = juce::Matrix3D<float>();
+        coreTrans.mat[12] = lump.offset.x;
+        coreTrans.mat[13] = lump.offset.y;
+        coreTrans.mat[14] = lump.offset.z;
+        const auto coreMvp = proj * baseView * rot * scale * coreTrans;
+        glUniformMatrix4fv(locMVP_, 1, GL_FALSE, coreMvp.mat);
+        glUniform3f(locColor_, 1.0f, 1.0f, 0.0f);   // yellow = move handle
+        glEnableVertexAttribArray(locPos_);
+        glVertexAttribPointer(locPos_, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+        glPointSize(10.0f);
+        glDrawArrays(GL_POINTS, 0, 1);
+        glDisableVertexAttribArray(locPos_);
+    }
+
+    // Phase 3-4a: weld detection between Modulator and Slot lumps.
+    // Hysteresis (kWeldDist < kUnweldDist) prevents chatter at the boundary.
+    for (int i = 0; i < static_cast<int>(lumps_.size()); ++i)
+    {
+        if (lumps_[i].moduleKind != 1) continue;   // Modulator
+        const int modId = lumps_[i].moduleId;
+        for (int j = 0; j < static_cast<int>(lumps_.size()); ++j)
+        {
+            if (lumps_[j].moduleKind != 0) continue;   // Slot
+            const int slotId = lumps_[j].moduleId;
+            const auto d = lumps_[i].offset - lumps_[j].offset;
+            const float dist = std::sqrt(d.x*d.x + d.y*d.y + d.z*d.z);
+            const auto key = std::make_pair(modId, slotId);
+            const bool was = welded_.count(key) > 0;
+            if (!was && dist < kWeldDist)
+            {
+                welded_.insert(key);
+                juce::MessageManager::callAsync([this, modId, slotId] {
+                    if (onWeld) onWeld(modId, slotId);
+                });
+            }
+            else if (was && dist > kUnweldDist)
+            {
+                welded_.erase(key);
+                juce::MessageManager::callAsync([this, modId, slotId] {
+                    if (onUnweld) onUnweld(modId, slotId);
+                });
+            }
+        }
+    }
+
+    // Draw weld lines (green) between welded lump pairs. Verts are world-
+    // space lump offsets, so modelTrans is identity here.
+    std::vector<float> weldVerts;
+    for (const auto& [modId, slotId] : welded_)
+    {
+        const auto* modLump  = findLumpByModuleId(modId);
+        const auto* slotLump = findLumpByModuleId(slotId);
+        if (modLump == nullptr || slotLump == nullptr) continue;
+        weldVerts.push_back(modLump->offset.x);
+        weldVerts.push_back(modLump->offset.y);
+        weldVerts.push_back(modLump->offset.z);
+        weldVerts.push_back(slotLump->offset.x);
+        weldVerts.push_back(slotLump->offset.y);
+        weldVerts.push_back(slotLump->offset.z);
+    }
+    if (!weldVerts.empty())
+    {
+        const auto ident = juce::Matrix3D<float>();
+        const auto mvp = proj * baseView * rot * scale * ident;
+        glUniformMatrix4fv(locMVP_, 1, GL_FALSE, mvp.mat);
+        glUniform3f(locColor_, 0.3f, 1.0f, 0.3f);   // green = welded
+
+        const int n = static_cast<int>(std::min(weldVerts.size(),
+                                                static_cast<size_t>(kWeldVboVerts * 3)));
+        glBindBuffer(GL_ARRAY_BUFFER, weldVbo_);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, n * sizeof(float), weldVerts.data());
+        glEnableVertexAttribArray(locPos_);
+        glVertexAttribPointer(locPos_, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+        glDrawArrays(GL_LINES, 0, n / 3);
         glDisableVertexAttribArray(locPos_);
     }
 }
