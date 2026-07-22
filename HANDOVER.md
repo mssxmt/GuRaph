@@ -207,12 +207,20 @@ A（Phase 1 リファクタ）→ B（Dejavu エンジン）→ C（8スロッ�
 - **削除時の weld 解除**: `severWeldsForModule` が lump 削除前にその lump の weld を解除（onUnweld で ModRoute 削除、dangle 防止）
 - テスト: **133 ケース / 183320 assertions 全パス**（Phase 3-4a は UI 層、既存維持）
 - **手動テスト**: lump 移動/接着/解除の実機操作はユーザー確認待ち
-- **申し送り**: target param が FM index 固定（param 選択 UI は将来 Phase 3-4b）。Slot/Slot、FX 系の接着は未対応（現状 Mod→Slot のみ）。SEQ/Voice 分離は別 Phase（3-4c or 3-6）
+- **申し送り**: ~~target param が FM index 固定~~（→ Phase 3-4b で VoiceType 別に解消）。Slot/Slot、FX 系の接着は未対応（現状 Mod→Slot のみ）。SEQ/Voice 分離は別 Phase（3-4c or 3-6）
+
+### Phase 3-4b（接着 target を VoiceType 別代表 param へ 完了）
+- **自動 param マッピング**: 接着 target を FM index 固定から、Slot の VoiceType に応じた代表 param へ（FM→kFmIndex、AM→kDepth、Sampler→kSliceSelect）。完全な param 選択 UI（ポップアップ等）は3D空間で不自然なので、まず自動マッピングで「FM 以外の param にも繋がる」を実感
+- **Engine**: Slot に `voiceType` 記録、`slotVoiceType(idx)` / `removeModRouteByPair(modId, slotId)`（param 問わず pair で削除、unweld 用）追加
+- **PluginProcessor**: `representativeModParam(VoiceType)`、`addModRouteForModule` で slotId → VoiceType → param
+- テスト: **133 ケース / 183320 assertions 全パス**（既存維持）
+- **手動テスト**: AM/Sampler Slot への接着で param が変わるかユーザー確認待ち
+- **申し送り**: ユーザーが明示的に param を選ぶ UI は将来（3D 空間で自然な操作を要検討）
 
 ## 次にやること（優先度順）
 
-1. **Phase 3-4b**: 接着の target param 選択 UI、Slot/Slot・FX 系接着。SEQ/Voice 分離（3-4c）で本来モジュラーへ
-2. **Phase 3-5: マルチタッチ、音声リアクティブ変形、グリッチアーティファクト**
+1. **Phase 3-5: マルチタッチ、音声リアクティブ変形、グリッチアーティファクト**
+2. **SEQ/Voice 分離**（本来モジュラー、Engine 構造の破壊的変更）
 3. 音の中身（C8b グラニュラー / C10 フィルター / 動的パッチング）: Phase 3 UI が進んだら並行で
 
 ## A4 で残した申し送り

@@ -182,6 +182,16 @@ public:
             modRoutes_.end());
     }
     void clearModRoutes()                   { modRoutes_.clear(); }
+    // Phase 3-4b: remove all routes between a (modulator, slot) pair,
+    // regardless of param. Used by unweld, which doesn't track the param.
+    void removeModRouteByPair(int sourceId, int targetSlotId) {
+        modRoutes_.erase(
+            std::remove_if(modRoutes_.begin(), modRoutes_.end(),
+                [&](const ModRoute& r) {
+                    return r.sourceId == sourceId && r.targetSlotId == targetSlotId;
+                }),
+            modRoutes_.end());
+    }
     void setDejavuProbability(int channel, float prob) {
         dejavu_.setProbability(channel, prob);
     }
@@ -222,6 +232,11 @@ public:
     void  setGain(int slot, float g) { slots_[slot]->gain = g; }
     // Phase 3-3c: stable id of the slot at a given index (test/setup only).
     int slotIdAt(int slot) const     { return slots_[slot]->id; }
+    // Phase 3-4b: the slot's current voice type, for choosing a mod target.
+    VoiceType slotVoiceType(int slot) const {
+        if (slot < 0 || slot >= static_cast<int>(slots_.size())) return VoiceType::Fm;
+        return slots_[slot]->voiceType;
+    }
 
     void process(float* mono, int n) {
         if (n <= 0) return;
@@ -298,6 +313,7 @@ private:
         void prepare(double sampleRate) { voice->prepare(sampleRate); }
 
         void setVoiceType(VoiceType type, double sampleRate) {
+            voiceType = type;   // Phase 3-4b: remember for mod-target selection
             switch (type) {
                 case VoiceType::Fm: voice = std::make_unique<FmVoice>(); break;
                 case VoiceType::Am: voice = std::make_unique<AmVoice>(); break;
@@ -376,6 +392,7 @@ private:
         RhythmSeq seq;
         std::unique_ptr<VoiceBase> voice;
         const int id;             // Phase 3-3c: stable id (survives erase)
+        VoiceType voiceType = VoiceType::Fm;   // Phase 3-4b: mod-target selection
         float gain   = 1.0f;
         bool  active = true;
 

@@ -57,6 +57,17 @@ guraph::Engine::VoiceType toVoiceType(int i) {
         default: return guraph::Engine::VoiceType::Fm;
     }
 }
+
+// Phase 3-4b: the param a weld drives, chosen by the target slot's voice
+// type so each slot gets its most expressive parameter. Explicit per-weld
+// param selection UI is a later phase.
+uint32_t representativeModParam(guraph::Engine::VoiceType vt) {
+    switch (vt) {
+        case guraph::Engine::VoiceType::Am:      return guraph::AmVoice::kDepth;
+        case guraph::Engine::VoiceType::Sampler: return guraph::SamplerVoice::kSliceSelect;
+        default:                                 return guraph::FmVoice::kFmIndex;
+    }
+}
 } // namespace
 
 //==============================================================================
@@ -197,13 +208,17 @@ void GuRaphAudioProcessor::removeFxModule(int id)        { engine_.removeFx(id);
 
 void GuRaphAudioProcessor::addModRouteForModule(int modId, int slotId)
 {
-    // Phase 3-4a: weld routes a modulator to a slot's FM index (param
-    // selection UI arrives later). amount 0.5 = moderate depth.
-    engine_.addModRoute({ modId, slotId, guraph::FmVoice::kFmIndex, 0.5f });
+    const int slotIdx = engine_.slotIndexForId(slotId);
+    if (slotIdx < 0) return;
+    // Phase 3-4b: target the slot's representative param by voice type, so a
+    // weld on an AM slot drives depth, on a Sampler drives slice select, on
+    // FM drives FM index. (Explicit per-weld param-pick UI is a later phase.)
+    const uint32_t param = representativeModParam(engine_.slotVoiceType(slotIdx));
+    engine_.addModRoute({ modId, slotId, param, 0.5f });
 }
 void GuRaphAudioProcessor::removeModRouteForModule(int modId, int slotId)
 {
-    engine_.removeModRoute(modId, slotId, guraph::FmVoice::kFmIndex);
+    engine_.removeModRouteByPair(modId, slotId);
 }
 
 bool GuRaphAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
