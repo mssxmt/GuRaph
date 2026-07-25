@@ -71,6 +71,10 @@ private:
         // Phase 3-fix: voice subtype when moduleKind==0 (0=Fm, 1=Am, 2=Sampler).
         // Identifies Sampler lumps for the double-click reload gesture.
         int   voiceSub   = 0;
+        // Phase 3-5a: per-lump smoothed reactive state (scale/twist). Driven
+        // from the module's Engine level each render frame.
+        float pulse_ = 0.0f;
+        float twist_ = 0.0f;
     };
 
     void initLumpAsIco(Lump& lump);
@@ -90,7 +94,6 @@ private:
     float cameraYaw_   = 0.3f;
     float cameraPitch_ = -0.2f;
     juce::Point<float>  lastMouse_;
-    float pulse_ = 0.0f;
 
     std::unique_ptr<juce::OpenGLShaderProgram> shader_;
     GLuint vbo_ = 0, ibo_ = 0, weldVbo_ = 0;   // weldVbo_: Phase 3-4a weld lines

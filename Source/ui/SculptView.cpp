@@ -141,7 +141,7 @@ guraph::sculpt::Vec3 SculptView::lumpCentreWorld(int lumpIndex) const
     const auto rot = juce::Matrix3D<float>::rotation(
         juce::Vector3D<float>(cameraPitch_, cameraYaw_, 0.0f));
     const auto& m = rot.mat;
-    const float s = 1.0f * (1.0f + 0.5f * pulse_);
+    const float s = guraph::sculpt::lumpScale(lumps_[lumpIndex].pulse_);   // Phase 3-5a: per-lump
     const auto& off = lumps_[lumpIndex].offset;
     return { s * (m[0]*off.x + m[4]*off.y + m[8]*off.z),
              s * (m[1]*off.x + m[5]*off.y + m[9]*off.z),
@@ -369,9 +369,6 @@ void SculptView::openGLContextClosing()
 void SculptView::renderOpenGL()
 {
     using namespace juce::gl;
-    const float target = processor_.outputRms.load(std::memory_order_relaxed);
-    pulse_ += (target - pulse_) * 0.2f;
-
     const int w = getWidth(), h = getHeight();
     glViewport(0, 0, w, h);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -380,19 +377,14 @@ void SculptView::renderOpenGL()
     if (!shader_ || lumps_.empty()) return;
 
     const float aspect = (h > 0) ? static_cast<float>(w) / static_cast<float>(h) : 1.0f;
-    const float fov = 0.7f, nearP = 0.1f, farP = 100.0f;
+    const float fov = guraph::sculpt::kFov, nearP = 0.1f, farP = 100.0f;
     const float t = nearP * std::tan(fov * 0.5f);
     const float r = t * aspect;
     const auto proj = juce::Matrix3D<float>::fromFrustum(-r, r, -t, t, nearP, farP);
     auto baseView = juce::Matrix3D<float>();
-    baseView.mat[14] = -6.0f;
-    const float s = 1.0f * (1.0f + 0.5f * pulse_);
-    auto scale = juce::Matrix3D<float>();
-    scale.mat[0]  = s;
-    scale.mat[5]  = s;
-    scale.mat[10] = s;
-    const auto rot = juce::Matrix3D<float>::rotation(
-                         juce::Vector3D<float>(cameraPitch_, cameraYaw_, 0.0f));
+    baseView.mat[14] = -guraph::sculpt::kViewDist;
+    const auto camRot = juce::Matrix3D<float>::rotation(
+                            juce::Vector3D<float>(cameraPitch_, cameraYaw_, 0.0f));
 
     shader_->use();
 
@@ -400,6 +392,20 @@ void SculptView::renderOpenGL()
     {
         auto& lump = lumps_[li];
         physicsStep(lump, 0.016f, li);
+
+        // Phase 3-5a: read this module's level and smooth into pulse_/twist_.
+        // Slot -> pulse (scale), Modulator -> twist (z rotation). FX handled
+        // in Task 6 (colour + brightness); here it just pulses like a slot.
+        float target = 0.0f;
+        if      (lump.moduleKind == 0) target = processor_.slotLevel(lump.moduleId);
+        else if (lump.moduleKind == 1) target = processor_.modLevel(lump.moduleId);
+        else if (lump.moduleKind == 2) target = processor_.fxLevel(lump.moduleId);
+        lump.pulse_ += (std::min(1.0f, target) - lump.pulse_) * 0.2f;
+        if (lump.moduleKind == 1) {
+            const float mt = processor_.modLevel(lump.moduleId);
+            const float want = guraph::sculpt::modTwist(mt);
+            lump.twist_ += (want - lump.twist_) * 0.2f;
+        }
 
         float verts[12 * 3];
         for (int i = 0; i < 12; ++i)
@@ -411,17 +417,24 @@ void SculptView::renderOpenGL()
         glBindBuffer(GL_ARRAY_BUFFER, vbo_);
         glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(verts), verts);
 
+        // Phase 3-5a: per-lump scale (pulse) + z rotation (twist).
+        const float s = guraph::sculpt::lumpScale(lump.pulse_);
+        auto scale = juce::Matrix3D<float>();
+        scale.mat[0] = s; scale.mat[5] = s; scale.mat[10] = s;
+        const auto twist = juce::Matrix3D<float>::rotation(
+                               juce::Vector3D<float>(0.0f, 0.0f, lump.twist_));
+
         auto modelTrans = juce::Matrix3D<float>();
         modelTrans.mat[12] = lump.offset.x;
         modelTrans.mat[13] = lump.offset.y;
         modelTrans.mat[14] = lump.offset.z + 0.0f;
-        const auto mvp = proj * baseView * rot * scale * modelTrans;
+        const auto mvp = proj * baseView * camRot * scale * twist * modelTrans;
 
         glUniformMatrix4fv(locMVP_, 1, GL_FALSE, mvp.mat);
         if (li == draggedLump_ && removeOnRelease_)
             glUniform3f(locColor_, 1.0f, 0.3f, 0.3f);   // tearing off
         else
-            glUniform3f(locColor_, 1.0f, 1.0f, 1.0f);
+            glUniform3f(locColor_, 1.0f, 1.0f, 1.0f);   // Task 6 overrides FX/Mod colour
 
         glEnableVertexAttribArray(locPos_);
         glVertexAttribPointer(locPos_, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
@@ -430,10 +443,7 @@ void SculptView::renderOpenGL()
                        GL_UNSIGNED_INT, nullptr);
         glDisableVertexAttribArray(locPos_);
 
-        // Phase 3-4a: core marker — a yellow dot at the lump's centre, so the
-        // move handle (core) is visible without having to guess where the
-        // core/ring split is. Drawn as a single GL_POINTS vertex at the
-        // lump's offset (modelTrans = offset translation, vertex = origin).
+        // Phase 3-4a: core marker (yellow dot at lump centre).
         const float origin[3] = { 0.0f, 0.0f, 0.0f };
         glBindBuffer(GL_ARRAY_BUFFER, vbo_);
         glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(origin), origin);
@@ -441,9 +451,9 @@ void SculptView::renderOpenGL()
         coreTrans.mat[12] = lump.offset.x;
         coreTrans.mat[13] = lump.offset.y;
         coreTrans.mat[14] = lump.offset.z;
-        const auto coreMvp = proj * baseView * rot * scale * coreTrans;
+        const auto coreMvp = proj * baseView * camRot * coreTrans;
         glUniformMatrix4fv(locMVP_, 1, GL_FALSE, coreMvp.mat);
-        glUniform3f(locColor_, 1.0f, 1.0f, 0.0f);   // yellow = move handle
+        glUniform3f(locColor_, 1.0f, 1.0f, 0.0f);
         glEnableVertexAttribArray(locPos_);
         glVertexAttribPointer(locPos_, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
         glPointSize(10.0f);
@@ -500,7 +510,7 @@ void SculptView::renderOpenGL()
     if (!weldVerts.empty())
     {
         const auto ident = juce::Matrix3D<float>();
-        const auto mvp = proj * baseView * rot * scale * ident;
+        const auto mvp = proj * baseView * camRot * ident;
         glUniformMatrix4fv(locMVP_, 1, GL_FALSE, mvp.mat);
         glUniform3f(locColor_, 0.3f, 1.0f, 0.3f);   // green = welded
 
