@@ -69,6 +69,13 @@ public:
     // SamplerVoice's borrowed pointer stays valid.
     bool loadSampleFile(const juce::File& file);
 
+    // Phase 3-5a: per-module reactive levels + FX type, for SculptView. Read-
+    // only atomic loads (UI thread). Delegates to Engine.
+    float            slotLevel(int id) const { return engine_.slotLevel(id); }
+    float            modLevel(int id)  const { return engine_.modLevel(id); }
+    float            fxLevel(int id)   const { return engine_.fxLevel(id); }
+    guraph::Engine::FxType fxType(int id) const { return engine_.fxTypeForId(id); }
+
     // Phase 3-3b-2b: dynamic module add/remove (palette DnD). add* return the
     // new module's Engine id (stable across removes, Phase 3-3c), or -1 on
     // failure. Non-RT (make_unique / erase + pattern copy / route add); call

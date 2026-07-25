@@ -610,3 +610,11 @@ TEST_CASE("Phase 3-5a: fx level is non-zero when signal passes through") {
     render(e, out.data(), (int)out.size(), 256);
     REQUIRE(e.fxLevel(fxId) > 0.0f);
 }
+
+TEST_CASE("Phase 3-5a: fxTypeForId returns the type an FX was added with") {
+    Engine e;
+    e.prepare(48000.0, 256);
+    const int id = e.addFx(Engine::FxType::Delay);
+    REQUIRE(e.fxTypeForId(id) == Engine::FxType::Delay);
+    REQUIRE(e.fxTypeForId(9999) == Engine::FxType::None);   // unknown id
+}

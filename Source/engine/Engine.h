@@ -126,6 +126,7 @@ public:
         if (type == FxType::None) return -1;
         const int id = nextFxId_++;
         fxChain_.push_back(makeFx(type));
+        fxTypes_.push_back(type);                 // Phase 3-5a
         fxIds_.push_back(id);
         if (sampleRate_ > 0.0 && fxChain_.back()) fxChain_.back()->prepare(sampleRate_);
         return id;
@@ -134,6 +135,7 @@ public:
         const int idx = fxIndexForId(id);
         if (idx >= 0) {
             fxChain_.erase(fxChain_.begin() + idx);
+            fxTypes_.erase(fxTypes_.begin() + idx);   // Phase 3-5a
             fxIds_.erase(fxIds_.begin() + idx);
         }
     }
@@ -262,6 +264,14 @@ public:
     float slotLevel(int id) const { return lvl(slotLevel_, id); }
     float modLevel(int id) const { return lvl(modLevel_, id); }
     float fxLevel(int id)  const { return lvl(fxLevel_, id); }
+    // Phase 3-5a: the FxType an addFx-created FX was added with, by id.
+    // setFx (index-based, Phase 3-3a) FX are id-less and return None here —
+    // they are not represented as UI lumps.
+    FxType fxTypeForId(int id) const {
+        for (size_t i = 0; i < fxIds_.size(); ++i)
+            if (fxIds_[i] == id && i < fxTypes_.size()) return fxTypes_[i];
+        return FxType::None;
+    }
 
     void process(float* mono, int n) {
         if (n <= 0) return;
@@ -499,6 +509,7 @@ private:
     int nextFxId_   = 0;
     std::vector<int> modIds_;
     std::vector<int> fxIds_;
+    std::vector<FxType> fxTypes_;   // Phase 3-5a: parallel to fxChain_ (addFx records here)
 
     // Phase 3-5a: per-module reactive levels (audio writes, UI reads).
     std::atomic<float> slotLevel_[kHardCap]{};
