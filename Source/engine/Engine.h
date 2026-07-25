@@ -59,8 +59,10 @@ public:
     static constexpr int kInitialMods  = 4;
 
     Engine() : dejavu_{kDefaultSeed} {
-        for (int i = 0; i < kInitialSlots; ++i)
+        for (int i = 0; i < kInitialSlots; ++i) {
             slots_.push_back(std::make_unique<Slot>(dejavu_, i, nextSlotId_++));
+            slotSqBuf_.push_back(0.0f);   // Phase 3-5a: parallel to slots_
+        }
         for (int i = 0; i < kInitialMods; ++i) {
             modulators_.push_back(std::make_unique<Modulator>(dejavu_, kModDejavuChannel + i));
             modIds_.push_back(nextModId_++);
