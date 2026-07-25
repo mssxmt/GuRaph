@@ -76,4 +76,47 @@ inline int pickNearestLump(const std::vector<Vec3>& lumpCentres, Vec2 cursor,
     return best;
 }
 
+// Phase 3-5a: pure reactive mappings (audio level -> visual param). Kept
+// here (JUCE-free) so the math is unit-tested; SculptView's renderOpenGL
+// just applies the returned values to its matrices/uniforms.
+
+// Lump scale from a smoothed pulse in [0,1]. Max +50% at full pulse.
+inline float lumpScale(float pulse) {
+    return 1.0f + 0.5f * pulse;
+}
+
+// Z-axis twist (radians) from a modulator level in [0,1] (bipolar 0.5 centre).
+// Range: +-pi/4 so the LFO period reads as a gentle rotation.
+inline float modTwist(float level) {
+    constexpr float kPi = 3.14159265358979323846f;
+    return (level - 0.5f) * 2.0f * (kPi * 0.25f);
+}
+
+// HSV (h in [0,1) wraps, s/v in [0,1]) to RGB. Standard algorithm; pure.
+inline Vec3 hsvToRgb(float h, float s, float v) {
+    h = h - std::floor(h);   // wrap
+    const float c = v * s;
+    const float x = c * (1.0f - std::fabs(std::fmod(h * 6.0f, 2.0f) - 1.0f));
+    const float m = v - c;
+    float r = 0, g = 0, b = 0;
+    if      (h < 1.0f / 6.0f) { r = c; g = x; }
+    else if (h < 2.0f / 6.0f) { r = x; g = c; }
+    else if (h < 3.0f / 6.0f) { g = c; b = x; }
+    else if (h < 4.0f / 6.0f) { g = x; b = c; }
+    else if (h < 5.0f / 6.0f) { r = x; b = c; }
+    else                      { r = c; b = x; }
+    return { r + m, g + m, b + m };
+}
+
+// Phase 3-5a FX base colour by type index (0=Bitcrush,1=Delay,2=Comb,
+// 3=RingMod,4=Stutter). Low saturation (~0.35) to honour the Gantz Graf
+// white/grey aesthetic; SculptView modulates value by fxLevel. Returns
+// the fully-converted RGB.
+inline Vec3 fxBaseColor(int type0to4) {
+    // Hue table (h in turns): red-orange, blue, green, purple, yellow.
+    constexpr float kHues[5] = { 0.04f, 0.60f, 0.33f, 0.78f, 0.14f };
+    const int i = (type0to4 >= 0 && type0to4 < 5) ? type0to4 : 0;
+    return hsvToRgb(kHues[i], 0.35f, 1.0f);
+}
+
 } // namespace guraph::sculpt

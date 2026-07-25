@@ -1,8 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 #include <cmath>
 #include <vector>
 #include "Source/ui/SculptGeometry.h"
 using namespace guraph::sculpt;
+using Catch::Approx;
 
 TEST_CASE("screenToWorld maps the screen centre to the world origin") {
     const int w = 1024, h = 600;
@@ -54,4 +56,35 @@ TEST_CASE("pickNearestLump returns -1 when nothing is within threshold") {
     REQUIRE(pickNearestLump(lumps, { 10.0f, 10.0f }, w, h, 20.0f) == -1);
     // Empty list is safe.
     REQUIRE(pickNearestLump({}, { 500.0f, 300.0f }, w, h, 100.0f) == -1);
+}
+
+TEST_CASE("Phase 3-5a: lumpScale maps pulse to scale") {
+    using namespace guraph::sculpt;
+    REQUIRE(lumpScale(0.0f) == 1.0f);
+    REQUIRE(lumpScale(1.0f) == Approx(1.5f).epsilon(0.001f));
+}
+
+TEST_CASE("Phase 3-5a: modTwist maps bipolar level to +-pi/4") {
+    using namespace guraph::sculpt;
+    constexpr float kPi = 3.14159265358979323846f;
+    REQUIRE(modTwist(0.5f) == Approx(0.0f).epsilon(0.001f));
+    REQUIRE(modTwist(1.0f) == Approx(kPi * 0.25f).epsilon(0.001f));
+    REQUIRE(modTwist(0.0f) == Approx(-kPi * 0.25f).epsilon(0.001f));
+}
+
+TEST_CASE("Phase 3-5a: hsvToRgb converts red and green") {
+    using namespace guraph::sculpt;
+    const Vec3 red  = hsvToRgb(0.0f, 1.0f, 1.0f);
+    REQUIRE(red.x == Approx(1.0f).epsilon(0.001f));
+    REQUIRE(red.y == Approx(0.0f).epsilon(0.001f));
+    const Vec3 green = hsvToRgb(1.0f / 3.0f, 1.0f, 1.0f);
+    REQUIRE(green.y == Approx(1.0f).epsilon(0.001f));
+}
+
+TEST_CASE("Phase 3-5a: fxBaseColor is distinct per type") {
+    using namespace guraph::sculpt;
+    const Vec3 a = fxBaseColor(0);   // Bitcrush
+    const Vec3 b = fxBaseColor(1);   // Delay
+    REQUIRE(std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z)
+            > 0.01f);
 }
