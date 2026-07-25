@@ -550,3 +550,30 @@ TEST_CASE("Phase 3-3c: modulator/fx ids are stable across removes") {
     e.removeFx(f0);
     REQUIRE(e.fxIndexForId(f0) == -1);
 }
+
+// --- Phase 3-5a: per-module audio-reactive levels -------------------------
+
+TEST_CASE("Phase 3-5a: per-slot RMS level tracks each slot's loudness") {
+    std::vector<float> buf(2000, 0.5f);   // constant-level sample
+    Engine e;
+    e.prepare(48000.0, 256);
+    e.transport().setBpm(140.0);
+    e.setVoiceType(0, Engine::VoiceType::Sampler);
+    e.addSlot(Engine::VoiceType::Sampler);
+    e.setSamplerBufferAll(buf.data(), (int)buf.size(), 48000.0);
+    e.setGain(0, 1.0f);    // loud
+    e.setGain(1, 0.1f);    // quiet
+    e.seq(0).setLength(4); e.seq(0).setStep(0, true, 1.0f, 60, 1.0f);
+    e.seq(1).setLength(4); e.seq(1).setStep(0, true, 1.0f, 60, 1.0f);
+    e.transport().play();
+    std::vector<float> out(4096);
+    render(e, out.data(), (int)out.size(), 256);
+
+    const int id0 = e.slotIdAt(0);
+    const int id1 = e.slotIdAt(1);
+    // Loud slot's measured level exceeds the quiet slot's, and is non-silent.
+    REQUIRE(e.slotLevel(id0) > e.slotLevel(id1));
+    REQUIRE(e.slotLevel(id0) > 0.0f);
+    // Out-of-range ids are safe (return 0, no OOB).
+    REQUIRE(e.slotLevel(Engine::kHardCap + 1) == 0.0f);
+}

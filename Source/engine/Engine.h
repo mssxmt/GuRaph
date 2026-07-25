@@ -13,6 +13,8 @@
 #include "../dsp/VoiceBase.h"
 #include "../dsp/Modulator.h"
 #include "../dsp/Fx.h"
+#include <atomic>
+#include <cmath>
 namespace guraph {
 
 // C7: a modulation route. sourceId / targetSlotId are STABLE module ids (not
@@ -249,11 +251,28 @@ public:
         return slots_[slot]->voiceType;
     }
 
+    // Phase 3-5a: per-module audio-reactive level, keyed by stable id. UI
+    // thread reads via atomic load. id out of [0,kHardCap) -> 0.0 (silent
+    // pulse; audio still plays). kHardCap is large enough that realistic
+    // module counts never hit it.
+    static constexpr int kHardCap = 512;
+    // Phase 3-5a: bounds-checked atomic load shared by all level getters.
+    float lvl(const std::atomic<float>* arr, int id) const {
+        return (id >= 0 && id < kHardCap) ? arr[id].load(std::memory_order_relaxed) : 0.0f;
+    }
+    float slotLevel(int id) const { return lvl(slotLevel_, id); }
+
     void process(float* mono, int n) {
         if (n <= 0) return;
 
         const BeatRange range = transport_.advance(n);
         for (auto& s : slots_) s->collectEvents(range, transport_);
+
+        // Phase 3-5a: zero per-slot square-sum accumulators for this block.
+        if (static_cast<int>(slotSqBuf_.size()) < static_cast<int>(slots_.size()))
+            slotSqBuf_.assign(slots_.size(), 0.0f);
+        else
+            std::fill(slotSqBuf_.begin(), slotSqBuf_.begin() + slots_.size(), 0.0f);
 
         const double bpm = transport_.bpm();
         for (int i = 0; i < n; ++i) {
@@ -265,12 +284,15 @@ public:
             --modUpdateCounter_;
 
             float sum = 0.0f;
-            for (auto& s : slots_) {
+            for (size_t si = 0; si < slots_.size(); ++si) {
+                auto& s = slots_[si];
                 if (!s->active) continue;
                 const float sample = s->renderSample(i);
                 if (s->consumeNoteOn())  for (auto& m : modulators_) m->trigger();
                 if (s->consumeNoteOff()) for (auto& m : modulators_) m->release();
-                sum += s->gain * sample;
+                const float g = s->gain * sample;
+                sum += g;
+                slotSqBuf_[si] += g * g;   // Phase 3-5a: accumulate
             }
             mono[i] = sum;
         }
@@ -278,6 +300,15 @@ public:
         for (auto& fx : fxChain_) if (fx) fx->process(mono, n);
         for (int i = 0; i < n; ++i) mono[i] *= kMasterGain;
         for (auto& s : slots_) s->flushCarryOver();
+
+        // Phase 3-5a: store per-slot RMS keyed by stable id.
+        const float invN = 1.0f / static_cast<float>(n);
+        for (size_t si = 0; si < slots_.size(); ++si) {
+            const int id = slots_[si]->id;
+            if (id >= 0 && id < kHardCap && slotSqBuf_[si] > 0.0f)
+                slotLevel_[id].store(std::sqrt(slotSqBuf_[si] * invN),
+                                     std::memory_order_relaxed);
+        }
     }
 
     // C7: apply each route's modulator output to its target slot's voice param.
@@ -438,6 +469,10 @@ private:
     int nextFxId_   = 0;
     std::vector<int> modIds_;
     std::vector<int> fxIds_;
+
+    // Phase 3-5a: per-module reactive levels (audio writes, UI reads).
+    std::atomic<float> slotLevel_[kHardCap]{};
+    std::vector<float> slotSqBuf_;   // per-slot square-sum accumulator, resized lazily in process
 
     double sampleRate_ = 0.0;
     int    modUpdateCounter_ = 0;
