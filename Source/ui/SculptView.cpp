@@ -431,10 +431,26 @@ void SculptView::renderOpenGL()
         const auto mvp = proj * baseView * camRot * scale * twist * modelTrans;
 
         glUniformMatrix4fv(locMVP_, 1, GL_FALSE, mvp.mat);
-        if (li == draggedLump_ && removeOnRelease_)
+        if (li == draggedLump_ && removeOnRelease_) {
             glUniform3f(locColor_, 1.0f, 0.3f, 0.3f);   // tearing off
-        else
-            glUniform3f(locColor_, 1.0f, 1.0f, 1.0f);   // Task 6 overrides FX/Mod colour
+        } else {
+            // Phase 3-5a: per-module colour. FX = base colour modulated by
+            // brightness pulse; Modulator = hue shifts with its level;
+            // Slot = neutral white.
+            guraph::sculpt::Vec3 col{ 1.0f, 1.0f, 1.0f };
+            if (lump.moduleKind == 2) {   // FX
+                const auto t = processor_.fxType(lump.moduleId);
+                const int idx = static_cast<int>(t) - 1;   // Bitcrush=1..Stutter=5 -> 0..4
+                col = guraph::sculpt::fxBaseColor(idx);
+                const float b = 0.5f + 0.5f * lump.pulse_;   // brightness pulse
+                col.x *= b; col.y *= b; col.z *= b;
+            } else if (lump.moduleKind == 1) {   // Modulator
+                const float lvl = processor_.modLevel(lump.moduleId);
+                // Hue from level (0.5 -> neutral, sweeps as LFO moves).
+                col = guraph::sculpt::hsvToRgb(lvl, 0.4f, 1.0f);
+            }
+            glUniform3f(locColor_, col.x, col.y, col.z);
+        }
 
         glEnableVertexAttribArray(locPos_);
         glVertexAttribPointer(locPos_, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
