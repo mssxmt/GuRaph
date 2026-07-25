@@ -97,6 +97,7 @@ public:
         const int id  = nextSlotId_++;
         const int idx = static_cast<int>(slots_.size());
         slots_.push_back(std::make_unique<Slot>(dejavu_, idx, id));
+        slotSqBuf_.push_back(0.0f);
         slots_.back()->setVoiceType(type, sampleRate_);
         return id;
     }
@@ -256,10 +257,6 @@ public:
     // pulse; audio still plays). kHardCap is large enough that realistic
     // module counts never hit it.
     static constexpr int kHardCap = 512;
-    // Phase 3-5a: bounds-checked atomic load shared by all level getters.
-    float lvl(const std::atomic<float>* arr, int id) const {
-        return (id >= 0 && id < kHardCap) ? arr[id].load(std::memory_order_relaxed) : 0.0f;
-    }
     float slotLevel(int id) const { return lvl(slotLevel_, id); }
 
     void process(float* mono, int n) {
@@ -269,10 +266,8 @@ public:
         for (auto& s : slots_) s->collectEvents(range, transport_);
 
         // Phase 3-5a: zero per-slot square-sum accumulators for this block.
-        if (static_cast<int>(slotSqBuf_.size()) < static_cast<int>(slots_.size()))
-            slotSqBuf_.assign(slots_.size(), 0.0f);
-        else
-            std::fill(slotSqBuf_.begin(), slotSqBuf_.begin() + slots_.size(), 0.0f);
+        // slotSqBuf_ is kept parallel to slots_ by addSlot, so fill never allocates.
+        std::fill(slotSqBuf_.begin(), slotSqBuf_.begin() + slots_.size(), 0.0f);
 
         const double bpm = transport_.bpm();
         for (int i = 0; i < n; ++i) {
@@ -334,6 +329,11 @@ public:
     }
 
 private:
+    // Phase 3-5a: bounds-checked atomic load for level getters.
+    float lvl(const std::atomic<float>* arr, int id) const {
+        return (id >= 0 && id < kHardCap) ? arr[id].load(std::memory_order_relaxed) : 0.0f;
+    }
+
     static constexpr uint32_t kDefaultSeed = 42u;
 
     static std::unique_ptr<FxBase> makeFx(FxType type) {
@@ -472,7 +472,7 @@ private:
 
     // Phase 3-5a: per-module reactive levels (audio writes, UI reads).
     std::atomic<float> slotLevel_[kHardCap]{};
-    std::vector<float> slotSqBuf_;   // per-slot square-sum accumulator, resized lazily in process
+    std::vector<float> slotSqBuf_;   // per-slot square-sum accumulator, kept parallel by addSlot
 
     double sampleRate_ = 0.0;
     int    modUpdateCounter_ = 0;
