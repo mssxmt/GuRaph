@@ -577,3 +577,36 @@ TEST_CASE("Phase 3-5a: per-slot RMS level tracks each slot's loudness") {
     // Out-of-range ids are safe (return 0, no OOB).
     REQUIRE(e.slotLevel(Engine::kHardCap + 1) == 0.0f);
 }
+
+TEST_CASE("Phase 3-5a: modulator level reflects lastOutput") {
+    Engine e;
+    e.prepare(48000.0, 256);
+    const int modId = e.addModulator();
+    // Drive signal into mono so process runs; level value is the modulator's
+    // own lastOutput, not the audio.
+    std::vector<float> buf(2000, 0.5f);
+    e.setVoiceType(0, Engine::VoiceType::Sampler);
+    e.setSamplerBufferAll(buf.data(), (int)buf.size(), 48000.0);
+    e.seq(0).setLength(4); e.seq(0).setStep(0, true, 1.0f, 60, 1.0f);
+    e.transport().play();
+    std::vector<float> out(2048);
+    render(e, out.data(), (int)out.size(), 256);
+    // lastOutput is in [0,1]; the stored level is in range and finite.
+    const float v = e.modLevel(modId);
+    REQUIRE(v >= 0.0f);
+    REQUIRE(v <= 1.0f);
+}
+
+TEST_CASE("Phase 3-5a: fx level is non-zero when signal passes through") {
+    Engine e;
+    e.prepare(48000.0, 256);
+    std::vector<float> buf(2000, 0.5f);
+    e.setVoiceType(0, Engine::VoiceType::Sampler);
+    e.setSamplerBufferAll(buf.data(), (int)buf.size(), 48000.0);
+    e.seq(0).setLength(4); e.seq(0).setStep(0, true, 1.0f, 60, 1.0f);
+    const int fxId = e.addFx(Engine::FxType::Bitcrush);
+    e.transport().play();
+    std::vector<float> out(4096);
+    render(e, out.data(), (int)out.size(), 256);
+    REQUIRE(e.fxLevel(fxId) > 0.0f);
+}

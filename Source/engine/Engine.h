@@ -260,6 +260,8 @@ public:
     // module counts never hit it.
     static constexpr int kHardCap = 512;
     float slotLevel(int id) const { return lvl(slotLevel_, id); }
+    float modLevel(int id) const { return lvl(modLevel_, id); }
+    float fxLevel(int id)  const { return lvl(fxLevel_, id); }
 
     void process(float* mono, int n) {
         if (n <= 0) return;
@@ -294,17 +296,43 @@ public:
             mono[i] = sum;
         }
 
-        for (auto& fx : fxChain_) if (fx) fx->process(mono, n);
+        // Phase 3-5a: invN shared by per-FX and per-slot RMS stores.
+        const float invN = 1.0f / static_cast<float>(n);
+
+        // Phase 3-5a: per-FX post-stage RMS. fxChain_ processes mono in place;
+        // measure the level after each stage. setFx-created slots (fxIds_ == -1)
+        // still process but skip the store, preserving C2a determinism. The
+        // sq > 0 guard holds the last non-silent reading so a meter doesn't
+        // drop to zero between hits (mirrors the per-slot silence-hold).
+        for (size_t fi = 0; fi < fxChain_.size(); ++fi) {
+            if (!fxChain_[fi]) continue;
+            fxChain_[fi]->process(mono, n);
+            const int id = (fi < fxIds_.size()) ? fxIds_[fi] : -1;
+            if (id >= 0 && id < kHardCap) {
+                float sq = 0.0f;
+                for (int i = 0; i < n; ++i) sq += mono[i] * mono[i];
+                if (sq > 0.0f)
+                    fxLevel_[id].store(std::sqrt(sq * invN),
+                                       std::memory_order_relaxed);
+            }
+        }
         for (int i = 0; i < n; ++i) mono[i] *= kMasterGain;
         for (auto& s : slots_) s->flushCarryOver();
 
         // Phase 3-5a: store per-slot RMS keyed by stable id.
-        const float invN = 1.0f / static_cast<float>(n);
         for (size_t si = 0; si < slots_.size(); ++si) {
             const int id = slots_[si]->id;
             if (id >= 0 && id < kHardCap && slotSqBuf_[si] > 0.0f)
                 slotLevel_[id].store(std::sqrt(slotSqBuf_[si] * invN),
                                      std::memory_order_relaxed);
+        }
+
+        // Phase 3-5a: sample each modulator's current output value.
+        for (size_t mi = 0; mi < modulators_.size(); ++mi) {
+            const int id = modIds_[mi];
+            if (id >= 0 && id < kHardCap)
+                modLevel_[id].store(modulators_[mi]->lastOutput(),
+                                    std::memory_order_relaxed);
         }
     }
 
@@ -474,6 +502,8 @@ private:
 
     // Phase 3-5a: per-module reactive levels (audio writes, UI reads).
     std::atomic<float> slotLevel_[kHardCap]{};
+    std::atomic<float> modLevel_[kHardCap]{};   // modulator lastOutput()
+    std::atomic<float> fxLevel_[kHardCap]{};    // post-FX mono RMS
     std::vector<float> slotSqBuf_;   // per-slot square-sum accumulator, kept parallel by addSlot
 
     double sampleRate_ = 0.0;
