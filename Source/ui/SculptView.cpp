@@ -419,6 +419,8 @@ void SculptView::renderOpenGL()
         const float s = guraph::sculpt::lumpScale(lump.pulse_);
         auto scale = juce::Matrix3D<float>();
         scale.mat[0] = s; scale.mat[5] = s; scale.mat[10] = s;
+        // Phase 3-5a: twist disabled per UX (motion too busy) — twist_ stays
+        // 0 so this is identity. Kept for future subtype-specific motion.
         const auto twist = juce::Matrix3D<float>::rotation(
                                juce::Vector3D<float>(0.0f, 0.0f, lump.twist_));
 

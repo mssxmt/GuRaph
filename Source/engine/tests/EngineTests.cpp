@@ -618,3 +618,16 @@ TEST_CASE("Phase 3-5a: fxTypeForId returns the type an FX was added with") {
     REQUIRE(e.fxTypeForId(id) == Engine::FxType::Delay);
     REQUIRE(e.fxTypeForId(9999) == Engine::FxType::None);   // unknown id
 }
+
+TEST_CASE("Phase 3-5a: fxTypeForId survives setFx+addFx interleave (C1 regression)") {
+    // prepareToPlay always calls setFx(0, None) before any addFx — the
+    // fxTypes_ parallel array must stay aligned across both paths, or
+    // fxTypeForId returns None for every addFx-created FX (and removeFx UBs).
+    Engine e;
+    e.prepare(48000.0, 256);
+    e.setFx(0, Engine::FxType::None);   // startup path: id-less slot 0
+    const int id = e.addFx(Engine::FxType::Delay);
+    REQUIRE(e.fxTypeForId(id) == Engine::FxType::Delay);   // not None
+    e.removeFx(id);   // must not UB (fxTypes_ parallel maintained)
+    REQUIRE(e.fxTypeForId(id) == Engine::FxType::None);
+}

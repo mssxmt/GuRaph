@@ -74,7 +74,7 @@ private:
         // Phase 3-5a: per-lump smoothed reactive state (scale/twist). Driven
         // from the module's Engine level each render frame.
         float pulse_ = 0.0f;
-        float twist_ = 0.0f;
+        float twist_ = 0.0f;   // Phase 3-5a: UNUSED (twist disabled per UX); kept for future subtype-specific motion (3-5c)
     };
 
     void initLumpAsIco(Lump& lump);

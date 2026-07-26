@@ -114,10 +114,11 @@ inline Vec3 hsvToRgb(float h, float s, float v) {
 // white/grey aesthetic; SculptView modulates value by fxLevel. Returns
 // the fully-converted RGB.
 inline Vec3 fxBaseColor(int type0to4) {
+    // None / unknown index -> white (spec §5: None = white/grey, no pulse).
+    if (type0to4 < 0 || type0to4 >= 5) return { 1.0f, 1.0f, 1.0f };
     // Hue table (h in turns): red-orange, blue, green, purple, yellow.
     constexpr float kHues[5] = { 0.04f, 0.60f, 0.33f, 0.78f, 0.14f };
-    const int i = (type0to4 >= 0 && type0to4 < 5) ? type0to4 : 0;
-    return hsvToRgb(kHues[i], 0.35f, 1.0f);
+    return hsvToRgb(kHues[type0to4], 0.35f, 1.0f);
 }
 
 } // namespace guraph::sculpt

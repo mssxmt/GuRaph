@@ -222,8 +222,10 @@ public:
         if (slot >= static_cast<int>(fxChain_.size())) {
             fxChain_.resize(slot + 1);
             fxIds_.resize(slot + 1, -1);
+            fxTypes_.resize(slot + 1, FxType::None);   // Phase 3-5a: keep parallel (setFx path too)
         }
         fxChain_[slot] = makeFx(type);
+        fxTypes_[slot] = type;                         // Phase 3-5a: record for fxTypeForId
         if (fxChain_[slot] && sampleRate_ > 0.0) fxChain_[slot]->prepare(sampleRate_);
     }
     FxBase* fx(int slot) const {
