@@ -398,8 +398,9 @@ void SculptView::renderOpenGL()
         // in Task 6 (colour + brightness); here it just pulses like a slot.
         float target = 0.0f;
         if      (lump.moduleKind == 0) target = processor_.slotLevel(lump.moduleId);
-        else if (lump.moduleKind == 1) target = processor_.modLevel(lump.moduleId);
         else if (lump.moduleKind == 2) target = processor_.fxLevel(lump.moduleId);
+        // Modulator (kind==1) target stays 0: it twists + shifts hue, but
+        // does not pulse-scale (spec §4). Keeps the lump steady to grab.
         lump.pulse_ += (std::min(1.0f, target) - lump.pulse_) * 0.2f;
         if (lump.moduleKind == 1) {
             const float mt = processor_.modLevel(lump.moduleId);
@@ -446,8 +447,10 @@ void SculptView::renderOpenGL()
                 col.x *= b; col.y *= b; col.z *= b;
             } else if (lump.moduleKind == 1) {   // Modulator
                 const float lvl = processor_.modLevel(lump.moduleId);
-                // Hue from level (0.5 -> neutral, sweeps as LFO moves).
-                col = guraph::sculpt::hsvToRgb(lvl, 0.4f, 1.0f);
+                // Hue from level — narrow band (±0.1) around neutral so the
+                // shift reads as a subtle tint, not a full colour sweep.
+                const float hue = 0.5f + (lvl - 0.5f) * 0.2f;
+                col = guraph::sculpt::hsvToRgb(hue, 0.4f, 1.0f);
             }
             glUniform3f(locColor_, col.x, col.y, col.z);
         }
