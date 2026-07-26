@@ -399,14 +399,11 @@ void SculptView::renderOpenGL()
         float target = 0.0f;
         if      (lump.moduleKind == 0) target = processor_.slotLevel(lump.moduleId);
         else if (lump.moduleKind == 2) target = processor_.fxLevel(lump.moduleId);
-        // Modulator (kind==1) target stays 0: it twists + shifts hue, but
-        // does not pulse-scale (spec §4). Keeps the lump steady to grab.
+        // Modulator (kind==1) target stays 0: no pulse-scale (spec §4). Twist
+        // was disabled per UX feedback (motion too busy); the LFO/ENV/S&H
+        // movement now reads as a subtle hue shift only (see colour below).
+        // twist_ stays at its default 0 -> identity rotation.
         lump.pulse_ += (std::min(1.0f, target) - lump.pulse_) * 0.2f;
-        if (lump.moduleKind == 1) {
-            const float mt = processor_.modLevel(lump.moduleId);
-            const float want = guraph::sculpt::modTwist(mt);
-            lump.twist_ += (want - lump.twist_) * 0.2f;
-        }
 
         float verts[12 * 3];
         for (int i = 0; i < 12; ++i)
