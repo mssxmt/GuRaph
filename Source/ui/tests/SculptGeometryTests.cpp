@@ -64,12 +64,12 @@ TEST_CASE("Phase 3-5a: lumpScale maps pulse to scale") {
     REQUIRE(lumpScale(1.0f) == Approx(1.5f).epsilon(0.001f));
 }
 
-TEST_CASE("Phase 3-5a: modTwist maps bipolar level to +-pi/12") {
+TEST_CASE("Phase 3-5a: modTwist maps bipolar level to +-pi/24") {
     using namespace guraph::sculpt;
     constexpr float kPi = 3.14159265358979323846f;
     REQUIRE(modTwist(0.5f) == Approx(0.0f).epsilon(0.001f));
-    REQUIRE(modTwist(1.0f) == Approx(kPi / 12.0f).epsilon(0.001f));
-    REQUIRE(modTwist(0.0f) == Approx(-kPi / 12.0f).epsilon(0.001f));
+    REQUIRE(modTwist(1.0f) == Approx(kPi / 24.0f).epsilon(0.001f));
+    REQUIRE(modTwist(0.0f) == Approx(-kPi / 24.0f).epsilon(0.001f));
 }
 
 TEST_CASE("Phase 3-5a: hsvToRgb converts red and green") {

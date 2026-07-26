@@ -86,11 +86,11 @@ inline float lumpScale(float pulse) {
 }
 
 // Z-axis twist (radians) from a modulator level in [0,1] (bipolar 0.5 centre).
-// Range: +-pi/12 (15 deg) — subtle, so a busy LFO/ENV doesn't make the lump
-// flail while the user is trying to grab it.
+// Range: +-pi/24 (7.5 deg) — subtle, so a busy LFO/ENV/S&H doesn't make the
+// lump flail while the user is trying to grab it.
 inline float modTwist(float level) {
     constexpr float kPi = 3.14159265358979323846f;
-    return (level - 0.5f) * 2.0f * (kPi / 12.0f);
+    return (level - 0.5f) * 2.0f * (kPi / 24.0f);
 }
 
 // HSV (h in [0,1) wraps, s/v in [0,1]) to RGB. Standard algorithm; pure.

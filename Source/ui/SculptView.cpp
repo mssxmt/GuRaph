@@ -447,9 +447,9 @@ void SculptView::renderOpenGL()
                 col.x *= b; col.y *= b; col.z *= b;
             } else if (lump.moduleKind == 1) {   // Modulator
                 const float lvl = processor_.modLevel(lump.moduleId);
-                // Hue from level — narrow band (±0.1) around neutral so the
-                // shift reads as a subtle tint, not a full colour sweep.
-                const float hue = 0.5f + (lvl - 0.5f) * 0.2f;
+                // Hue from level — very narrow band (±0.05) around neutral so
+                // the shift reads as a faint tint, not a colour sweep.
+                const float hue = 0.5f + (lvl - 0.5f) * 0.1f;
                 col = guraph::sculpt::hsvToRgb(hue, 0.4f, 1.0f);
             }
             glUniform3f(locColor_, col.x, col.y, col.z);
