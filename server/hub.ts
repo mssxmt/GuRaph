@@ -43,6 +43,9 @@ function roleOf(request: IncomingMessage): 'page' | 'ai' | null {
   return origin === `http://${host}` ? 'page' : null
 }
 
+/** Compared as it was sent: a URL parser throws on some of what may be asked for, and that would end the process. */
+const isForHands = ({ url = '' }: IncomingMessage): boolean => url.split('?', 1)[0] === HANDS_PATH
+
 interface Waiting {
   page: WebSocket
   answer(message: object): void
@@ -104,7 +107,7 @@ export function attachHub(server: Pick<Server, 'on' | 'off'>, patience = PATIENC
 
   const upgrade = (request: IncomingMessage, stream: Duplex, head: Buffer): void => {
     // Other sockets on the same server, such as the development server's own, are none of our business.
-    if (new URL(request.url ?? '/', 'http://localhost').pathname !== HANDS_PATH) return
+    if (!isForHands(request)) return
     const role = roleOf(request)
     if (!role) {
       stream.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
@@ -200,6 +203,9 @@ export async function startHub({ port = HUB_PORT, root = DIST } = {}): Promise<H
     serve(root, request, response).catch(() => response.destroy())
   })
   const hands = attachHub(server)
+  server.on('upgrade', (request, stream) => {
+    if (!isForHands(request)) stream.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
+  })
   await new Promise<void>((done, failed) => {
     server.once('error', failed)
     server.listen(port, '127.0.0.1', () => {

@@ -40,9 +40,9 @@ const ask = (port: number, path: string, headers: Record<string, string> = {}, m
     r.on('error', reject).end()
   })
 
-const socketTo = (port: number, headers: Record<string, string>): Promise<WebSocket | number> =>
+const socketTo = (port: number, headers: Record<string, string>, path = '/hands'): Promise<WebSocket | number> =>
   new Promise((resolve) => {
-    const s = new WebSocket(`ws://127.0.0.1:${port}/hands`, { headers })
+    const s = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers })
     s.on('error', () => {})
     s.once('unexpected-response', (_, res) => resolve(res.statusCode!))
     s.once('message', () => resolve(s))
@@ -97,6 +97,11 @@ describe('who may talk', () => {
     const { port } = await hubAt()
     expect(keep((await socketTo(port, { origin: `http://127.0.0.1:${port}` })) as WebSocket)).toBeInstanceOf(WebSocket)
     expect(keep((await socketTo(port, {})) as WebSocket)).toBeInstanceOf(WebSocket)
+  })
+  test('at one address only; anywhere else they are turned away instead of being left waiting', async () => {
+    const { port } = await hubAt()
+    expect(await socketTo(port, {}, '/')).toBe(404)
+    expect(await socketTo(port, {}, '//')).toBe(404)
   })
 })
 
