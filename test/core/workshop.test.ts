@@ -150,6 +150,28 @@ describe('the world refuses nonsense', () => {
     expect(v.field.every((x) => x >= 0 && x <= 1)).toBe(true)
   })
 
+  test('nothing leaves the round floor, whoever puts it there', async () => {
+    const shop = createWorkshop(emptyWorld(1))
+    const near = shop.raise(1, 1, 0)!
+    const far = shop.raise(900, -900, 0)!
+    const from = (v: { x: number; z: number }): number => Math.hypot(v.x, v.z)
+    expect(from(far)).toBeLessThan(12)
+    expect(far.x).toBeCloseTo(-far.z)
+    shop.move(near.id, 0, 5000)
+    expect([near.x, from(near) < 12]).toEqual([0, true])
+    shop.move(near.id, NaN, 3)
+    expect(near.x).toBe(0)
+    shop.trail(near.id, far.id, [0, 4, 700, 700, 8, -8])
+    const file = JSON.parse(await packWorld(shop.world)) as { world: World }
+    Object.assign(file.world.vessels[0]!, { x: -1e6, z: 'x' })
+    file.world.links[0]!.path = [1e7, 0, 0, 1e7]
+    const back = await unpackWorld(JSON.stringify(file))
+    for (const w of [shop.world, back]) {
+      for (const v of w.vessels) expect(from(v)).toBeLessThan(12)
+      for (const { path } of w.links) for (let i = 0; i < path.length; i += 2) expect(Math.hypot(path[i]!, path[i + 1]!)).toBeLessThan(14)
+    }
+  })
+
   test('holds twelve vessels, each with a title of its own', () => {
     const shop = createWorkshop(emptyWorld(1))
     for (let i = 0; i < 12; i++) expect(shop.raise(i, 0, 0)).not.toBeNull()

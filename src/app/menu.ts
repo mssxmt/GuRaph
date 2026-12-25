@@ -111,6 +111,8 @@ export function createMenu(root: HTMLElement): Menu {
         try {
           const result = await line.run((text) => (note.textContent = text))
           if (typeof result === 'string') menu.remark(result)
+          // Something new stands in the room and wants to be looked at. Baking reports on its own line and stays.
+          if (chapter !== 'bake') set(false)
         } catch (error) {
           console.error(error)
           menu.remark(error instanceof Error ? error.message : 'うまくいきませんでした')

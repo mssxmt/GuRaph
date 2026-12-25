@@ -3,7 +3,7 @@ import {
 } from './contract.ts'
 import { clamp } from './math.ts'
 import { scaleSpec } from './pitch.ts'
-import { LIMITS, tidyBeats } from './workshop.ts'
+import { LIMITS, onFloor, tidyBeats } from './workshop.ts'
 
 const FORMAT = 'guraph'
 const PLANE = ROWS * COLS
@@ -75,11 +75,12 @@ async function vesselFrom(v: Record<string, unknown> | null, i: number): Promise
   const profile = new Float32Array(PROFILE_N)
   const radii = Array.isArray(v.profile) ? v.profile : []
   for (let k = 0; k < PROFILE_N; k++) profile[k] = num(radii[k], 0.02, 1.6, 0.6)
+  const [x, z] = onFloor(Number(v.x), Number(v.z))
   return {
     id: Math.max(1, Math.round(num(v.id, 1, 1e9, i + 1))),
     name: typeof v.name === 'string' ? v.name.slice(0, 12) : '無銘',
     body: Math.round(num(v.body, 0, 5, 0)) as Vessel['body'],
-    x: num(v.x, ...LIMITS.reach, 0), z: num(v.z, ...LIMITS.reach, 0),
+    x, z,
     height: num(v.height, ...LIMITS.height, 2), profile,
     twist: num(v.twist, ...LIMITS.twist, 0), lean: num(v.lean, 0, 1, 0), beats: tidyBeats(num(v.beats, ...LIMITS.beats, 4)),
     speed: num(v.speed, ...LIMITS.speed, 1), offset: num(v.offset, 0, 1, 0), shift: Math.round(num(v.shift, ...LIMITS.shift, 0)),
@@ -96,10 +97,12 @@ function linkFrom(l: Record<string, unknown> | null, i: number, ids: ReadonlySet
   const from = Number(l?.from)
   const to = Number(l?.to)
   if (!l || !kind || !ids.has(from) || !ids.has(to) || (from === to && kind !== 'fire')) return []
-  const path = Array.isArray(l.path) ? l.path.slice(0, 1024).map((p) => num(p, ...LIMITS.reach, 0)) : []
+  const drawn = Array.isArray(l.path) ? l.path.slice(0, 1024).map(Number) : []
+  const path: number[] = []
+  for (let k = 0; k + 1 < drawn.length; k += 2) path.push(...onFloor(drawn[k]!, drawn[k + 1]!))
   return [{
     id: Math.max(1, Math.round(num(l.id, 1, 1e9, i + 1))), kind, from, to,
-    amount: num(l.amount, 0, 1, 0.5), beats: num(l.beats, 0, 256, 1), path: path.slice(0, path.length & ~1),
+    amount: num(l.amount, 0, 1, 0.5), beats: num(l.beats, 0, 256, 1), path,
     zone: ZONES.find((z) => z === l.zone) ?? 'body',
   }]
 }

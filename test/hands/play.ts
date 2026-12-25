@@ -115,14 +115,15 @@ const scene = (name: string, start: Scene['start'], play: Scene['play']): void =
 
 scene('最初の一分', 'first', async (p, check) => {
   await p.wait(2.2)
-  await p.picture('01-white-room')
+  await p.picture('01-first-sight')
+  const resting = await p.app((a) => a.frame.dusk)
   await p.go(await p.mouth(1))
   await p.wait(0.6)
   await p.picture('02-over-the-mouth')
   await p.tap(await p.mouth(1))
   await p.wait(3.4)
   check('口に触れると火が入る', await p.app((a) => a.frame.runtime.vessels.get(1)!.burning))
-  check('部屋が暗くなる', (await p.app((a) => a.frame.dusk)) > 0.75, await p.app((a) => a.frame.dusk))
+  check('宇宙へ少し近づく', (await p.app((a) => a.frame.dusk)) > resting + 0.05, await p.app((a) => a.frame.dusk))
   check('音が動き出す', await p.app((a) => a.sound.running))
   await p.wait(1)
   await p.picture('03-lit')

@@ -1,15 +1,16 @@
 import type { Camera, Contact, Engraving, FrameState, SoundHost, View, Workshop, World } from '../core/contract.ts'
-import { clamp, smoothstep } from '../core/math.ts'
+import { clamp } from '../core/math.ts'
 import { packWorld, unpackWorld } from '../core/pack.ts'
 import { createWorkshop, emptyWorld } from '../core/workshop.ts'
 import { type Hands, type Uses, createHands } from '../hands/hands.ts'
 import type { Deed } from '../hands/hints.ts'
 import type { Hit } from '../hands/pick.ts'
 import { wallOf } from '../hands/stance.ts'
-import type { Trace } from '../trace/trace.ts'
+import { type Trace, inkOver } from '../trace/trace.ts'
 import { cursorFor } from './cursor.ts'
-import { createDusk, duskWanted } from './dusk.ts'
+import { AT_REST, createDusk, duskWanted } from './dusk.ts'
 import { chooseFile, saveFile } from './files.ts'
+import { createGauge } from './gauge.ts'
 import { createGovernor } from './governor.ts'
 import { beckon, createGuide } from './guide.ts'
 import { listen } from './input.ts'
@@ -111,8 +112,9 @@ export async function createApp(parts: Parts): Promise<App> {
   const menu = createMenu(words)
   const whisper = createWhisper(words)
   const guide = createGuide(notes.read('guided', false))
-  const dusk = createDusk()
+  const dusk = createDusk(workshop.world.dusk ?? AT_REST)
   const governor = createGovernor()
+  const gauge = createGauge(stage, 1 - dusk.value)
   const keeper = createKeeper(workshop, async () => shelf.write(PIECE, await packWorld(workshop.world)))
 
   const contacts: Contact[] = []
@@ -120,7 +122,7 @@ export async function createApp(parts: Parts): Promise<App> {
   const receivers: Receiver[] = []
   const work = new Set<(dt: number, frame: FrameState) => void>()
   const frame: FrameState = {
-    time: 0, dt: 0, camera: hands.rig.camera, dusk: 0, runtime: sound.runtime(), contacts, hover: null, draft: null, mound: null,
+    time: 0, dt: 0, camera: hands.rig.camera, dusk: dusk.value, runtime: sound.runtime(), contacts, hover: null, draft: null, mound: null,
     poses: hands.bodies.poses, scans: hands.scans.waves, tiles: [], engravings,
   }
 
@@ -159,7 +161,7 @@ export async function createApp(parts: Parts): Promise<App> {
     const runtime = sound.runtime()
     hands.step(dt, now, runtime, dusk.value)
     const dimming = hands.working && hands.held.element === 'fire' && hands.touching === null
-    dusk.step(dt, duskWanted(workshop.world, runtime), dimming)
+    dusk.step(dt, duskWanted(workshop.world, runtime, hands.watching), dimming)
     Object.assign(frame, { time: now, dt, dusk: dusk.value, runtime, hover: hands.hover, draft: hands.draft, mound: hands.mound })
     instruct(dt)
     frame.tiles = hands.tray.tiles
@@ -179,14 +181,16 @@ export async function createApp(parts: Parts): Promise<App> {
     const quality = governor.step(passed)
     if (view.quality !== quality) view.quality = quality
     view.render(frame)
-    trace.draw(frame, width, height, dpr)
-    whisper.draw(hands.whisper, width, height, { figures: trace.density > 0, ring: ringOf(hands.contact) })
+    gauge.read(frame.dt, width, height)
+    trace.draw(frame, width, height, dpr, gauge.at)
+    const nightAt = (x: number, y: number): number => inkOver(gauge.at(x, y))
+    whisper.draw(hands.whisper, width, height, { figures: trace.density > 0, ring: ringOf(hands.contact), nightAt })
 
     const overTile = !hands.working && frame.tiles.some((t) => t.hover > 0.5 && t.alpha > 0.3 && within(t))
     const wanted = hands.watching ? 'none' : overTile ? 'pointer' : cursorFor(hands.held, hands.working)
     if (wanted !== cursor) stage.style.cursor = cursor = wanted
     // Grey on grey cannot be read: the words change over quickly while the room passes through dusk.
-    const ink = smoothstep(0.3, 0.55, frame.dusk).toFixed(2)
+    const ink = nightAt(70, 60).toFixed(2)
     if (ink !== night) words.style.setProperty('--night', (night = ink))
     words.classList.toggle('watching', hands.watching)
     if (workshop.world.title !== title) {

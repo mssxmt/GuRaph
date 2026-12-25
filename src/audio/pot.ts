@@ -77,6 +77,14 @@ export class Pot {
   coolIn = 0
   coolCount = 0
   breath = 0
+  /**
+   * Energy it has put into the room since it was raised, for whoever has to weigh the vessels against each other.
+   * Below 170 Hz it counts for less and less, as it does for ears at living-room levels: by plain energy, or by LUFS,
+   * a kick nobody would call loud outweighs everything else.
+   */
+  given = 0
+  deepL = 0
+  deepR = 0
   gainL = 0
   gainR = 0
   send = 0

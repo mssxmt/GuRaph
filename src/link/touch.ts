@@ -57,6 +57,8 @@ export function createTouch(room: Room, ghost: Ghost): Touch {
       throw new Error(`「${String(key)}」という器はありません。いまあるのは ${world.vessels.map((v) => `#${v.id} ${v.name}`).join('、') || '（一つもありません）'}`)
     return vessel
   }
+  const silentStill = (before = ''): string =>
+    sound.running ? '' : `${before}（音はまだ出ていません。人がページのどこかに一度触れると鳴り始めます）`
   const clayOf = (key: unknown): ClayId => CLAY_SPECS.find((c) => c.key === key)!.id
 
   async function perform(element: Element, acts: readonly Act[], radius = BRUSH): Promise<void> {
@@ -135,7 +137,7 @@ export function createTouch(room: Room, ghost: Ghost): Touch {
         room.glance(0, 0)
         text = worldInWords(world, runtime)
       }
-      if (!sound.running) text += '\n\n（音はまだ出ていません。人がページのどこかに一度触れると鳴り始めます）'
+      text += silentStill('\n\n')
       if (a.picture && !picture) text += '\n\n（画面が隠れているので、画像は撮れませんでした）'
       return { text, ...(picture ? { picture } : {}) }
     },
@@ -440,7 +442,7 @@ export function createTouch(room: Room, ghost: Ghost): Touch {
       if (a.on) sound.play()
       else sound.stop()
       const unlit = a.on && !world.vessels.some((v) => v.kindled) ? '（始めに燃える器がありません。fire で一つ灯してください）' : ''
-      return `${a.on ? '頭から始めました' : '火を消して止めました'}。${unlit}`
+      return `${a.on ? '頭から始めました' : '火を消して止めました'}。${unlit}${a.on ? silentStill() : ''}`
     },
 
     async say(a) {
