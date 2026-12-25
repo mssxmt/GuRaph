@@ -5,14 +5,13 @@ import type { View, Workshop, World } from '../core/contract.ts'
 import { createView } from '../view/view.ts'
 import { bakeFilm } from './film.ts'
 import { hire } from './hire.ts'
+import { plugIntake } from './intake.ts'
 import { type Length, asPlayed, lengthOf } from './length.ts'
 import { type Recording, startRecording } from './record.ts'
 import { choosePlace } from './sink.ts'
 
 /** Nobody films five seconds: a loop shorter than this is gone round again, always whole. */
 const LEAST = 24
-/** Seconds the world has to rest before the lengths in the menu are worked out again. */
-const REST = 0.4
 
 const FILMS = [
   { label: '映像', note: '1080p', width: 1920, height: 1080, ending: '' },
@@ -45,13 +44,14 @@ export interface Means {
 export function plugKiln(app: App, means: Partial<Means> = {}): void {
   const { createView: draw = createView, overlay = document.querySelector<HTMLCanvasElement>('canvas#trace') } = means
   plugBaking(app, draw, openTape(app, overlay))
+  plugIntake(app)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Baking
 // ---------------------------------------------------------------------------------------------------------------------
 
-function plugBaking(app: App, draw: Means['createView'], tape: Tape): void {
+function plugBaking(app: App, draw: Means['createView'], tape: MenuLine): void {
   const { workshop, menu } = app
 
   const inWorker = (kind: 'wav' | 'stems' | 'forms', ending: string): Line['bake'] => async ({ world, length, title }, signal, tell) => {
@@ -89,9 +89,9 @@ function plugBaking(app: App, draw: Means['createView'], tape: Tape): void {
   /** One load at a time: two would only make each other slower. */
   let fire: AbortController | null = null
   const hold = (event: Event): void => event.preventDefault()
-  const asMenuLine = (line: Line, note: string): MenuLine => ({
+  const asMenuLine = (line: Line): MenuLine => ({
     label: line.label,
-    note,
+    note: () => (workshop.world.vessels.length > 0 ? line.note(lengthNow()) : ''),
     async run(progress) {
       if (fire) return '先のものが焼き上がってからにしてください'
       if (workshop.world.vessels.length === 0) return 'まだ器がありません'
@@ -114,67 +114,36 @@ function plugBaking(app: App, draw: Means['createView'], tape: Tape): void {
     },
   })
 
-  let shown = ''
-  let removers: (() => void)[] = []
-  /** A line cannot be told a new note, so all of them are put in again when one has changed. */
-  function write(): void {
-    const { world } = workshop
-    const length = lengthOf(asPlayed(world), LEAST)
-    const noted = (l: Line): MenuLine => asMenuLine(l, world.vessels.length > 0 ? l.note(length) : '')
-    const wanted = [...films.map(noted), tape.line, ...others.map(noted)]
-    const notes = wanted.map((l) => l.note).join()
-    if (notes === shown) return
-    shown = notes
-    for (const remove of removers) remove()
-    removers = wanted.map((l) => menu.add('bake', l))
-  }
-  write()
+  // Every line wants to know it whenever the menu opens, and it takes a moment to work out.
+  let known: Length | null = null
+  workshop.subscribe(() => void (known = null))
+  const lengthNow = (): Length => (known ??= lengthOf(asPlayed(workshop.world), LEAST))
 
-  let stale = Infinity
-  workshop.subscribe(() => void (stale = REST))
-  app.onFrame((dt) => {
-    if (stale === Infinity || menu.isOpen || fire || tape.running) return
-    stale -= dt
-    if (stale > 0) return
-    stale = Infinity
-    write()
-  })
+  for (const line of [...films.map(asMenuLine), tape, ...others.map(asMenuLine)]) menu.add('bake', line)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Recording
 // ---------------------------------------------------------------------------------------------------------------------
 
-interface Tape {
-  readonly line: MenuLine
-  readonly running: boolean
-}
-
 /** The same line begins and ends it. */
-function openTape(app: App, overlay: HTMLCanvasElement | null): Tape {
+function openTape(app: App, overlay: HTMLCanvasElement | null): MenuLine {
   let recording: Recording | null = null
   let ticking = 0
   const note = (): string => (recording ? `${clock(recording.seconds)} · もう一度で終わる` : 'いま触っているまま')
   return {
-    get running() {
-      return recording !== null
-    },
-    line: {
-      label: '演奏を録る',
-      get note() {
-        return note()
-      },
-      async run(progress) {
-        if (!recording) {
-          recording = await startRecording(app, overlay)
-          ticking = window.setInterval(() => progress(note()), 500)
-          app.menu.close()
-          return '録っています。終わりも目次から'
-        }
-        clearInterval(ticking)
-        const { film, ending } = await recording.stop().finally(() => (recording = null))
-        saveFile(`${app.workshop.world.title || 'guraph'} 演奏${ending}`, film)
-      },
+    label: '演奏を録る',
+    note,
+    async run(progress) {
+      if (!recording) {
+        recording = await startRecording(app, overlay)
+        ticking = window.setInterval(() => progress(note()), 500)
+        app.menu.close()
+        return '録っています。終わりも目次から'
+      }
+      clearInterval(ticking)
+      const { film, ending } = await recording.stop().finally(() => (recording = null))
+      saveFile(`${app.workshop.world.title || 'guraph'} 演奏${ending}`, film)
     },
   }
 }

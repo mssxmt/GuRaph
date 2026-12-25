@@ -1,5 +1,6 @@
 import type { World } from '../core/contract.ts'
 import { bakeStems, bakeWav } from './audio.ts'
+import { type Sound, type Wall, engraveSound } from './engrave-audio.ts'
 import { bakeForms } from './form.ts'
 import type { Length } from './length.ts'
 import { type Passage, Performer } from './perform.ts'
@@ -23,6 +24,7 @@ const works = {
   wav: bakeWav,
   stems: bakeStems,
   forms: bakeForms,
+  sound: ({ sound, wall }: { sound: Sound; wall: Wall }, note: Note) => engraveSound(sound, wall, note),
 }
 export type Works = typeof works
 export type Order<K extends keyof Works> = Parameters<Works[K]>[0]

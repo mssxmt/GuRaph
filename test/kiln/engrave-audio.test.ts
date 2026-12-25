@@ -4,7 +4,7 @@ import { hzAt } from '../../src/core/pitch.ts'
 import { type Engraving, engraveSound } from '../../src/kiln/engrave-audio.ts'
 import { onsetsOf } from '../../src/kiln/listen.ts'
 import { roundTrip } from './again.ts'
-import { AH, RATE, hat, hiss, kick, pluck, put, silence, sine, sing, snare } from './sounds.ts'
+import { AH, EE, OO, RATE, hat, hiss, kick, pluck, put, silence, sine, sing, snare } from './sounds.ts'
 
 const WALL = { bpm: 120, height: 2, shift: 0, scale: 'chromatic', root: 0 } as const
 const engrave = (sound: Float32Array, over = {}): Engraving | null => engraveSound({ left: sound, right: null, rate: RATE }, { ...WALL, ...over })
@@ -30,6 +30,9 @@ const covered = (e: Engraving): number => {
   return n / (ROWS * COLS)
 }
 
+/** Never at rest on a pitch, a new vowel four times a second. */
+const speech = (): Float32Array => sing(3, (t) => 130 + 45 * Math.sin(2.8 * t) - 12 * t, (t) => [AH, EE, OO][Math.floor(4 * t) % 3]!, (t) => Math.sin(Math.PI * ((4 * t) % 1)) ** 0.6)
+
 describe('engraving a sound', () => {
   test('a sine of 440 Hz becomes one ring at the height of 440 Hz', () => {
     const e = engrave(sine(440, 4))!
@@ -37,7 +40,8 @@ describe('engraving a sound', () => {
     expect(e.planes.map((p) => p.clay)).toEqual([JADE])
     const data = plane(e, JADE)
     const rows = rowsUsed(data)
-    expect(rows.length).toBeLessThanOrEqual(3)
+    expect(rows.length).toBeLessThanOrEqual(6)
+    expect(rows.at(-1)! - rows[0]!).toBe(rows.length - 1)
     const strongest = rows.toSorted((a, b) => ridgeOfRow(data, b) - ridgeOfRow(data, a))[0]!
     expect(Math.abs(1200 * Math.log2(hzAt((strongest + 0.5) / ROWS, 2, 0) / 440))).toBeLessThan(40)
     // All the way around.
@@ -95,6 +99,22 @@ describe('engraving a sound', () => {
     expect(weight(SMOKE)).toBeGreaterThan(4 * (weight(GLASS) + weight(JADE)))
   })
 
+  test('somebody speaking becomes lines that rise and fall, and no drums', () => {
+    const e = engrave(speech())!
+    expect(e.planes.some((p) => p.clay === OBSIDIAN)).toBe(false)
+    // The line of the voice itself, below everything else.
+    const lowest = Array.from({ length: COLS }, (_, c) => {
+      for (let r = 0; r < ROWS; r++) if ([GLASS, JADE].some((clay) => plane(e, clay)[r * COLS + c]! > 0.2)) return hzAt((r + 0.5) / ROWS, 2, 0)
+      return 0
+    })
+    const off = lowest.flatMap((hz, c) => {
+      const t = (c / COLS) * e.seconds
+      return hz > 0 && hz < 250 ? [Math.abs(12 * Math.log2(hz / (130 + 45 * Math.sin(2.8 * t) - 12 * t)))] : []
+    })
+    expect(off.length).toBeGreaterThan(0.6 * COLS)
+    expect(off.toSorted((a, b) => a - b)[Math.floor(0.9 * off.length)]).toBeLessThan(1.5)
+  })
+
   test('the wall stays mostly bare, however full the sound is', () => {
     const sound = silence(4)
     for (let i = 0; i < 8; i++) {
@@ -115,9 +135,13 @@ describe('how long it gets', () => {
     expect(e.beats).toBe(4)
     expect(together(fronts(plane(e, OBSIDIAN)))[0]).toBeLessThanOrEqual(3)
   })
-  test('the number of beats that comes closest at this tempo', () => {
+  test('the number of beats that fits at this tempo', () => {
     expect(engrave(marked(2), { bpm: 90 })!.beats).toBe(3)
-    expect(engrave(marked(3.7), { bpm: 120 })!.beats).toBe(7)
+    expect(engrave(marked(3.5), { bpm: 120 })!.beats).toBe(7)
+  })
+  test('eights and fours when one of them is about as close', () => {
+    expect(engrave(marked(3.7), { bpm: 120 })!.beats).toBe(8)
+    expect(engrave(marked(8.7), { bpm: 120 })!.beats).toBe(16)
   })
   test('something shorter than a beat is not stretched over one', () => {
     const e = engrave(put(silence(0.3), snare(), 0))!
@@ -134,6 +158,27 @@ describe('how long it gets', () => {
     const e = engrave(marked(2), { beats: 8 })!
     expect(e.beats).toBe(8)
     expect(ridge(plane(e, OBSIDIAN)).subarray(520, 1000).every((x) => x < 0.05)).toBe(true)
+  })
+})
+
+describe('the scale a sound brings along', () => {
+  const tuned = (notes: number[], over = {}): Engraving['tuning'] => {
+    const sound = silence(notes.length / 2)
+    notes.forEach((hz, i) => put(sound, pluck(hz, 0.5), i * 0.5))
+    return engrave(sound, { open: true, ...over })!.tuning
+  }
+  test('has its notes, and no more of them than it needs', () => {
+    // A C D E G are the ritsu scale from G.
+    expect(tuned([220, 262, 294, 330, 392, 440])).toEqual({ scale: 'ritsu', root: 7 })
+    // C major is dorian from D.
+    expect(tuned([262, 294, 330, 349, 392, 440, 494, 523])).toEqual({ scale: 'dorian', root: 2 })
+  })
+  test('is not asked for in a room that has one', () => {
+    expect(tuned([220, 262], { open: false })).toBeNull()
+  })
+  test('neither a sound without notes nor somebody speaking has one', () => {
+    expect(engrave(put(silence(1), snare(), 0), { open: true })!.tuning).toBeNull()
+    expect(engrave(speech(), { open: true })!.tuning).toBeNull()
   })
 })
 

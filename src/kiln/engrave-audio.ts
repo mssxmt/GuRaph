@@ -1,6 +1,6 @@
 import { COLS, type ClayId, PROFILE_N, ROWS, type ScaleId } from '../core/contract.ts'
 import { clamp, lerp, smoothstep } from '../core/math.ts'
-import { FOOT_HZ, type Teeth, girthGainAt, nearestTooth, octaves, teethOf } from '../core/pitch.ts'
+import { FOOT_HZ, type Teeth, girthGainAt, nearestTooth, octaves, scaleSpec, teethOf } from '../core/pitch.ts'
 import { LIMITS } from '../core/workshop.ts'
 import {
   HOP, LASTS, type Looks, type Onset, STRIKES, VOWELS, type Voice, look, onsetsOf, separate, speechOf, voicesOf,
@@ -12,16 +12,21 @@ export interface Sound {
   rate: number
 }
 
+export interface Tuning {
+  scale: ScaleId
+  root: number
+}
+
 /** The wall a sound is written on. */
-export interface Wall {
+export interface Wall extends Tuning {
   bpm: number
   height: number
   shift: number
-  scale: ScaleId
-  root: number
   /** Set when the wall carries marks already: then it keeps its length and its silhouette. */
   beats?: number
   profile?: Float32Array
+  /** Nothing in the room is written yet, so the sound may bring its own scale. */
+  open?: boolean
 }
 
 export interface Engraving {
@@ -37,6 +42,8 @@ export interface Engraving {
   body: ClayId
   /** The sound was longer than the longest loop. */
   cut: boolean
+  /** The scale that has the notes of the sound, if the room has none of its own yet. */
+  tuning: Tuning | null
 }
 
 const [GLASS, JADE, OBSIDIAN, SMOKE] = [0, 1, 3, 4] as const satisfies readonly ClayId[]
@@ -56,20 +63,24 @@ export function engraveSound(sound: Sound, wall: Wall, note: (share: number) => 
   if (!part) return null
   const { beats, turn, cut } = fit(part, mono.length / rate, wall)
   const x = mono.slice(Math.round(part.from * rate), Math.round(Math.min(part.to, part.from + turn) * rate))
-  const { notes, strokes, gusts } = gesturesOf(x, rate, note)
+  const { notes, strokes, gusts, spoken } = gesturesOf(x, rate, note)
   if (notes.length + strokes.length + gusts.length === 0) return null
 
+  // Speech passes through every pitch there is. A room with all twelve would be faithful to it and of no use to anything else.
+  const tuning = wall.open && !spoken ? tuningOf(notes) : null
   const profile = wall.profile ? null : silhouette(x, rate, wall)
-  const board = new Board(wall, turn, HOP / rate, Float32Array.from(wall.profile ?? profile!))
+  const board = new Board({ ...wall, ...tuning }, turn, HOP / rate, Float32Array.from(wall.profile ?? profile!))
   board.write(notes, strokes, gusts)
   note(1)
-  return { beats, from: part.from, seconds: turn, planes: board.planes(), profile, body: board.most(), cut }
+  return { beats, from: part.from, seconds: turn, planes: board.planes(), profile, body: board.most(), cut, tuning }
 }
 
 export interface Gestures {
   notes: Note[]
   strokes: Stroke[]
   gusts: Gust[]
+  /** Somebody is speaking, and nothing else. */
+  spoken: boolean
 }
 
 /** What happens in a sound, told in the three ways a wall can tell it. */
@@ -86,9 +97,9 @@ export function gesturesOf(x: Float32Array, rate: number, note: (share: number) 
   const sung = tones.map((v) => notesOf(v, onsets, x, rate))
   const notes = withoutEchoes(sung.flatMap((s) => s.notes))
   // A mouth has no drum in it. Its consonants are breath, however short.
-  if (speech) return { notes, strokes: [], gusts: gustsOf(rate, short, kinds, onsets, CONSONANT) }
+  if (speech) return { notes, strokes: [], gusts: gustsOf(rate, short, kinds, onsets, CONSONANT), spoken: true }
   const strokes = strokesOf(x, rate, short, kinds, onsets, notes, sung.flatMap((s) => s.strokes))
-  return { notes, strokes, gusts: gustsOf(rate, short, kinds, onsets, GUST) }
+  return { notes, strokes, gusts: gustsOf(rate, short, kinds, onsets, GUST), spoken: false }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -111,6 +122,9 @@ function trim(x: Float32Array, rate: number): { from: number; to: number } | nul
   return { from: (first * block) / rate, to: Math.min(x.length, (last + 1) * block) / rate }
 }
 
+/** Eights and fours go with everything else in the room; five or seven only if it really is five or seven. */
+const oddness = (beats: number): number => (beats % 8 === 0 ? 0 : beats % 4 === 0 ? 0.15 : beats % 2 === 0 || beats % 3 === 0 ? 0.5 : 0.8)
+
 /** The number of beats, and the seconds of the sound that go once around. */
 function fit(part: { from: number; to: number }, whole: number, wall: Wall): { beats: number; turn: number; cut: boolean } {
   const beat = 60 / wall.bpm
@@ -118,13 +132,49 @@ function fit(part: { from: number; to: number }, whole: number, wall: Wall): { b
   if (wall.beats) return { beats: wall.beats, turn: wall.beats * beat, cut: long > 1.02 * wall.beats * beat }
   const most = LIMITS.beats[1]
   // The rest at the end of a loop belongs to its rhythm.
-  const isLoop = part.from < 0.05 && whole > 0.95 * beat && Math.abs(whole / beat - Math.round(whole / beat)) < 0.05
+  const isLoop = part.from < 0.05 && whole > 0.95 * beat && Math.abs(whole / beat - Math.round(whole / beat)) < 0.02
   const wanted = (isLoop ? whole : long) / beat
   if (wanted > most * (1 + GIVE)) return { beats: most, turn: most * beat, cut: true }
-  const nearest = clamp(Math.round(wanted), 1, most)
-  if (Math.abs(nearest / wanted - 1) <= GIVE) return { beats: nearest, turn: wanted * beat, cut: false }
+  const cost = (beats: number): number => Math.abs(Math.log(beats / wanted)) / GIVE + oddness(beats)
+  const near = Array.from({ length: most }, (_, i) => i + 1).filter((b) => Math.abs(b / wanted - 1) <= GIVE)
+  if (near.length > 0) return { beats: near.reduce((a, b) => (cost(b) < cost(a) ? b : a)), turn: wanted * beat, cut: false }
   const beats = clamp(Math.ceil(wanted), 1, most)
   return { beats, turn: beats * beat, cut: false }
+}
+
+/** Those that agree with instruments. */
+const SCALES_AT_HAND = ['ritsu', 'hirajoshi', 'miyako', 'ryukyu', 'dorian', 'whole', 'chromatic'] as const satisfies readonly ScaleId[]
+/** With twelve degrees nothing is ever wrong. A scale that does with fewer says more, so each of them costs this many semitones. */
+const DEGREE = 0.012
+
+/** The scale from which the notes are least far away. Null when there are none. */
+export function tuningOf(notes: readonly Note[]): Tuning | null {
+  /** How long and how loud every pitch class is heard, in steps of ten cents. */
+  const heard = new Float64Array(120)
+  for (const n of notes) n.hz.forEach((hz, i) => (heard[(Math.round(120 * Math.log2(hz / FOOT_HZ)) + 1200) % 120]! += n.loud[i]!))
+  const all = heard.reduce((a, b) => a + b, 0)
+  if (all === 0) return null
+  let best: Tuning | null = null
+  let least = Infinity
+  for (const scale of SCALES_AT_HAND) {
+    const { cents } = scaleSpec(scale)
+    for (let root = 0; root < 12; root++) {
+      let cost = DEGREE * cents.length
+      for (let i = 0; i < 120; i++) {
+        if (heard[i] === 0) continue
+        const away = cents.reduce((m, c) => {
+          const d = Math.abs(i / 10 - c / 100 - root) % 12
+          return Math.min(m, d, 12 - d)
+        }, Infinity)
+        cost += (Math.min(1, away) * heard[i]!) / all
+      }
+      if (cost < least - 1e-9) {
+        least = cost
+        best = { scale, root }
+      }
+    }
+  }
+  return best
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -480,6 +530,8 @@ const SOFT = 0.85
 const TIP = 0.07
 /** Marks lower than this neither show nor sound. */
 const FAINT = 0.05
+/** Half the breadth of a line and of a stroke, in rows. Any broader, and in the closest scale the teeth beside them would sound too. */
+const [FINGER, FIST] = [2.7, 3.2]
 
 class Board {
   private readonly wall: Wall
@@ -532,7 +584,7 @@ class Board {
   }
 
   private note(n: Note, most: number): void {
-    this.line(n.clay, n.from, n.to, this.pathOf(n, most), 2)
+    this.line(n.clay, n.from, n.to, this.pathOf(n, most), FINGER)
   }
 
   /** Singers never start at once. Where the sound did, a splinter of glass says so. */
@@ -542,7 +594,7 @@ class Board {
     // A ring that closes has no beginning.
     const before = (Math.round((n.from / this.turn) * COLS) + COLS - 2) % COLS
     if (this.layers.get(JADE)![Math.round(clamp(v * ROWS - 0.5, 0, ROWS - 1)) * COLS + before]! > 0.5 * high) return
-    this.line(GLASS, n.from, n.from + TIP, (t) => [at(t)[0], 0.6 * at(t)[1] * (1 - (t - n.from) / TIP)], 2)
+    this.line(GLASS, n.from, n.from + TIP, (t) => [at(t)[0], 0.6 * at(t)[1] * (1 - (t - n.from) / TIP)], FINGER)
   }
 
   /** Height on the wall and height of the relief, moment by moment. */
@@ -574,7 +626,7 @@ class Board {
     this.line(OBSIDIAN, s.at, s.at + out, (t) => {
       const into = t - s.at
       return [this.heightAt(hz), high * (into < span ? Math.exp((-1.15 * into) / span) : 0.31 * (1 - (into - span) / (out - span)))]
-    }, 2.6)
+    }, FIST)
   }
 
   private gust(g: Gust, most: number): void {
@@ -585,7 +637,7 @@ class Board {
       const loud = lerp(g.loud[a]!, g.loud[Math.min(a + 1, g.loud.length - 1)]!, k)
       // Wind grows with the square of the mark and more.
       return [Math.min(0.97, this.heightAt(hz)), (loud / this.gain(SMOKE, hz) / most) ** 0.48]
-    }, 2)
+    }, FINGER)
   }
 
   /** A ridge along the turn, as thick as a finger is, and exactly as high on its crest as it was asked to be. */

@@ -1,0 +1,89 @@
+import type { App } from '../app/app.ts'
+import type { Vessel } from '../core/contract.ts'
+import { LIMITS } from '../core/workshop.ts'
+import type { Hit } from '../hands/pick.ts'
+import type { Sound, Wall } from './engrave-audio.ts'
+import { type Relief, nameOf, press, vesselAt, wallOf } from './engrave.ts'
+import { type Helper, hire } from './hire.ts'
+import { RATE } from './length.ts'
+
+/** Bytes. More than this is no loop. */
+const LARGEST = 3e8
+/** Milliseconds after which silence would look like nothing is happening. */
+const PATIENCE = 500
+
+/** One kind of thing that can be made into relief. */
+interface Craft {
+  takes(file: File): boolean
+  /** What is said while it takes a while. */
+  busy: string
+  /** What is said when there is nothing in it. */
+  empty: string
+  work(file: File, wall: Wall, helper: Helper): Promise<(Relief & { remark?: string }) | null>
+}
+
+const SOUNDS: Craft = {
+  takes: ({ type, name }) => /^(audio|video)\//.test(type) || /\.(wav|aiff?|caf|flac|mp3|m4a|aac|ogg|opus|weba)$/i.test(name),
+  busy: '聴いています',
+  empty: '音が見つかりませんでした',
+  async work(file, wall, helper) {
+    const longest = (LIMITS.beats[1] * 60) / wall.bpm
+    const engraving = await helper.ask('sound', { sound: await decode(file, 1.2 * longest + 1), wall })
+    return engraving && { ...engraving, remark: engraving.cut ? `長いので、はじめの ${engraving.beats} 拍を刻みました` : undefined }
+  },
+}
+const CRAFTS: readonly Craft[] = [SOUNDS]
+
+/** Files that are dropped into the room go into the wall they fall on, or raise a new one. */
+export function plugIntake(app: App): void {
+  app.receivers.push(async (file, at) => {
+    const craft = CRAFTS.find((c) => c.takes(file))
+    if (!craft) return false
+    if (file.size > LARGEST) throw new Error('大きすぎて器に入りません')
+    const slow = setTimeout(() => app.menu.remark(craft.busy), PATIENCE)
+    const helper = hire()
+    try {
+      const { world } = app.workshop
+      const relief = await craft.work(file, wallOf(world, vesselAt(world, at)), helper)
+      if (!relief) throw new Error(craft.empty)
+      // Looked for again: while it was being worked on, the vessel may have been moved, marked or sunk.
+      if (!settle(app, vesselAt(world, at), at, relief, nameOf(file.name))) throw new Error('これ以上は置けません')
+      if (relief.remark) app.menu.remark(relief.remark)
+    } finally {
+      clearTimeout(slow)
+      helper.dismiss()
+    }
+    return true
+  })
+}
+
+/** Puts it into the room and, if anything burns there, sets it going. */
+export function settle(app: App, vessel: Vessel | null, at: Hit, relief: Relief, name: string): Vessel | null {
+  const { workshop, sound, hands, frame: { runtime } } = app
+  const burns = runtime.playing || [...runtime.vessels.values()].some((v) => v.burning)
+  workshop.begin()
+  let pot: Vessel | null
+  try {
+    pot = press(workshop, vessel, at, relief, name)
+    if (pot && !vessel && burns) workshop.kindle(pot.id, true)
+  } finally {
+    workshop.commit()
+  }
+  if (!pot || vessel) return pot
+  if (burns) sound.ignite(pot.id, true)
+  // Dropped into the air, it stands wherever there was room, which may be out of sight.
+  if (at.kind !== 'ground') hands.beholdAll()
+  return pot
+}
+
+/** The beginning of the sound, and no more of it than fits around a wall: an hour of music would be a gigabyte. */
+async function decode(file: File, seconds: number): Promise<Sound> {
+  const bytes = await file.arrayBuffer()
+  const buffer = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(bytes).catch(() => {
+    throw new Error('この音は開けませんでした')
+  })
+  const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, i) => buffer.getChannelData(i))
+  const begins = Math.min(...channels.map((c) => c.findIndex((x) => Math.abs(x) > 1e-3)).map((i) => (i < 0 ? Infinity : i)))
+  const [left, right = null] = channels.map((c) => c.slice(0, begins + seconds * RATE)) as [Float32Array, Float32Array?]
+  return { left, right, rate: RATE }
+}

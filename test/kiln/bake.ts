@@ -7,9 +7,11 @@
  * What it makes goes to out/kiln and into the trash when it has been checked; --keep leaves it there.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { type Download, type Locator, type Page, chromium } from 'playwright-core'
 import type { Bench } from '../../dev/kiln.ts'
+import { toWav } from '../../src/audio/wav.ts'
+import { hat, kick, put, silence, snare } from './sounds.ts'
 
 declare global {
   interface Window {
@@ -18,6 +20,8 @@ declare global {
     asked?: string[]
     /** Moments at which the room moved on. */
     beats?: number[]
+    /** Something has been put into the room since it was last asked. */
+    settled?: boolean
   }
 }
 
@@ -233,6 +237,59 @@ function contactSheet(file: string, times: readonly number[], width: number, nam
   console.log(`    ${out}`)
 }
 
+/** Lets go of a file above a point of the page, as if it had been dragged there, and waits until something has come of it. */
+async function drop(page: Page, file: string, x: number, y: number, type = ''): Promise<{ ms: number; remark: string }> {
+  const began = Date.now()
+  await page.evaluate(({ b64, name, type, x, y }) => {
+    const said = document.querySelector('.menu .remark')!
+    said.textContent = ''
+    said.classList.remove('on')
+    const data = new DataTransfer()
+    data.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], name, { type }))
+    const { workshop } = window.guraph!
+    window.settled = false
+    const forget = workshop.subscribe(({ kind }) => {
+      if (kind !== 'field' && kind !== 'vessel-added') return
+      forget()
+      setTimeout(() => (window.settled = true))
+    })
+    dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: x, clientY: y, cancelable: true }))
+  }, { b64: readFileSync(file).toString('base64'), name: file.split('/').at(-1)!, type, x, y })
+  await page.waitForFunction((busy) => {
+    const said = document.querySelector('.menu .remark')!
+    return window.settled || (said.classList.contains('on') && !busy.includes(said.textContent!))
+  }, ['聴いています', '見ています'], { timeout: 20_000 })
+  return { ms: Date.now() - began, remark: (await page.locator('.menu .remark.on').textContent({ timeout: 100 }).catch(() => '')) ?? '' }
+}
+
+/** What stands on the floor, in a form that can be compared. Fronts are the columns at which a clay rises out of nothing. */
+const potsOf = (page: Page): Promise<{ id: number; name: string; beats: number; kindled: boolean; x: number; z: number; fronts: number[][] }[]> => page.evaluate(() => {
+  const [layers, rows, cols] = [6, 128, 1024]
+  return window.guraph!.workshop.world.vessels.map((v) => ({
+    id: v.id, name: v.name, beats: v.beats, kindled: v.kindled, x: v.x, z: v.z,
+    fronts: Array.from({ length: layers }, (_, clay) => {
+      const top = new Float32Array(cols)
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) top[c] = Math.max(top[c]!, v.field[(clay * rows + r) * cols + c]!)
+      return [...top.keys()].filter((c) => top[c]! > 0.15 && top[(c + cols - 3) % cols]! < 0.3 * top[c]! && top[(c + cols - 1) % cols]! < 0.6 * top[c]!)
+    }),
+  }))
+})
+const near = (columns: number[], wanted: number): boolean => columns.some((c) => Math.abs(((c - wanted + 512 + 1024) % 1024) - 512) <= 5)
+
+/** Two bars that anybody would recognize, at the tempo of the room. */
+function writeBeat(file: string, bpm: number): string {
+  const beat = 60 / bpm
+  const x = silence(8 * beat)
+  for (let b = 0; b < 8; b++) {
+    put(x, b % 2 ? snare() : kick(), b * beat)
+    put(x, hat(), (b + 0.5) * beat)
+  }
+  writeFileSync(`${OUT}/beat.wav`, toWav(x, x, 48000))
+  made.push(`${OUT}/beat.wav`, file)
+  if (!file.endsWith('beat.wav')) execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', `${OUT}/beat.wav`, file])
+  return file
+}
+
 // ---- steps ------------------------------------------------------------------------------------------------------------
 
 const STEPS: Record<string, () => Promise<void>> = {
@@ -389,6 +446,65 @@ const STEPS: Record<string, () => Promise<void>> = {
     await page.close()
   },
 
+  /** Files that are dropped into the room. */
+  async engrave() {
+    const page = await openPage('/dev/kiln.html?fresh')
+    await page.waitForFunction(() => window.guraph)
+    await page.evaluate(() => {
+      window.beats = []
+      window.guraph!.onFrame(() => window.beats!.push(performance.now()))
+    })
+    const undo = (): Promise<void> => page.evaluate(() => void window.guraph!.workshop.undo())
+    for (const [ending, times] of [['wav', 1], ['m4a', 1], ['mp3', 1], ['ogg', 1]] as const) {
+      const { ms } = await drop(page, writeBeat(`${OUT}/雨だれ.${ending}`, 96), 720, 560)
+      const pots = await potsOf(page)
+      const pot = pots[0]!
+      const found = Array.from({ length: 8 }, (_, i) => near(pot.fronts[3]!, i * 128)).filter(Boolean).length
+      check(`${ending} on the floor: a vessel with its beats and its strokes`, pots.length === times && pot.beats === 8 && found === 8, `${pot.name}, ${pot.beats} beats, ${found} of 8 strokes, ${ms} ms`)
+      check('it waits for the fire', !pot.kindled && pot.name === '雨だれ')
+      await undo()
+      check('one step back and it is gone', (await potsOf(page)).length === 0)
+    }
+
+    // With a fire burning, and a vessel to hit.
+    await drop(page, writeBeat(`${OUT}/雨だれ.wav`, 96), 720, 560)
+    await page.evaluate(async () => {
+      const { sound, workshop } = window.guraph!
+      await sound.start()
+      workshop.kindle(workshop.world.vessels[0]!.id, true)
+      sound.play()
+    })
+    await page.waitForTimeout(1500)
+    const [first] = await potsOf(page)
+    await drop(page, writeBeat(`${OUT}/beat.m4a`, 96 * 2), 720, 400)
+    const [second, ...rest] = await potsOf(page)
+    check('dropped on a vessel, it goes into that one', rest.length === 0 && second!.beats === 8 && second!.fronts[3]!.length > first!.fronts[3]!.length, `${first!.fronts[3]!.length} fronts, then ${second!.fronts[3]!.length}`)
+    await undo()
+    check('one step back and the vessel is as it was', JSON.stringify(await potsOf(page)) === JSON.stringify([first]))
+    await drop(page, `${OUT}/beat.m4a`, 1250, 600)
+    await page.waitForTimeout(600)
+    const joined = await page.evaluate(() => [...window.guraph!.frame.runtime.vessels.values()].map((v) => v.burning))
+    check('where something burns, a new one joins in', joined.length === 2 && joined.every(Boolean), joined)
+
+    const [silent, broken, letter] = [`${OUT}/silence.wav`, `${OUT}/broken.mp3`, `${OUT}/letter.txt`]
+    writeFileSync(silent, toWav(silence(1), silence(1), 48000))
+    writeFileSync(broken, 'not a sound')
+    writeFileSync(letter, 'dear')
+    made.push(silent, broken, letter)
+    const before = await roomOf(page)
+    const said = [await drop(page, silent, 720, 560), await drop(page, broken, 720, 560), await drop(page, letter, 720, 560)].map((d) => d.remark)
+    check('what cannot be used is turned away in a few words', said.join() === '音が見つかりませんでした,この音は開けませんでした,このファイルはまだ器にできません', said)
+    check('and changes nothing', (await roomOf(page)) === before)
+    const [frames, longest] = await page.evaluate(() => {
+      const gaps = window.beats!.slice(1).map((t, i) => t - window.beats![i]!).sort((a, b) => a - b)
+      return [gaps.length / (gaps.reduce((a, b) => a + b, 0) / 1000), gaps.at(-1)!]
+    })
+    check('all the while the room keeps moving', frames > 30 && longest < 250, `${frames.toFixed(0)} pictures per second, longest pause ${longest.toFixed(0)} ms`)
+    await page.waitForTimeout(2500)
+    await page.screenshot({ path: `${OUT}/engraved.png` })
+    await page.close()
+  },
+
   /** How many bits the night needs. Prints a table instead of judging. */
   async bitrate() {
     const page = await openPage('/dev/kiln.html?bench')
@@ -410,7 +526,7 @@ const STEPS: Record<string, () => Promise<void>> = {
 }
 
 function discard(): void {
-  const rest = made.splice(0).filter((f) => existsSync(f))
+  const rest = [...new Set(made.splice(0))].filter((f) => existsSync(f))
   if (rest.length) execFileSync('trash', rest)
 }
 
