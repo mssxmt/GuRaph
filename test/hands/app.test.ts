@@ -1,0 +1,166 @@
+import { describe, expect, test } from 'vitest'
+import type { Runtime, VesselRuntime } from '../../src/core/contract.ts'
+import { bareVessel } from '../../src/core/fixture.ts'
+import { createWorkshop, emptyWorld } from '../../src/core/workshop.ts'
+import { createDusk, duskWanted } from '../../src/app/dusk.ts'
+import { createGovernor } from '../../src/app/governor.ts'
+import { LESSONS, type Progress, createGuide, lessonFor } from '../../src/app/guide.ts'
+import { createKeeper } from '../../src/app/shelf.ts'
+
+const FRAME = 1 / 60
+const fires = (...glows: number[]): Pick<Runtime, 'vessels'> => ({
+  vessels: new Map(glows.map((glow, i) => [i, { glow } as VesselRuntime])),
+})
+
+describe('部屋の暗さ', () => {
+  test('火がなければ明るく、燃える器が増えるほど暗い', () => {
+    const world = { dusk: null }
+    expect(duskWanted(world, fires())).toBe(0)
+    expect(duskWanted(world, fires(1))).toBeGreaterThan(0.85)
+    expect(duskWanted(world, fires(1, 1, 1))).toBeGreaterThan(duskWanted(world, fires(1)))
+    expect(duskWanted(world, fires(0.2))).toBeLessThan(duskWanted(world, fires(0.8)))
+  })
+
+  test('自分で決めた明るさは、火より優先される', () => {
+    expect(duskWanted({ dusk: 0.3 }, fires(1, 1))).toBe(0.3)
+  })
+
+  test('二、三秒かけて、静かに始まり、行き過ぎずに止まる', () => {
+    const d = createDusk()
+    d.step(FRAME, 1, false)
+    expect(d.value).toBeLessThan(0.002)
+    let t = FRAME
+    let most = 0
+    let reached = 0
+    for (; t < 6; t += FRAME) {
+      most = Math.max(most, d.step(FRAME, 1, false))
+      if (!reached && d.value > 0.98) reached = t
+    }
+    expect(reached).toBeGreaterThan(1.6)
+    expect(reached).toBeLessThan(3)
+    expect(most).toBeLessThanOrEqual(1)
+    expect(d.value).toBe(1)
+  })
+
+  test('手で動かしているときは、すぐについてくる', () => {
+    const d = createDusk()
+    for (let t = 0; t < 0.4; t += FRAME) d.step(FRAME, 0.6, true)
+    expect(d.value).toBeGreaterThan(0.55)
+  })
+
+  test('一コマが長くかかっても行き過ぎない', () => {
+    const d = createDusk()
+    for (let i = 0; i < 20; i++) expect(d.step(0.5, 1, false)).toBeLessThanOrEqual(1.0001)
+  })
+})
+
+describe('描画の質', () => {
+  const run = (g: ReturnType<typeof createGovernor>, fps: number, seconds: number): number => {
+    for (let i = 0; i < fps * seconds; i++) g.step(1 / fps)
+    return g.quality
+  }
+
+  test('重い状態が続くと下がり、下限で止まる', () => {
+    const g = createGovernor()
+    expect(run(g, 60, 5)).toBe(1)
+    expect(run(g, 40, 2)).toBeLessThan(1)
+    expect(run(g, 25, 20)).toBe(0.5)
+  })
+
+  test('一瞬のつかえや、隠れていた時間では下がらない', () => {
+    const g = createGovernor()
+    run(g, 60, 1)
+    g.step(0.08)
+    run(g, 60, 1)
+    g.step(30)
+    expect(run(g, 60, 1)).toBe(1)
+  })
+
+  test('余裕が続けば少しずつ戻り、戻して重くなるようなら、次はもっと待つ', () => {
+    const g = createGovernor()
+    // A machine that only just manages the picture at 0.8.
+    let changes = 0
+    let last = 1
+    for (let t = 0; t < 180; ) {
+      const dt = g.quality > 0.8 + 1e-9 ? 1 / 45 : 1 / 60
+      g.step(dt)
+      t += dt
+      if (g.quality !== last) changes++
+      last = g.quality
+    }
+    expect(changes).toBeLessThan(16)
+    expect(run(g, 60, 300)).toBe(1)
+  })
+})
+
+describe('初めての人への手引き', () => {
+  const progress = (over: Partial<Progress> = {}): Progress => ({ lit: false, laid: false, vessels: 1, tied: false, ...over })
+  const world = { ...emptyWorld(1), vessels: [bareVessel(1, '薄氷', 0, 0, 0)] }
+  const run = (g: ReturnType<typeof createGuide>, p: Progress, seconds: number): string[] => {
+    for (let i = 0; i < seconds * 60; i++) g.step(FRAME, world, p, 'earth')
+    return g.engravings.filter((e) => e.alpha > 0.5).map((e) => e.text)
+  }
+
+  test('できたことの次だけを教える', () => {
+    expect(LESSONS[lessonFor(progress())]).toBe('口に触れる')
+    expect(LESSONS[lessonFor(progress({ lit: true }))]).toBe('回る壁に触れる')
+    expect(LESSONS[lessonFor(progress({ lit: true, laid: true }))]).toBe('床をすくい上げる')
+    expect(LESSONS[lessonFor(progress({ lit: true, laid: true, vessels: 2 }))]).toBe('火で結ぶ')
+    expect(lessonFor(progress({ lit: true, laid: true, vessels: 2, tied: true }))).toBe(LESSONS.length)
+  })
+
+  test('いつも一言だけが床にあり、できた段は消えて戻らない', () => {
+    const g = createGuide(false)
+    expect(run(g, progress(), 4)).toEqual(['口に触れる'])
+    expect(run(g, progress({ lit: true }), 5)).toEqual(['回る壁に触れる'])
+    expect(run(g, progress({ lit: false }), 5)).toEqual(['回る壁に触れる'])
+    expect(run(g, progress({ lit: true, laid: true, vessels: 2, tied: true }), 5)).toEqual([])
+    expect(g.finished).toBe(true)
+  })
+
+  test('持ち替えが要るときは、その板が合図する', () => {
+    const g = createGuide(false)
+    run(g, progress({ lit: true, laid: true, vessels: 2 }), 3)
+    expect(g.beckons).toBe('fire')
+    g.step(FRAME, world, progress({ lit: true, laid: true, vessels: 2 }), 'fire')
+    expect(g.beckons).toBeNull()
+  })
+
+  test('二度目からは何も出ない', () => {
+    expect(run(createGuide(true), progress(), 5)).toEqual([])
+  })
+})
+
+describe('自動保存', () => {
+  test('手が止まってから一度だけ保存し、触っている間は待つ', async () => {
+    const workshop = createWorkshop({ ...emptyWorld(1), vessels: [bareVessel(1, '薄氷', 0, 0, 0)] })
+    let saves = 0
+    const keeper = createKeeper(workshop, async () => void saves++)
+    const pass = (seconds: number, busy = false): void => {
+      for (let i = 0; i < seconds * 60; i++) keeper.step(FRAME, busy)
+    }
+    pass(5)
+    expect(saves).toBe(0)
+    workshop.setTempo(100)
+    pass(1)
+    workshop.setTempo(101)
+    pass(1)
+    expect(saves).toBe(0)
+    pass(5, true)
+    expect(saves).toBe(0)
+    pass(2)
+    expect(saves).toBe(1)
+    await Promise.resolve()
+    pass(5)
+    expect(saves).toBe(1)
+  })
+
+  test('保存に失敗しても止まらない', async () => {
+    const workshop = createWorkshop(emptyWorld(1))
+    const keeper = createKeeper(workshop, async () => {
+      throw new Error('quota')
+    })
+    workshop.setTempo(100)
+    await expect(keeper.flush()).resolves.toBeUndefined()
+  })
+})
