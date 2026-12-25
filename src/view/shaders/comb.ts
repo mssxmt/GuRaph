@@ -1,4 +1,4 @@
-import { COMMON } from './common.ts'
+import { COMMON, LAMPS, WALLS } from './common.ts'
 import { STAR } from './matter.ts'
 
 /** Posts and the collars that mark their teeth: small instanced cylinders. */
@@ -25,6 +25,8 @@ void main() {
 
 export const POST_FRAG = /* glsl */ `
 ${COMMON}
+${WALLS}
+${LAMPS}
 in vec3 vP;
 in vec3 vN;
 flat in vec4 vTint;
@@ -40,7 +42,15 @@ void main() {
   float band = smoothstep(.55, .97, dot(R, normalize(vec3(-.62, .28, .55)))) * 1.5 + smoothstep(.93, .99, dot(R, normalize(vec3(.8, .1, .3)))) * .9;
   vec3 body = vKind < .5 ? vec3(.105, .112, .125) : vec3(.42, .44, .47);
   vec3 c = body * (.45 + .5 * max(dot(N, vec3(-.55, .5, .5)), 0.)) * day + (band * .55 + f * .6) * day * vec3(.92, .96, 1.);
-  c += vec3(.010, .012, .016) * (1. - day) + vec3(.05, .06, .075) * f * (1. - day);
+  // By night a post is a black bar in front of the light unless its edges catch some: a cool one from the sky, and that of the stars it stands among.
+  float edge = pow(1. - clamp(dot(N, V), 0., 1.), 2.2);
+  c += (vec3(.010, .012, .016) + vec3(.13, .19, .30) * edge) * (1. - day);
+  for (int i = 0; i < COUNT; i++) {
+    if (V1[i].z < .004) continue;
+    vec3 l; float dist;
+    vec3 e = coreLight(i, vP, uMisc.x * length(uEye.xyz - vP), l, dist) + vec3(.02) * starTint(i) * V1[i].z;
+    if (dist < 6.) c += e * (.10 * max(dot(N, l), 0.) + .9 * edge * smoothstep(-.3, .6, dot(N, l))) / (.25 + dist * dist) * (1. - dist / 6.) * uMood.x;
+  }
   if (vKind > .5) c += vTint.rgb;
   else if (vTint.r > 0.) {
     vec3 s = sheen(320. + 1300. * vUp + 140. * sin(TIME * 1.6));

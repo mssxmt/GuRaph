@@ -581,13 +581,20 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
       posts.push(px, -sink, pz, 0.05, 0, 0, 0, 0.022, 0)
       const core = coreOf(at)
       const live = Math.max(glow, 0.25 * day)
+      const far = Math.hypot(px - eye[0], HOVER + vessel.height / 2 - eye[1], pz - eye[2])
       for (let i = 0; i < teeth.n; i++) {
         const v = teeth.v[i]!
         const y = HOVER + v * vessel.height
         if (y > top) break
         const e = needles.energy[i]! * live * here
         const [r, g, b] = [needles.color[i * 3]!, needles.color[i * 3 + 1]!, needles.color[i * 3 + 2]!]
-        const shine = e * e * (3 + 9 * night)
+        // Noise strikes every tooth of an octave at once. At full strength those beams close up into a lit board, so they
+        // share the light of a few and flutter one by one, as the bands of a noise do.
+        const room = Math.min(i > 0 ? v - teeth.v[i - 1]! : 1, i + 1 < teeth.n ? teeth.v[i + 1]! - v : 1) * vessel.height
+        const company = clamp(Math.max(i > 0 ? needles.energy[i - 1]! : 0, i + 1 < teeth.n ? needles.energy[i + 1]! : 0) / Math.max(needles.energy[i]!, 0.02), 0, 1) ** 2
+        const thinned = company * (1 - clamp(room / (0.004 * far), 0, 1) ** 1.8)
+        const crowd = 1 - thinned * (1 - 0.4 * hash(i * 7.31 + Math.floor(time * 24) * 3.77) ** 8)
+        const shine = e * e * (3 + 9 * night) * crowd
         const rest = night * (0.07 * glow + 0.55 * reached)
         posts.push(px, y - 0.0028, pz, 0.0165 + 0.004 * reached, r * shine + 0.7 * rest, g * shine + 0.85 * rest, b * shine + rest, 0.0056, 1)
         const tip = wallAtComb(at, v, needles.relief[i]!)
@@ -597,13 +604,13 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
         const beam = shine * (1 - 0.85 * day)
         const tone = (c: number): number => (0.16 + 0.10 * c + 0.30 * c * e) * ink
         lines.push(
-          px + 0.016, y, pz, 0.0011 + 0.0034 * e + 0.0012 * reached,
+          px + 0.016, y, pz, 0.0011 + 0.0034 * e * crowd + 0.0012 * reached,
           tip[0], tip[1], tip[2], 0,
           r * beam * 1.6 + 0.55 * idle + tone(r), g * beam * 1.6 + 0.75 * idle + tone(g), b * beam * 1.6 + idle + tone(b), ink,
           0.55, 1,
         )
         if (e > 0.03) {
-          const k = e * e * (0.9 + 1.6 * night)
+          const k = e * e * (0.9 + 1.6 * night) * crowd ** 0.8
           glows.push(tip[0], tip[1], tip[2], 0.09 + 0.09 * e, (0.35 + 0.65 * r) * k, (0.35 + 0.65 * g) * k, (0.35 + 0.65 * b) * k, 0, 0, i, 0, 0)
         }
         if (needles.strike[i]! > 0.42 && glow > 0.2 && night > 0.05 && arcs.length < 32)
