@@ -60,7 +60,7 @@ layout(std140) uniform Scene {
   vec4 V1[MAXV]; // phase, rate, glow, heat
   vec4 V2[MAXV]; // wheel radius, beats, wet, level
   vec4 V3[MAXV]; // body clay, texture layer, foot y, core y
-  vec4 V4[MAXV]; // bend x, bend z, squash, largest radius
+  vec4 V4[MAXV]; // bend x, bend z at the rim, free, largest radius
   vec4 V5[MAXV]; // wheel x, wheel z, presence, comb distance
   vec4 V6[MAXV]; // low, mid, high, cooling
 };
@@ -105,7 +105,9 @@ uniform sampler2D uProfile;
 vec2 wallAt(int i, float v) {
   return texture(uProfile, vec2((clamp(v, 0., 1.) * ${float(PROFILE_N - 1)} + .5) / ${float(PROFILE_N)}, (V3[i].y + .5) / float(MAXV))).xy;
 }
-vec3 corePos(int i) { return vec3(V0[i].x, V3[i].w, V0[i].y); }
+// A jelly stands still at its foot (stance.ts bendAt).
+vec2 axisAt(int i, float v) { return V0[i].xy + V4[i].xy * v * v; }
+vec3 corePos(int i) { vec2 a = axisAt(i, CORE_V); return vec3(a.x, V3[i].w, a.y); }
 `
 
 /** Light of the cores after it has passed the walls. Needs WALLS. */
@@ -148,7 +150,7 @@ vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist) {
 // Share of light that gets past vessel j on its way from c to p. One test where the ray comes closest to the axis:
 // marching every light against every vessel would cost lights × vessels × steps per pixel.
 float passing(int j, vec3 p, vec3 c) {
-  vec2 a = p.xz - V0[j].xy, ab = c.xz - p.xz;
+  vec2 a = p.xz - axisAt(j, .5), ab = c.xz - p.xz;
   float t = clamp(-dot(a, ab) / max(dot(ab, ab), 1e-6), 0., 1.);
   float y = mix(p.y, c.y, t);
   float h = (y - V3[j].z) / V0[j].z;

@@ -45,7 +45,7 @@ float vesselSdf(int i, vec3 p) {
   float H = V0[i].z, y = p.y - V3[i].z;
   vec2 w = wallAt(i, y / H);
   float slope = w.y / H;
-  float dr = (length(p.xz - V0[i].xy) - w.x - .015) / sqrt(1. + slope * slope);
+  float dr = (length(p.xz - axisAt(i, clamp(y / H, 0., 1.))) - w.x - .015) / sqrt(1. + slope * slope);
   float dy = max(-y, y - H);
   return dy > 0. ? length(vec2(max(dr, 0.), dy)) : dr;
 }

@@ -124,11 +124,8 @@ void main() {
     r *= k;
   }
   float a = angleOf(u, v, V0[i].w, V1[i].x) * TAU;
-  float squash = V4[i].z;
-  y *= 1. - squash;
-  r *= 1. + squash * .4;
-  vP = vec3(V0[i].x + sin(a) * r, V3[i].z + y, V0[i].y + cos(a) * r);
-  vP.xz += V4[i].xy * v * v;
+  vec2 axis = axisAt(i, v);
+  vP = vec3(axis.x + sin(a) * r, V3[i].z + y, axis.y + cos(a) * r);
   vG = aGrid;
   gl_Position = uViewProj * vec4(vP, 1.);
 }
