@@ -445,6 +445,9 @@ void main() {
   float toward = max(dot(d, normalize(toStar)), 0.);
   vec3 beneath = vec3(0), bareF = vec3(.045 + .955 * pow(1. - nv, 5.));
   float bareRough = .02, keep = 0.;
+  // How much of a light that falls on it the bare wall throws back to all sides. Clear glass throws back nothing: at five
+  // per cent it was a bowl of grey plastic as soon as one saw it from the side of the sun.
+  vec3 matt = vec3(.006);
   if (bodyId == 0 || bodyId == 4 || bodyId == 5) {
     vec3 gone = across(i, vP, d);
     float veil = 0., fog = (atan((gone.x - tc) / off) + atan(tc / off)) / off;
@@ -494,6 +497,7 @@ void main() {
       keep = (1. - veil) * clear * (1. - bent * .8);
       bareF = vec3(0);
       bareRough = .7;
+      matt = vec3(.20, .27, .40) * veil * (.10 + 1.5 * sq(smoothstep(.30, .72, puff)));
     } else {
       vec3 tint = pow(vec3(.10, .26, .94), vec3(.50 / max(nv0, .16)));
       beneath = tint * (disc.rgb * 1.3 + star * fog * .010 + dozing * fog * .004 + beyond * (1. - disc.a) * 1.3 + room * clear * bent * .8);
@@ -501,6 +505,7 @@ void main() {
       if (uPlain == 0) beneath += crawling(m, glow, level);
       keep = luma(tint) * clear * (1. - bent) * .8;
       bareF *= 1.3;
+      matt = GLAZE[5] * .4;
     }
   } else if (bodyId == 1) {
     // Nephrite lets light in a long way and never lets it out where it went in.
@@ -512,12 +517,14 @@ void main() {
     beneath += (vec3(.005, .024, .018) * (.22 + 1.6 * pow(out_, 5.)) * night + GLAZE[1] * E * day * .85) * (.6 + .8 * veins.b);
     bareRough = .13;
     bareF *= 2.2;
+    matt = deep * (.16 + .30 * pow(out_, 3.));
   } else if (bodyId == 2) {
     // Cast and never polished: oxide in the hollows, bare metal where hands have been.
     float dull = smoothstep(.36, .66, texture(uGas, m * .47).r * .6 + texture(uGas, m * 2.3).b * .4);
     bareF = mix(COPPER, vec3(1.), pow(1. - nv, 5.)) * mix(1., .34, dull);
     bareRough = mix(.10, .34, dull);
     beneath = COPPER * E * day * .25 + COPPER * vec3(.010, .011, .014) * night;
+    matt = COPPER * .14;
     float hot = sq(smoothstep(.78, 1., v)) + .6 * sq(smoothstep(.16, 0., v));
     beneath += ember(.62) * hot * (glow * .20 + .9 * sq(heat)) * (1. - .5 * dull);
   } else {
@@ -528,6 +535,7 @@ void main() {
     beneath = vec3(.36, .12, .80) * (star * (.026 * pow(toward, 9.) + .10 * thin) + vec3(.020) * night * thin) + disc.rgb * vec3(.24, .13, .19);
     bareF = vec3(.085 + .915 * pow(1. - nv, 5.));
     bareRough = .006;
+    matt = vec3(.008);
   }
 
   if (melt > .001) {
@@ -585,7 +593,7 @@ void main() {
   through += vec3(1., .085, .006) * wa.z * (.006 + .055 * molten * (1. - .6 * rim)) * mix(.55, 1.6, max(glow, heat));
   through += vec3(.02, .09, .9) * wb.y * .035;
   // While the fire is out the clays give back the light they have stored, or a piece could not be read before it plays.
-  vec3 stored = LIGHT[0] * .62 * wa.x + LIGHT[1] * wa.y * .75 + LIGHT[2] * wa.z * .85 + LIGHT[3] * wa.w * .85 + LIGHT[4] * wb.x * .55 + LIGHT[5] * wb.y * 1.3;
+  vec3 stored = LIGHT[0] * .62 * wa.x + LIGHT[1] * wa.y * .75 + LIGHT[2] * wa.z * .85 + LIGHT[3] * wa.w * .85 + vec3(.26, .46, .90) * wb.x * .48 + LIGHT[5] * wb.y * 1.3;
   through += stored * (.045 + .16 * soft + .24 * edge) * (.86 + .14 * sin(TIME * .8 + seed * 40. + v * 5.)) * (1. - glow) * night;
 
   float f5 = pow(1. - nv, 5.);
@@ -617,15 +625,12 @@ void main() {
   if (uPlain == 0 && rough < .3 && melt < 1.) seenIn += linesIn(vP, R, rough) * (1. - melt);
   color = color * (1. - clamp(F, 0., 1.)) + shining * (1. - .7 * f5) + seenIn * F * mix(1., ao, .5);
 
-  // how much of a light that falls on it the bare wall throws back to all sides
-  vec3 matt = bodyId == 0 ? vec3(.05) : bodyId == 1 ? GLAZE[1] * .8 : bodyId == 2 ? COPPER * .14 : bodyId == 3 ? vec3(.008) : bodyId == 4 ? vec3(.30, .36, .44) : GLAZE[5] * .4;
-
   // the far sun
   if (uMood.w > .2) {
     float s0 = 1.;
     for (int j = 0; j < COUNT; j++) if (j != i) s0 *= sunned(j, vP);
     float ns = max(dot(N, SUN), 0.) * smoothstep(-.05, .12, dot(Nw, SUN)) * s0;
-    vec3 skin = mix(matt, GLAZE[0] * .25 * wa.x + GLAZE[1] * wa.y * .8 + GLAZE[2] * wa.z * .2 + GLAZE[4] * wb.x + GLAZE[5] * wb.y, cover);
+    vec3 skin = mix(matt, GLAZE[0] * .18 * wa.x + GLAZE[1] * wa.y * .42 * cloud + GLAZE[2] * wa.z * .2 + vec3(.24, .33, .50) * wb.x * cloud + GLAZE[5] * wb.y, cover);
     color += skin * vec3(1., .97, .92) * ns * .95 * SUNLIGHT;
   }
 
