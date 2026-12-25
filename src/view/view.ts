@@ -25,7 +25,7 @@ import { CORONA, STAR_R } from './shaders/matter.ts'
 import { GROUND_FRAG, SCREEN_VERT, SWELL_FRAG, SWELL_SIZE } from './shaders/ground.ts'
 import { MOUND_FRAG, MOUND_SHEET, MOUND_VERT } from './shaders/mound.ts'
 import { SCAN_SHOWS } from './shaders/probe.ts'
-import { AIR_FRAG, DEVELOP_FRAG, DOWN_FRAG, FINISH_FRAG, UP_FRAG } from './shaders/post.ts'
+import { AIR_FRAG, DEVELOP_FRAG, DOWN_FRAG, ENLARGE_FRAG, FINISH_FRAG, UP_FRAG } from './shaders/post.ts'
 import { VESSEL_FRAG, VESSEL_VERT } from './shaders/vessel.ts'
 import { createTiles, heldClay } from './tiles.ts'
 
@@ -97,7 +97,8 @@ export interface GuraphView extends View {
   measure: boolean
 }
 
-export function createView(canvas: HTMLCanvasElement, workshop: Workshop): GuraphView {
+/** longSide: a film has time enough to work out every pixel of a larger picture; while somebody is playing nobody has. */
+export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSide = LONG_SIDE): GuraphView {
   const gl = canvas.getContext('webgl2', {
     alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance',
   })!
@@ -131,6 +132,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     down: program('down', SCREEN_VERT, DOWN_FRAG),
     up: program('up', SCREEN_VERT, UP_FRAG),
     finish: program('finish', SCREEN_VERT, FINISH_FRAG),
+    enlarge: program('enlarge', SCREEN_VERT, ENLARGE_FRAG),
   }
 
   const bind = (unit: number, target: number, texture: WebGLTexture | null): void => {
@@ -254,12 +256,12 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   let paper: readonly [width: number, height: number] = [0, 0]
   let css: [number, number, number] = [canvas.clientWidth || 1, canvas.clientHeight || 1, 1]
   let quality = 1
-  let targets: { main: Target; behind: Target; resolved: Target; mirror: Target; air: Target; image: Target; bloom: Target[] } | null = null
+  let targets: { main: Target; behind: Target; resolved: Target; mirror: Target; air: Target; image: Target; proof: Target; bloom: Target[] } | null = null
 
   function allocate(): void {
     const [w, h, dpr] = css
     const long = Math.max(w, h) * dpr
-    const k = Math.min(1, (LONG_SIDE * quality) / long) * dpr
+    const k = Math.min(1, (longSide * quality) / long) * dpr
     const nw = Math.max(16, Math.round(w * k))
     const nh = Math.max(16, Math.round(h * k))
     const finer = Math.max(k, Math.min(1, CANVAS_SIDE / long) * dpr)
@@ -270,7 +272,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     if (targets && nw === width && nh === height) return
     width = nw
     height = nh
-    if (targets) for (const t of [targets.main, targets.behind, targets.resolved, targets.mirror, targets.air, targets.image, ...targets.bloom]) t.dispose()
+    if (targets) for (const t of [targets.main, targets.behind, targets.resolved, targets.mirror, targets.air, targets.image, targets.proof, ...targets.bloom]) t.dispose()
     gl.activeTexture(gl.TEXTURE0 + UNIT.work)
     const hw = Math.max(1, nw >> 1)
     const hh = Math.max(1, nh >> 1)
@@ -284,6 +286,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
       mirror: createTarget(gl, { width: hw, height: hh, format: gl.RGBA16F, levels: 7, depth: 'buffer' }),
       air: createTarget(gl, { width: Math.max(1, nw >> 2), height: Math.max(1, nh >> 2), format: gl.R11F_G11F_B10F }),
       image: createTarget(gl, { width: nw, height: nh, format: gl.RGBA16F }),
+      proof: createTarget(gl, { width: nw, height: nh, format: gl.RGB10_A2, filter: gl.NEAREST }),
       bloom,
     }
   }
@@ -876,12 +879,21 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     bind(UNIT.bloom, gl.TEXTURE_2D, t.bloom[0]!.color)
 
     timer.begin('print')
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    gl.viewport(0, 0, paper[0], paper[1])
     const bloomGain = 0.012 + 0.022 * frame.dusk
+    const enlarges = paper[0] > t.proof.width
+    gl.bindFramebuffer(gl.FRAMEBUFFER, enlarges ? t.proof.framebuffer : null)
+    gl.viewport(0, 0, t.proof.width, t.proof.height)
     programs.finish.use()
     programs.finish.f('uBloomGain', bloomGain)
+    programs.finish.i('uGrained', enlarges ? 0 : 1)
     fullscreen()
+    if (enlarges) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      gl.viewport(0, 0, paper[0], paper[1])
+      bind(UNIT.work, gl.TEXTURE_2D, t.proof.color)
+      programs.enlarge.use()
+      fullscreen()
+    }
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     tiles.draw(frame.tiles, css, paper, bloomGain)

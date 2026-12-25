@@ -143,16 +143,70 @@ uniform float uBloomGain;
 vec3 pictureAt(vec2 at) { return textureLod(uImage, at, 0.).rgb + textureLod(uBloom, at, 0.).rgb * uBloomGain; }
 `
 
+const GRAIN = /* glsl */ `
+vec3 grained(vec3 c) {
+  float grain = hash12(gl_FragCoord.xy + fract(TIME) * 211.) + hash12(gl_FragCoord.yx + 37. + fract(TIME) * 97.) - 1.;
+  return clamp(c + grain * mix(.006, .010, uMood.x) * (1. - .6 * luma(clamp(c, 0., 1.))), 0., 1.);
+}
+`
+
+/** The print itself. uGrained is 0 when it still has to be enlarged: grain that grows with the picture looks like dirt. */
 export const FINISH_FRAG = /* glsl */ `
 ${COMMON}
 ${FILM}
 ${PICTURE}
+${GRAIN}
+uniform int uGrained;
 in vec2 vUv;
 out vec4 oColor;
 void main() {
   vec3 c = printed(pictureAt(vUv), vUv);
-  float grain = hash12(gl_FragCoord.xy + fract(TIME) * 211.) + hash12(gl_FragCoord.yx + 37. + fract(TIME) * 97.) - 1.;
-  c += grain * mix(.006, .010, uMood.x) * (1. - .6 * luma(clamp(c, 0., 1.)));
-  oColor = vec4(clamp(c, 0., 1.), 1.);
+  oColor = vec4(uGrained == 1 ? grained(c) : c, 1.);
+}
+`
+
+/**
+ * Enlarges the print for a canvas that is finer than the picture. At twice the size bilinear filtering turns every thin
+ * line into a flight of soft steps, so the kernel is stretched along the edge it lies on and narrowed across it, the way
+ * AMD's FSR 1 does it (EASU, MIT licence). It has to work on the print and not on the light: a star is a thousand times
+ * brighter than what is next to it, and any kernel with negative lobes would dig a black hole around it.
+ */
+export const ENLARGE_FRAG = /* glsl */ `
+${COMMON}
+${GRAIN}
+uniform sampler2D uSource;
+in vec2 vUv;
+out vec4 oColor;
+void lean(inout vec2 dir, inout float len, float w, float up, float left, float mid, float right, float down) {
+  vec2 d = vec2(right - left, down - up), steep = max(abs(vec2(right, down) - mid), abs(mid - vec2(left, up)));
+  vec2 k = clamp(abs(d) / max(steep, 1e-5), 0., 1.);
+  dir += d * w;
+  len += dot(k, k) * w;
+}
+void main() {
+  vec2 size = vec2(textureSize(uSource, 0)), p = vUv * size - .5, f = fract(p);
+  ivec2 o = ivec2(floor(p)), most = ivec2(size) - 1;
+#define TAP(x, y) texelFetch(uSource, clamp(o + ivec2(x, y), ivec2(0), most), 0).rgb
+  vec3 b = TAP(0, -1), c = TAP(1, -1), e = TAP(-1, 0), m = TAP(0, 0), g = TAP(1, 0), h = TAP(2, 0);
+  vec3 i = TAP(-1, 1), j = TAP(0, 1), k = TAP(1, 1), l = TAP(2, 1), n = TAP(0, 2), q = TAP(1, 2);
+  const vec3 Y = vec3(.5, 1., .5);
+  float M = dot(m, Y), G = dot(g, Y), J = dot(j, Y), K = dot(k, Y);
+  vec2 dir = vec2(0);
+  float len = 0.;
+  lean(dir, len, (1. - f.x) * (1. - f.y), dot(b, Y), dot(e, Y), M, G, J);
+  lean(dir, len, f.x * (1. - f.y), dot(c, Y), M, G, dot(h, Y), K);
+  lean(dir, len, (1. - f.x) * f.y, M, dot(i, Y), J, K, dot(n, Y));
+  lean(dir, len, f.x * f.y, G, J, K, dot(l, Y), dot(q, Y));
+  float slope = dot(dir, dir);
+  dir = slope < 3e-5 ? vec2(1., 0.) : dir * inversesqrt(slope);
+  len = sq(len * .5);
+  vec2 stretch = vec2(1. + (1. / max(abs(dir.x), abs(dir.y)) - 1.) * len, 1. - .5 * len);
+  float lobe = .5 - .29 * len, reach = 1. / lobe;
+  mat2 turn = mat2(dir.x, -dir.y, dir.y, dir.x);
+  vec4 sum = vec4(0);
+#define ADD(x, y, color) { vec2 v = turn * (vec2(x, y) - f) * stretch; float d = min(dot(v, v), reach); sum += vec4(color, 1.) * (1.5625 * sq(.4 * d - 1.) - .5625) * sq(lobe * d - 1.); }
+  ADD(0, -1, b) ADD(1, -1, c) ADD(-1, 0, e) ADD(0, 0, m) ADD(1, 0, g) ADD(2, 0, h)
+  ADD(-1, 1, i) ADD(0, 1, j) ADD(1, 1, k) ADD(2, 1, l) ADD(0, 2, n) ADD(1, 2, q)
+  oColor = vec4(grained(clamp(sum.rgb / sum.a, min(min(m, g), min(j, k)), max(max(m, g), max(j, k)))), 1.);
 }
 `
