@@ -396,7 +396,8 @@ vec3 ground(vec3 ro, vec3 rd) {
 }
 
 void main() {
-  vec2 ndc = gl_FragCoord.xy * uSize.zw * 2. - 1.;
+  // Not from gl_FragCoord: the mirror image has half the size, and showed only the lower left quarter of its sky that way.
+  vec2 ndc = vUv * 2. - 1.;
   vec3 rd = normalize(uRayZ.xyz + ndc.x * uRayX.xyz + ndc.y * uRayY.xyz);
   vec3 color;
 #ifdef MIRROR
@@ -404,6 +405,8 @@ void main() {
   color = heavens(uEye.xyz, normalize(rd), 1.6, 1.);
   // Overhead the lines of light are wide; blurred on the floor in front of us they were pale planks.
   color *= 1. - .88 * uMood.z * smoothstep(.17, .40, rd.y);
+  // A second horizon as bright as the first left no dark ground for the vessels to stand out against.
+  color /= 1. + max3(color) * 2.2 * uMood.z;
   oColor = vec4(max(color, 0.), 1.);
 #else
   vec3 ro = uEye.xyz;
