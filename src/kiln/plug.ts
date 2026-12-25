@@ -61,7 +61,7 @@ export function plugKiln(app: App, means: Partial<Means> = {}): void {
 function plugBaking(app: App, draw: Means['createView'], tape: MenuLine): void {
   const { workshop, menu } = app
 
-  const inWorker = (kind: 'wav' | 'stems' | 'forms', ending: string): Line['bake'] => async ({ world, length, title }, signal, tell) => {
+  const inWorker = (kind: 'wav' | 'stems' | 'forms' | 'notes', ending: string): Line['bake'] => async ({ world, length, title }, signal, tell) => {
     const helper = hire(signal)
     try {
       saveFile(title + ending, await helper.ask(kind, { world, length }, tell))
@@ -90,6 +90,7 @@ function plugBaking(app: App, draw: Means['createView'], tape: MenuLine): void {
   const others: Line[] = [
     { label: '音', note: (length) => `${clock(length.seconds)} · WAV 24bit`, bake: inWorker('wav', '.wav') },
     { label: '器ごとの音', note: (length) => `${clock(length.seconds)} · WAV ×${workshop.world.vessels.length}`, bake: inWorker('stems', ' 器ごと.zip') },
+    { label: '音符', note: () => 'MIDI · 器ごと', bake: inWorker('notes', '.mid') },
     { label: '立体', note: () => 'STL · OBJ', bake: inWorker('forms', ' 立体.zip') },
   ]
 
