@@ -221,3 +221,19 @@ describe('tuning and geometry', () => {
     expect(lurch(3, 0.7)).toBeCloseTo(3, 9)
   })
 })
+
+test('a silhouette given by a few radii passes through all of them and can be undone', () => {
+  const shop = createWorkshop(emptyWorld(1))
+  const v = shop.raise(0, 0, 0)!
+  const before = Array.from(v.profile)
+  shop.setProfile(v.id, [0.4, 0.9, 0.3])
+  expect(v.profile[0]).toBeCloseTo(0.4)
+  expect(v.profile[63]).toBeCloseTo(0.3)
+  expect((v.profile[31]! + v.profile[32]!) / 2).toBeCloseTo(0.9, 2)
+  shop.setProfile(v.id, [NaN, 1])
+  shop.setProfile(v.id, [9, 0])
+  expect([v.profile[0], v.profile[63]]).toEqual([expect.closeTo(1.6), expect.closeTo(0.08)])
+  shop.undo()
+  shop.undo()
+  expect(Array.from(v.profile)).toEqual(before)
+})
