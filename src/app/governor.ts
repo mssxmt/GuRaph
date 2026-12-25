@@ -16,6 +16,10 @@ const ENOUGH = 0.7
 const PATIENCE = 5
 /** A step up that lasts this long has held. */
 const HELD = 8
+/** Sharp again for this long without taking longer: sharpness was not what took the time. */
+const TRIAL = 1
+/** Twice, and then no more: each time the picture is soft for a second. */
+const DOUBTS = [20, 80, Infinity]
 /** All well this long after a step down: it was a shader being compiled or another program, not the picture. */
 const HICCUP = 1.5
 
@@ -32,10 +36,15 @@ export function createGovernor(): Governor {
   let before = 1
   /** What there was before the last steps down, as long as nobody has tried to go back there. */
   let fallen = 0
-  /** Time between two frames when the steps down began. */
-  let began = 0
-  /** And when they had changed nothing: that is how often this screen shows a picture, however quickly it is drawn. */
+  /** Time between two frames while it is being tried whether a sharp picture takes any longer: before that, and with it. */
+  let trial: { coarse: number; sharp: number } | null = null
+  /** Not on time for this long before that is tried. */
+  let rest = ENOUGH
+  let dull = 0
+  /** What it is when it took no longer: how often this screen shows a picture, however quickly that is drawn. */
   let turn = 0
+  /** That may have been something else that kept both waiting, so it is looked at again after so many seconds. */
+  let [trusted, doubt] = [0, DOUBTS[0]!]
   let tooMuch = Infinity
   let respect = PATIENCE
   return {
@@ -51,6 +60,39 @@ export function createGovernor(): Governor {
       const late = Math.max(SLOW, turn * 1.25)
       slow = average > late ? slow + dt : 0
       fine = average > late ? 0 : fine + (average < late * 0.88 ? dt : 0)
+      dull = average < late * 0.88 ? 0 : dull + dt
+      trusted += dt
+      if (trial) {
+        const isSharp = trial.sharp === 0
+        const [sharp, coarse] = isSharp ? [average, trial.coarse] : [trial.sharp, average]
+        const isWorth = sharp > coarse * 1.15
+        if (sinceRaise < TRIAL && !(isSharp && isWorth)) return quality
+        if (isSharp && !isWorth) {
+          // Once more coarse: whatever else took the time may have ended just now, and then the sharp one only looks as quick.
+          trial.sharp = sharp
+          sinceRaise = 0
+          return (quality = before)
+        }
+        if (isWorth) {
+          turn = 0
+          rest = Math.min(120, Math.max(PATIENCE, rest) * 2)
+        } else {
+          if (turn === 0) doubt = DOUBTS[0]!
+          else doubt = DOUBTS[DOUBTS.indexOf(doubt) + 1]!
+          trusted = 0
+          turn = average
+          tooMuch = Infinity
+          respect = PATIENCE
+          rest = ENOUGH
+        }
+        average = coarse
+        quality = isWorth ? before : fallen
+        if (!isWorth) fallen = 0
+        trial = null
+        slow = dull = 0
+        sinceRaise = Infinity
+        return quality
+      }
       if (quality >= tooMuch && sinceRaise > HELD) {
         tooMuch = Infinity
         respect = PATIENCE
@@ -58,24 +100,29 @@ export function createGovernor(): Governor {
       if (slow > ENOUGH && quality > LEAST) {
         if (sinceRaise < HELD) {
           tooMuch = quality
+          fallen = Math.max(fallen, quality)
           respect = Math.min(120, respect * 2)
           quality = before
         } else {
-          if (fallen === 0) began = average
           fallen = Math.max(fallen, quality)
           quality = clamp(quality - (average > SLOW * 1.6 ? 0.2 : 0.1), LEAST, 1)
         }
         sinceRaise = Infinity
-        slow = 0
+        slow = dull = 0
         // The frames that led here were drawn at the old quality and must not count against the new one.
         average = SLOW * 0.95
-      } else if (slow > ENOUGH && fallen > 0 && average > began * 0.9) {
-        // Asking the screen how often it shows a picture was not possible: browsers do not tell. A first step down that
-        // changes nothing proves little either, as a picture that is late waits for the next turn of the screen.
-        turn = average
+      } else if (turn > 0 && fallen === 0 && trusted > doubt) {
+        trial = { coarse: average, sharp: average }
+        fallen = quality
+        quality = before = LEAST
+        sinceRaise = 0
+      } else if (fallen > 0 && dull > (quality > LEAST ? Math.max(PATIENCE, rest) : rest)) {
+        // Browsers do not tell how often the screen shows a picture. Comparing with the time before the steps down was
+        // rejected: that is when shaders are being compiled, and anything looks quick after it.
+        trial = { coarse: average, sharp: 0 }
+        before = quality
         quality = fallen
-        fallen = 0
-        slow = 0
+        sinceRaise = 0
       } else if (quality < 1) {
         const back = fallen < tooMuch ? fallen : 0
         const next = back || Math.min(1, Math.round(quality * 20 + 1) / 20)
@@ -90,9 +137,12 @@ export function createGovernor(): Governor {
       return quality
     },
     moved() {
-      turn = slow = fine = 0
+      turn = slow = fine = dull = 0
       tooMuch = Infinity
       respect = PATIENCE
+      rest = ENOUGH
+      if (trial) quality = before
+      trial = null
     },
   }
 }
