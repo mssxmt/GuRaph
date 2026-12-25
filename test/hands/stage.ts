@@ -1,8 +1,9 @@
-import { type Element, type Mark, type Vessel, type Workshop, type World, COLS, ROWS } from '../../src/core/contract.ts'
+import { vi } from 'vitest'
+import { createSoundHost } from '../../src/audio/host.ts'
+import { type Element, type Mark, type SoundHost, type Vessel, type Workshop, type World, COLS, ROWS } from '../../src/core/contract.ts'
 import { bareVessel } from '../../src/core/fixture.ts'
 import type { Vec3 } from '../../src/core/math.ts'
 import { createWorkshop, emptyWorld } from '../../src/core/workshop.ts'
-import { type SilentHost, createSilentHost } from '../../src/hands/dev/silent.ts'
 import { type Hands, createHands } from '../../src/hands/hands.ts'
 import { createLens } from '../../src/hands/lens.ts'
 import { type Stance, combPoint, mouthOf, stanceOf, wallOf } from '../../src/hands/stance.ts'
@@ -18,6 +19,12 @@ export interface Point {
 export interface Verb {
   name: string
   args: readonly unknown[]
+}
+
+/** The real sound before its first gesture: wheels turn and fire burns, but nothing can be heard. */
+export interface SilentHost extends SoundHost {
+  /** Everything the hands asked of it. */
+  readonly calls: Verb[]
 }
 
 /** A whole workshop with a player in front of it, and nobody watching. */
@@ -69,7 +76,8 @@ export function createStage(initial: World = world(jar())): Stage {
       }
     },
   })
-  const sound = createSilentHost(() => now)
+  vi.spyOn(performance, 'now').mockImplementation(() => now * 1000)
+  const sound = listenTo(createSoundHost())
   sound.attach(workshop)
   const hands = createHands({ workshop, sound, width: W, height: H })
   let at: Point = { x: 0, y: 0 }
@@ -122,6 +130,22 @@ export function createStage(initial: World = world(jar())): Stage {
   }
   stage.wait(0.2)
   return stage
+}
+
+function listenTo(host: SoundHost): SilentHost {
+  const calls: Verb[] = []
+  const quiet = new Set(['attach', 'runtime', 'start'])
+  return new Proxy(host as SilentHost, {
+    get(target, name: keyof SilentHost & string) {
+      if (name === 'calls') return calls
+      const value = target[name]
+      if (typeof value !== 'function') return value
+      return (...args: never[]) => {
+        if (!quiet.has(name)) calls.push({ name, args })
+        return (value as (...a: never[]) => unknown)(...args)
+      }
+    },
+  })
 }
 
 /** Total relief of one layer, as a rough "how much clay is there". */

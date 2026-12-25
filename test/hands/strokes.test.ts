@@ -505,6 +505,47 @@ describe('火', () => {
     expect(s.open()).toBe(0)
   })
 
+  test('燃えている器から火の道を引くと、受け手は消えて、火が届くまで待つ', () => {
+    const s = createStage(world(jar(1, -1.5, 0), jar(2, 1.5, 0)))
+    s.hold('fire')
+    s.tap(s.mouth(1))
+    s.wait(0.3)
+    s.tap(s.mouth(2))
+    s.wait(0.3)
+    s.press(s.wall(1, 0, 0.04))
+    s.slide(s.floor(0, 1.4), 0.3)
+    s.slide(s.wall(2, 0, 0.3), 0.3)
+    s.lift()
+    s.wait(0.1)
+    const burning = (id: number): boolean => s.sound.runtime().vessels.get(id)!.burning
+    expect([burning(1), burning(2)]).toEqual([true, false])
+    expect(s.workshop.vessel(2)!.kindled).toBe(false)
+    expect(s.sound.runtime().vessels.get(1)!.turnsLeft).toBeGreaterThan(2.9)
+
+    let flew = 0
+    for (let i = 0; i < 400 && !burning(2); i++) {
+      s.wait(0.05)
+      flew = Math.max(flew, s.sound.runtime().embers[0]?.t ?? 0)
+    }
+    expect([burning(1), burning(2)]).toEqual([false, true])
+    expect(flew).toBeGreaterThan(0.8)
+  })
+
+  test('火のない器から引いたときは、受け手の火に触れない', () => {
+    const s = createStage(world(jar(1, -1.5, 0), jar(2, 1.5, 0)))
+    s.hold('fire')
+    s.tap(s.mouth(2))
+    s.wait(0.3)
+    s.press(s.wall(1, 0, 0.04))
+    s.slide(s.floor(0, 1.4), 0.3)
+    s.slide(s.wall(2, 0, 0.3), 0.3)
+    s.lift()
+    s.wait(0.1)
+    expect(s.workshop.world.links).toHaveLength(1)
+    expect(s.sound.runtime().vessels.get(2)!.burning).toBe(true)
+    expect(s.workshop.vessel(2)!.kindled).toBe(true)
+  })
+
   test('出ていった火を自分へ戻すと、輪になる', () => {
     const s = createStage()
     s.hold('fire')

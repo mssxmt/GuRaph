@@ -1,4 +1,4 @@
-import { type Vec3, clamp } from '../../core/math.ts'
+import type { Vec3 } from '../../core/math.ts'
 import { type Bench, type Finger, type Grip, SLOP, type Shown } from '../grip.ts'
 import { wordsFor } from '../hints.ts'
 import type { Lens } from '../lens.ts'
@@ -100,7 +100,3 @@ export function tapping(finger: Finger, tapped: (finger: Finger) => void, moved:
     cancel() {},
   }
 }
-
-/** Straight-line share of a drag, for values that follow the hand: this many pixels are worth 1. */
-export const pull = (pixels: number, perUnit: number): number => pixels / perUnit
-export const unit = (x: number): number => clamp(x, 0, 1)

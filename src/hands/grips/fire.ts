@@ -126,7 +126,11 @@ export function tracing(bench: Bench, from: number, finger: Finger, commit = ope
       look(f)
       if (target !== null) {
         const link = workshop.trail(from, target, target === from ? undefined : smoothPath(points))
-        if (link) bench.did('trail')
+        if (link) {
+          bench.did('trail')
+          // Left burning, the other vessel would drown out the one thing a trail is for: waiting until the fire arrives.
+          if (target !== from && isBurning(bench, from)) setAlight(bench, target, false)
+        }
       }
       commit()
     },
