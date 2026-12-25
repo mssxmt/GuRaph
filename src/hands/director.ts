@@ -1,12 +1,13 @@
 import { COLS, ROWS, type Camera, type Runtime, type Vessel, type World } from '../core/contract.ts'
-import { eyeOf } from '../core/geometry.ts'
+import { HOVER, eyeOf, radiusAt } from '../core/geometry.ts'
 import { TAU, type Vec3, clamp, lerp, smoothstep, turnDelta } from '../core/math.ts'
 import { createRng } from '../core/rng.ts'
+import { type Chamber, WITHIN, confine, createPress, overLip, seatIn } from './chamber.ts'
 import { circle, createGaze, fit, widened } from './gaze.ts'
-import { combReach } from './stance.ts'
+import { combReach, swellAt } from './stance.ts'
 
-/** The pictures it knows how to take: of the whole room, of one vessel, and from close by. */
-export type Kind = 'whole' | 'far' | 'above' | 'sky' | 'portrait' | 'low' | 'mouth' | 'around' | 'comb' | 'wall'
+/** The pictures it knows how to take: of the whole room, of one vessel, from close by, and from inside. */
+export type Kind = 'whole' | 'far' | 'above' | 'sky' | 'portrait' | 'low' | 'mouth' | 'around' | 'comb' | 'wall' | 'within'
 
 export interface Shot {
   readonly kind: Kind
@@ -45,6 +46,9 @@ interface Body {
   /** What it holds is struck, burnt or whirred: something to cut to. */
   hard: boolean
   field: Float32Array
+  profile: Float32Array
+  /** How far the wind has lately pressed the belly in. */
+  wind: number
 }
 
 type Path = (t: number) => Camera
@@ -70,8 +74,8 @@ const HARD_CLAYS = [3, 5]
 const CUT = 0.45
 /** Seconds a hand has to stay before it is worth turning to: many only pass. */
 const BUSY = 0.9
-/** Metres a gliding camera covers in a second, on average. */
-const STROLL = 2.2
+/** Metres a gliding camera covers in a second, on average and at most. */
+const [STROLL, HURRY] = [2.2, 4.5]
 /** Moments of a picture at which its place is judged. Hidden at all of them is worse than no picture. */
 const STATIONS = [0, 0.2, 0.4, 0.6, 0.8, 1] as const
 /** What stands between two pictures may be flown over by so many turns of pitch. */
@@ -83,12 +87,21 @@ const CLOSE: readonly Kind[] = ['comb', 'wall']
 /** How often each is wanted, and how long it is worth looking at. */
 const TASTE: Record<Kind, readonly [weight: number, length: number]> = {
   whole: [0.9, 1.1], far: [1.1, 1.1], above: [1.1, 1.2], sky: [1.7, 1.25], portrait: [1.1, 1], low: [1.5, 1], mouth: [0.8, 0.9], around: [1, 1.2], comb: [1.3, 0.8],
-  wall: [0.8, 0.65],
+  wall: [0.8, 0.65], within: [1.5, 1.1],
 }
+/** Metres from the middle to the wall below which there is no room inside for the star and an eye. */
+const ROOMY = 0.38
 
-const bodyOf = (v: Vessel): Body => ({
+const bodyOf = (v: Vessel, wind: number): Body => ({
   id: v.id, x: v.x, z: v.z, height: v.height, girth: Math.max(...v.profile), reach: combReach(v),
-  hard: HARD_CLAYS.includes(v.body) || v.heat > 0.5 || v.speed > 4, field: v.field,
+  hard: HARD_CLAYS.includes(v.body) || v.heat > 0.5 || v.speed > 4, field: v.field, profile: v.profile, wind,
+})
+const chamberOf = (b: Body): Chamber => ({
+  x: b.x, z: b.z, foot: HOVER, lip: HOVER + b.height,
+  radiusAt(y) {
+    const v = clamp((y - HOVER) / b.height, 0, 1)
+    return radiusAt(b.profile, v) * swellAt({ spread: 1, wind: b.wind }, v)
+  },
 })
 const hull = (b: Body): Vec3[] => [...circle(b.x, 0, b.z, b.girth, 8), ...circle(b.x, b.height, b.z, b.girth, 8)]
 const stand = (b: Body): Vec3[] => [...circle(b.x, 0, b.z, b.reach, 8), ...circle(b.x, b.height, b.z, b.girth, 8)]
@@ -282,6 +295,28 @@ const RECIPES: Record<Kind, (scene: Scene) => Recipe> = {
       },
     }
   },
+
+  /** From inside, past the star, at the score on the far wall and up to the mouth. */
+  within({ focus: f, burning, seconds, dice }) {
+    const room = chamberOf(f)
+    const seat = seatIn(room)
+    const y = seat.y + lerp(-0.08, 0.04, dice[0]) * f.height
+    const isWorthIt = burning.includes(f) && room.radiusAt(y) > ROOMY && writtenAt(f.field) !== null
+    const sweep = seat.pitch < -0.1 ? [-0.1, -0.14] : [-0.02, -0.1]
+    const [first, last] = (dice[2] < 0.6 ? sweep : sweep.reverse()) as [number, number]
+    const turn = (dice[2] < 0.5 ? -1 : 1) * Math.min(0.22, 0.02 * seconds)
+    return {
+      yaws: isWorthIt ? around(dice[1], 8) : [],
+      from: (yaw) => (t) => {
+        const k = along(t, seconds)
+        const camera: Camera = {
+          target: [f.x, y, f.z], yaw: yaw + turn * k, pitch: lerp(first, last, clamp(k, 0, 1)), distance: WITHIN.back * f.girth, fov: WITHIN.fov,
+        }
+        confine(camera, room)
+        return camera
+      },
+    }
+  },
 }
 
 /**
@@ -300,21 +335,27 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
   let burning = new Set<number>()
   let recent: Kind[] = ['whole']
   let lastFocus: number | null = null
+  /** Whom the camera is in, or on its way into or out of. */
+  let entered: number | null = null
+  /** When to look again, if no picture was to be had. */
+  let again = 0
   let lastYaw = start.yaw
   /** Who is being worked on, for how long, and whether that has been answered with a picture. */
   let hand = { on: null as number | null, seconds: 0, seen: false }
   /** A handful of pictures in quick succession. */
   let burst = { left: 0, beats: 1, rest: 3 }
-  let bodies = world.vessels.map(bodyOf)
+  const press = createPress()
+  let bodies = world.vessels.map((v) => bodyOf(v, 0))
 
   const first = createGaze({ start, world, screen, film: aspect(), seconds: opening / 0.45 })
   let path: Path = first
 
   const onBar = (b: number): number => Math.round(b / 4) * 4
   const gapTo = (b: Body, [x, y, z]: Vec3): number => (y > b.height + 0.2 ? Infinity : Math.hypot(x - b.x, z - b.z) - b.girth)
+  const isIn = (b: Body, [x, y, z]: Vec3): boolean => y < HOVER + b.height && Math.hypot(x - b.x, z - b.z) < radiusAt(b.profile, clamp((y - HOVER) / b.height, 0, 1))
 
   /** How bad a place it is to stand. */
-  function cost(view: Path, seconds: number, focus: Body | null): number {
+  function cost(view: Path, seconds: number, focus: Body | null, isWithin: boolean): number {
     let sum = 0
     for (const k of STATIONS) {
       const camera = view(k * seconds)
@@ -322,7 +363,7 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
       if (eye[1] < 0.12) sum += 20
       for (const b of bodies) {
         const gap = gapTo(b, eye)
-        if (gap < 0.3) sum += 10 + 60 * (0.3 - gap)
+        if (gap < 0.3 && !(isWithin && b.id === focus?.id)) sum += 10 + 60 * (0.3 - gap)
         if (!focus || b.id === focus.id) continue
         const [dx, dz] = [target[0] - eye[0], target[2] - eye[2]]
         const long = Math.hypot(dx, dz) || 1e-6
@@ -382,7 +423,7 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
       const jump = cuts ? (turned < 0.07 ? 0.8 : 0) : 5 * turned
       // A room is rarely as deep as it is broad: from the right side it fills the picture.
       const back = focus ? 0 : 0.06 * view(0).distance
-      const c = cost(view, scene.seconds, focus) + jump + back
+      const c = cost(view, scene.seconds, focus, kind === 'within') + jump + back
       if (c >= least) continue
       least = c
       best = view
@@ -390,47 +431,57 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
     return best
   }
 
-  /** From one path to another. Null when there is no way around those who stand between. */
-  function bridge(from: Path, to: Path, base: number): { path: Path; glide: number } | null {
+  /** From one path to another, through the mouth of whoever has to be entered or left. Null when there is no way around those who stand between. */
+  function bridge(from: Path, to: Path, base: number, inside: Body | null): { path: Path; glide: number } | null {
     const at = time
     const shift = from(at).yaw + turnDelta(from(at).yaw, to(0).yaw) - to(0).yaw
     const turned: Path = (t) => {
       const c = to(t)
       return { ...c, yaw: c.yaw + shift }
     }
+    const over = inside && overLip(chamberOf(inside), 0)
     const between = (glide: number, lift: number): Path => (t) => {
       const k = smoother(clamp((t - at) / glide, 0, 1))
       const b = turned(t - at)
       if (k >= 1) return b
       const a = from(t)
+      const mix = (p: number, q: number, half: number | undefined): number => lerp(p, q, k) + (half === undefined ? 0 : 4 * k * (1 - k) * (half - (p + q) / 2))
       return {
-        target: [0, 1, 2].map((i) => lerp(a.target[i]!, b.target[i]!, k)) as Vec3,
-        yaw: lerp(a.yaw, b.yaw, k), pitch: lerp(a.pitch, b.pitch, k) + lift * Math.sin(Math.PI * k),
-        distance: a.distance * (b.distance / a.distance) ** k, fov: lerp(a.fov, b.fov, k),
+        target: [0, 1, 2].map((i) => mix(a.target[i]!, b.target[i]!, over?.target[i])) as Vec3,
+        yaw: lerp(a.yaw, b.yaw, k), pitch: mix(a.pitch, b.pitch, over?.pitch) + lift * Math.sin(Math.PI * k),
+        distance: Math.exp(mix(Math.log(a.distance), Math.log(b.distance), over ? Math.log(over.distance) : undefined)), fov: mix(a.fov, b.fov, over?.fov),
       }
     }
-    for (const lift of LIFTS) {
+    // Over a mouth the camera looks almost straight down: any lift would tip it over backwards.
+    for (const lift of inside ? [0] : LIFTS) {
       let long = 0
+      let longest = 0
       let free = true
       const trial = between(base, lift)
       let last = eyeOf(trial(at))
       for (let i = 1; i <= 32 && free; i++) {
         const eye = eyeOf(trial(at + (base * i) / 32))
-        long += Math.hypot(eye[0] - last[0], eye[1] - last[1], eye[2] - last[2])
+        const step = Math.hypot(eye[0] - last[0], eye[1] - last[1], eye[2] - last[2])
+        long += step
+        longest = Math.max(longest, step)
+        const isThroughWall = inside && isIn(inside, eye) !== isIn(inside, last) && Math.max(eye[1], last[1]) < HOVER + inside.height
         last = eye
-        free = eye[1] > 0.1 && bodies.every((b) => gapTo(b, eye) > 0.15)
+        free = eye[1] > 0.1 && !isThroughWall && bodies.every((b) => b.id === inside?.id || gapTo(b, eye) > 0.15)
       }
       if (!free) continue
-      const glide = clamp(long / STROLL, base, 2.4 * base)
+      // The way into a mouth is long outside and short inside: an average would let the camera race up to the lip.
+      const glide = clamp(Math.max(long / STROLL, (32 * longest) / HURRY), base, 2.4 * base)
       return { path: between(glide, lift), glide }
     }
     return null
   }
 
-  function change(fresh: readonly number[], runtime: Runtime): void {
+  /** Walled in, the camera is where somebody else has come to stand. */
+  function change(fresh: readonly number[], runtime: Runtime, isWalledIn: boolean): void {
     const alight = bodies.filter((b) => burning.has(b.id))
     const pace = paceOf(alight)
-    const cuts = pace > CUT
+    // To rise out through the mouth was tried: in a calm piece that shows the wall from too near for eight seconds.
+    const cuts = pace > CUT || isWalledIn
     if (fresh.length > 0) burst.left = 0
     if (burst.left > 0) burst.left--
     else if (pace > 0.75 && fresh.length === 0 && burst.rest <= 0 && rng() < 0.4) burst = { left: 3 + Math.floor(rng() * 2), beats: world.bpm > 110 ? 2 : 1, rest: 4 }
@@ -449,16 +500,21 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
       if (!kind) continue
       const seconds = burst.left > 0 ? (burst.beats * 60) / world.bpm : usual * TASTE[kind][1] + (cuts ? 0 : base)
       const view = compose(kind, { bodies, burning: alight, focus, aspect: aspect(), seconds, dice: [rng(), rng(), rng()] }, cuts)
-      const way = view && !cuts ? bridge(path, view, base) : null
+      const wasWithin = shot.kind === 'within' ? (bodies.find((b) => b.id === shot.focus) ?? null) : null
+      const way = view && !cuts ? bridge(path, view, base, kind === 'within' ? focus : wasWithin) : null
       if (!view || (!cuts && !way)) refused.add(kind)
       else found = { kind, focus, view, bridge: way, seconds }
     }
-    if (!found) return void (until = beat + 4)
+    if (!found) {
+      again = time + 0.5
+      return void (until = beat + 4)
+    }
 
     const { kind, focus, view, bridge: way } = found
     const at = time
     path = way?.path ?? ((t) => view(t - at))
     began = time
+    entered = kind === 'within' ? focus.id : way && shot.kind === 'within' ? shot.focus : null
     shot = { kind, focus: ROOM.includes(kind) ? null : focus.id, glide: way?.glide ?? 0 }
     recent = [kind, ...recent].slice(0, 6)
     if (shot.focus !== null) lastFocus = shot.focus
@@ -480,7 +536,8 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
       // From the top again.
       if (runtime.beat < beat - 1) until += runtime.beat - beat
       beat = runtime.beat
-      bodies = world.vessels.map(bodyOf)
+      press.step(dt, runtime)
+      bodies = world.vessels.map((v) => bodyOf(v, press.of(v.id)))
       if (bodies.length === 0) return path(time)
 
       const on = touched()
@@ -495,13 +552,19 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
       const age = time - began
       const cuts = paceOf(bodies.filter((b) => now.has(b.id))) > CUT
       const isLost = shot.focus !== null && !bodies.some((b) => b.id === shot.focus)
-      const isStuck = bodies.some((b) => gapTo(b, eyeOf(path(time))) < 0.02)
+      if (shot.kind !== 'within' && age > shot.glide) entered = null
+      const eye = eyeOf(path(time))
+      const isWalledIn = bodies.some((b) => b.id !== entered && gapTo(b, eye) < 0.02)
       // What burns when the piece begins is part of the first picture.
       const isWork = on !== null && !hand.seen && hand.seconds > BUSY && bodies.some((b) => b.id === on)
       const isNews = (isWork || (fresh.length > 0 && !begins && on === null)) && age > (cuts ? 0.6 : Math.max(6, shot.glide))
       if (isNews && isWork) hand.seen = true
-      if (isNews || isLost || isStuck || beat >= until - 1e-6) change(isNews ? (isWork ? [on] : fresh) : [], runtime)
-      return path(time)
+      if (isNews || ((isLost || isWalledIn) && time >= again) || beat >= until - 1e-6) change(isNews ? (isWork ? [on] : fresh) : [], runtime, isWalledIn)
+      const camera = path(time)
+      const inside = shot.kind === 'within' && time - began >= shot.glide && bodies.find((b) => b.id === shot.focus)
+      // The path was laid with the walls as they were; hands and wind have moved them since.
+      if (inside) confine(camera, chamberOf(inside))
+      return camera
     },
   }
 }

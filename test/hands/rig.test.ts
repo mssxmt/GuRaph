@@ -183,6 +183,141 @@ describe('視点', () => {
     expect(rig.camera.distance).toBeCloseTo(5, 6)
   })
 
+  describe('器の中', () => {
+    const jar = { x: 1.5, z: -1, foot: 0.08, lip: 2.08, radiusAt: (y: number) => 0.7 - 0.2 * Math.abs(y - 1.1) }
+    const isInside = (rig: Rig): boolean => {
+      const [x, y, z] = eyeOf(rig.camera)
+      return y > jar.foot && y < jar.lip && Math.hypot(x - jar.x, z - jar.z) < jar.radiusAt(y) - 0.05
+    }
+
+    test('入ると、手前の壁のすぐ内側から、星の向こうの壁を広く見る', () => {
+      const rig = createRig(H)
+      rig.enter(() => jar)
+      settle(rig, 3)
+      expect(isInside(rig)).toBe(true)
+      expect(rig.camera.fov).toBeGreaterThan(2 * HOME.fov)
+      expect(lensOf(rig).spot([jar.x, 1.1, jar.z]).x).toBeCloseTo(W / 2, 0)
+    })
+
+    test('胴が風で狭まる器では、底から喉を見上げる', () => {
+      const throat = { ...jar, radiusAt: (y: number) => 0.3 + 0.4 * Math.abs(y - 1.1) }
+      const rig = createRig(H)
+      rig.enter(() => throat)
+      settle(rig, 3)
+      const [x, y, z] = eyeOf(rig.camera)
+      expect(y).toBeLessThan(0.6)
+      expect(rig.camera.pitch).toBeLessThan(-0.1)
+      expect(Math.hypot(x - jar.x, z - jar.z)).toBeLessThan(throat.radiusAt(y) - 0.05)
+    })
+
+    test('遠くからは、ほかの器の頭上を越えて口から降りる。壁は抜けない', () => {
+      for (const [yaw, distance] of [[0, 7.4], [0.4, 12], [0.8, 4]] as const) {
+        const rig = createRig(H)
+        rig.glide({ yaw, distance }, 0.1)
+        settle(rig, 0.5)
+        const isBehindWall = (): boolean => {
+          const [x, y, z] = eyeOf(rig.camera)
+          return y > jar.foot && y < jar.lip && Math.hypot(x - jar.x, z - jar.z) < jar.radiusAt(y)
+        }
+        /** Seconds spent low between the start and the mouth, where others would stand in the way. */
+        let low = 0
+        const pass = (): void => {
+          let was = isBehindWall()
+          let height = eyeOf(rig.camera)[1]
+          for (let i = 0; i < 180; i++) {
+            rig.step(1 / 60)
+            const [x, y, z] = eyeOf(rig.camera)
+            const is = isBehindWall()
+            if (is !== was) expect(Math.max(y, height)).toBeGreaterThan(jar.lip - 0.12)
+            const away = Math.hypot(x - jar.x, z - jar.z)
+            if (away > 1 && away < 0.7 * distance && y < 2) low += 1 / 60
+            was = is
+            height = y
+          }
+        }
+        rig.enter(() => jar)
+        pass()
+        expect(isInside(rig)).toBe(true)
+        rig.enter(null)
+        pass()
+        expect(low).toBeLessThan(0.05)
+        expect(rig.camera.distance).toBeCloseTo(distance, 2)
+      }
+    })
+
+    test('どう動かしても、壁の外へも底の下へも出ない', () => {
+      const rig = createRig(H)
+      rig.enter(() => jar)
+      settle(rig, 3)
+      let seed = 5
+      const random = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647
+      for (let i = 0; i < 3000; i++) {
+        const r = random()
+        if (r < 0.4) rig.orbit((random() - 0.5) * 500, (random() - 0.5) * 500)
+        else if (r < 0.7) rig.pan((random() - 0.5) * 900, (random() - 0.5) * 900)
+        else if (r < 0.9) rig.zoom(Math.exp(random() - 0.5), [2, 1, 0])
+        else rig.release()
+        rig.step(1 / 60)
+        expect(isInside(rig)).toBe(true)
+      }
+    })
+
+    test('壁が指についてくる向きに回る', () => {
+      const rig = createRig(H)
+      rig.enter(() => jar)
+      settle(rig, 3)
+      // On the far wall, right in the middle of the picture.
+      const away = rig.camera.yaw + 0.5
+      const p: Vec3 = [jar.x + Math.sin(away * 2 * Math.PI) * 0.7, 1.1, jar.z + Math.cos(away * 2 * Math.PI) * 0.7]
+      const before = lensOf(rig).spot(p)
+      rig.orbit(120, 60)
+      settle(rig, 0.5)
+      const now = lensOf(rig).spot(p)
+      expect(now.x - before.x).toBeGreaterThan(60)
+      expect(now.x - before.x).toBeLessThan(240)
+      expect(now.y - before.y).toBeGreaterThan(20)
+    })
+
+    test('器が動けば一緒に動き、こねて細くなれば壁の内側に留まる', () => {
+      const rig = createRig(H)
+      let room = jar
+      rig.enter(() => room)
+      settle(rig, 3)
+      room = { ...jar, x: -2, radiusAt: () => 0.3 }
+      settle(rig, 1)
+      const [x, , z] = eyeOf(rig.camera)
+      expect(Math.hypot(x + 2, z - jar.z)).toBeLessThan(0.28)
+    })
+
+    test('出ると、入る前の景色へ戻る', () => {
+      const rig = createRig(H)
+      rig.orbit(200, 30)
+      rig.release()
+      settle(rig)
+      const before = structuredClone(rig.camera)
+      rig.enter(() => jar)
+      settle(rig, 3)
+      rig.orbit(300, 0)
+      settle(rig, 1)
+      rig.enter(null)
+      settle(rig, 3)
+      expect(rig.camera.distance).toBeCloseTo(before.distance, 3)
+      rig.camera.target.forEach((x, i) => expect(x).toBeCloseTo(before.target[i]!, 3))
+      expect(rig.camera.fov).toBeCloseTo(HOME.fov, 4)
+    })
+
+    test('寄り切ったあとも寄ろうとした分は、叶わなかった分として返る', () => {
+      const rig = createRig(H)
+      expect(rig.zoom(0.9, [0, 1, 0])).toBeCloseTo(1, 6)
+      for (let i = 0; i < 80; i++) rig.zoom(0.9, [0, 1, 0])
+      expect(rig.zoom(0.9, [0, 1, 0])).toBeCloseTo(0.9, 6)
+      rig.enter(() => jar)
+      settle(rig, 3)
+      for (let i = 0; i < 20; i++) rig.zoom(1.1, null)
+      expect(rig.zoom(1.1, null)).toBeCloseTo(1.1, 6)
+    })
+  })
+
   describe('人に預ける', () => {
     // Below the floor's edge of what a hand may reach, and through a long lens.
     const theirs = (): Camera => ({ target: [1, 1.4, -2], yaw: 0.31, pitch: -0.03, distance: 9, fov: 0.03 })

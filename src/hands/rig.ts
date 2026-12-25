@@ -1,6 +1,7 @@
 import type { Camera } from '../core/contract.ts'
 import { eyeOf } from '../core/geometry.ts'
 import { TAU, type Vec3, add, clamp, dot, ease, lerp, normalize, scale, sub, turnDelta } from '../core/math.ts'
+import { type Chamber, WITHIN, confine, overLip, seatIn } from './chamber.ts'
 import { createLens } from './lens.ts'
 
 /** A vessel as the camera has to make room for it: the wheel lies on the floor, the wall stands within it. */
@@ -18,8 +19,11 @@ export interface Rig {
   readonly camera: Camera
   /** Move the contents of the picture by this many CSS pixels, along the floor. */
   pan(dx: number, dy: number): void
-  /** Below 1 comes closer. The point stays where it is on the screen. */
-  zoom(factor: number, about: Vec3 | null): void
+  /**
+   * Below 1 comes closer. The point stays where it is on the screen. Returns the part of the wish that could not be
+   * fulfilled, 1 when nothing is left of it.
+   */
+  zoom(factor: number, about: Vec3 | null): number
   /** Turn the room with a finger that moved this many CSS pixels. */
   orbit(dx: number, dy: number): void
   /** The finger that was turning the room is gone; it coasts. */
@@ -30,6 +34,9 @@ export interface Rig {
   /** Something flies as high as this: the eye goes up with it, on top of everything else it does, and back down for null. */
   heed(top: Vec3 | null): void
   glide(to: Partial<Camera>, seconds?: number): void
+  /** Into a vessel, where the eye stays however it is moved, or with null back to where it was before. */
+  enter(room: (() => Chamber | null) | null): void
+  readonly isGliding: boolean
   /** Somebody else has the camera, until it is touched or sent somewhere. */
   lead(by: (dt: number) => Camera): void
   readonly isLed: boolean
@@ -60,6 +67,9 @@ export const LATE = 2 / RISE_RATE
 
 export const HOME: Readonly<Camera> = { target: [0, 0.92, 0], yaw: -0.035, pitch: 0.052, distance: 7.4, fov: 0.095 }
 
+/** Metres from the vessel up to which the way in leads straight through the wall. From farther off others stand in between. */
+const AT_THE_WALL = 1.2
+
 const copy = (c: Readonly<Camera>): Camera => ({ ...c, target: [...c.target] })
 
 export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
@@ -74,10 +84,21 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
   let coast = { yaw: 0, pitch: 0 }
   let turning = { yaw: 0, pitch: 0 }
   let held = false
-  let gliding: { from: Camera; to: Camera; t: number; seconds: number } | null = null
+  /** `over` is a view it passes half way, if it does not go straight. */
+  let gliding: { from: Camera; to: Camera; over: Camera | null; t: number; seconds: number } | null = null
   let leader: ((dt: number) => Camera) | null = null
   /** 1 right after a handover … 0. */
   let foreign = 0
+  let chamber: (() => Chamber | null) | null = null
+  let opening: number = WITHIN.fov
+  /** The view before the eye went into a vessel. */
+  let outside: Camera | null = null
+
+  function keep(c: Camera): void {
+    const room = chamber?.()
+    if (room) confine(c, room)
+    else tidy(c)
+  }
 
   function tidy(c: Camera): void {
     c.target[1] = clamp(c.target[1], 0, 5)
@@ -127,10 +148,21 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
     coast = { yaw: 0, pitch: 0 }
   }
 
+  function wayAround(far: Camera, room: Chamber): Camera | null {
+    const [x, y, z] = eyeOf(far)
+    const off = Math.max(Math.hypot(x - room.x, z - room.z) - room.radiusAt(clamp(y, room.foot, room.lip)), y - room.lip)
+    return off > AT_THE_WALL ? overLip(room, far.yaw) : null
+  }
+
   const rig: Rig = {
     camera,
     pan(dx, dy) {
       takeOver()
+      if (chamber) {
+        goal.yaw += dx * TURNS_PER_PIXEL
+        goal.target[1] += (dy * 4 * Math.tan((goal.fov * TAU) / 2) * goal.distance) / viewport
+        return keep(goal)
+      }
       const k = (2 * Math.tan((goal.fov * TAU) / 2) * goal.distance) / viewport
       const sin = Math.sin(goal.yaw * TAU)
       const cos = Math.cos(goal.yaw * TAU)
@@ -142,6 +174,11 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
     },
     zoom(factor, about) {
       takeOver()
+      if (chamber) {
+        const before = opening
+        opening = clamp(opening * factor, WITHIN.narrow, WITHIN.wide)
+        return (factor * before) / opening
+      }
       const p = about ?? goal.target
       const eye = eyeOf(goal)
       const away = Math.hypot(eye[0] - p[0], eye[1] - p[1], eye[2] - p[2])
@@ -150,22 +187,26 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       goal.target = [lerp(p[0], goal.target[0], f), lerp(p[1], goal.target[1], f), lerp(p[2], goal.target[2], f)]
       goal.distance *= f
       tidy(goal)
+      return factor / f
     },
     orbit(dx, dy) {
       if (!held) takeOver()
       held = true
-      const yaw = -dx * TURNS_PER_PIXEL
-      const pitch = dy * TURNS_PER_PIXEL
+      // From inside one looks past the middle: what is seen lies on the other side of what the eye turns around.
+      const way = chamber ? -1 : 1
+      const yaw = -dx * way * TURNS_PER_PIXEL
+      const pitch = dy * way * TURNS_PER_PIXEL
       goal.yaw += yaw
       goal.pitch += pitch
       turning.yaw += yaw
       turning.pitch += pitch
-      tidy(goal)
+      keep(goal)
     },
     release() {
       held = false
     },
     pivot(p) {
+      if (chamber) return
       const eye = eyeOf(now)
       const forward = normalize(sub(now.target, eye))
       const distance = clamp(dot(sub(p, eye), forward), 0.3, DISTANCE_MAX)
@@ -211,20 +252,43 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       flying = top
     },
     glide(to, seconds = 1.15) {
+      chamber = outside = null
       const end = copy({ ...goal, ...to })
       tidy(end)
       end.yaw = now.yaw + turnDelta(now.yaw, end.yaw)
-      gliding = { from: copy(now), to: end, t: 0, seconds }
+      gliding = { from: copy(now), to: end, over: null, t: 0, seconds }
       leader = null
       coast = { yaw: 0, pitch: 0 }
     },
+    enter(room) {
+      const inside = room?.()
+      if (!inside) {
+        const room = chamber?.()
+        if (!chamber) return
+        rig.glide(outside ?? HOME, WITHIN.passage)
+        if (room) gliding!.over = wayAround(gliding!.to, room)
+        return
+      }
+      takeOver()
+      outside ??= copy(goal)
+      chamber = room
+      opening = WITHIN.fov
+      const { y, pitch } = seatIn(inside)
+      const to: Camera = { ...copy(now), target: [inside.x, y, inside.z], pitch, distance: 1, fov: opening }
+      confine(to, inside)
+      gliding = { from: copy(now), to, over: wayAround(now, inside), t: 0, seconds: WITHIN.passage }
+    },
     lead(by) {
       takeOver()
+      chamber = outside = null
       foreign = 0
       leader = by
     },
     get isLed() {
       return leader !== null
+    },
+    get isGliding() {
+      return gliding !== null
     },
     resize(h) {
       viewport = Math.max(1, h)
@@ -244,14 +308,16 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
     }
     if (gliding) {
       gliding.t = Math.min(1, gliding.t + dt / gliding.seconds)
-      const { from, to, t } = gliding
+      const { from, to, over, t } = gliding
       const k = t * t * t * (t * (t * 6 - 15) + 10)
       if (t < 1) {
-        for (const i of [0, 1, 2] as const) now.target[i] = lerp(from.target[i], to.target[i], k)
+        // A parabola through all three. Two glides in a row would come to rest above the mouth.
+        const mix = (a: number, b: number, c: number | undefined): number => lerp(a, b, k) + (c === undefined ? 0 : 4 * k * (1 - k) * (c - (a + b) / 2))
+        for (const i of [0, 1, 2] as const) now.target[i] = mix(from.target[i], to.target[i], over?.target[i])
         now.yaw = lerp(from.yaw, to.yaw, k)
-        now.pitch = lerp(from.pitch, to.pitch, k)
-        now.fov = lerp(from.fov, to.fov, k)
-        now.distance = from.distance * (to.distance / from.distance) ** k
+        now.pitch = mix(from.pitch, to.pitch, over?.pitch)
+        now.fov = mix(from.fov, to.fov, over?.fov)
+        now.distance = Math.exp(mix(Math.log(from.distance), Math.log(to.distance), over ? Math.log(over.distance) : undefined))
         return
       }
       Object.assign(now, copy(to))
@@ -272,9 +338,9 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       coast.yaw *= k
       coast.pitch *= k
     }
-    tidy(goal)
+    keep(goal)
     foreign = Math.max(0, foreign - dt / HANDOVER)
-    goal.fov = HOME.fov
+    goal.fov = chamber ? opening : HOME.fov
     const rate = FOLLOW_RATE * (1 - 0.85 * foreign)
     for (const i of [0, 1, 2] as const) now.target[i] = ease(now.target[i], goal.target[i], rate, dt)
     now.yaw = ease(now.yaw, goal.yaw, rate, dt)

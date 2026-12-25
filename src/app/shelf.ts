@@ -16,8 +16,15 @@ export function openShelf(database = 'guraph'): Shelf {
     (opened ??= new Promise((resolve, reject) => {
       const request = indexedDB.open(database, 1)
       request.onupgradeneeded = () => request.result.createObjectStore('texts')
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        request.result.onclose = () => (opened = null)
+        resolve(request.result)
+      }
+      // Kept, the failure would answer every later question as well.
+      request.onerror = () => {
+        opened = null
+        reject(request.error)
+      }
     }))
   const ask = async <T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
     const db = await open()
@@ -49,7 +56,8 @@ export interface Kept {
 export interface Attic {
   /** The newest first. */
   list(): Promise<Kept[]>
-  put(piece: string): Promise<void>
+  /** Returns the name it now lies under. `instead` is the name of an earlier state of the same piece, which makes room for it. */
+  put(piece: string, instead?: string | null): Promise<string | null>
   get(kept: Kept): Promise<string | null>
 }
 
@@ -75,15 +83,18 @@ export function openAttic(shelf: Shelf, now: () => number = Date.now): Attic {
         return { name, at: Number(at), vessels: Number(vessels), title: title.join('.') }
       }).toSorted((a, b) => b.at - a.at)
     },
-    async put(piece) {
+    async put(piece, instead = null) {
       const { title, vessels } = aboutPiece(piece)
-      if (vessels === 0) return
-      const before = await attic.list()
+      if (vessels === 0) return instead
+      const all = await attic.list()
       // Never two at the same moment: the second would take the place of the first.
-      const at = Math.max(now(), (before[0]?.at ?? 0) + 1)
-      await shelf.write([ASIDE, at, vessels, title].join('.'), piece)
-      for (const [i, old] of before.entries())
+      const at = Math.max(now(), (all[0]?.at ?? 0) + 1)
+      const name = [ASIDE, at, vessels, title].join('.')
+      await shelf.write(name, piece)
+      if (instead) await shelf.remove(instead)
+      for (const [i, old] of all.filter((k) => k.name !== instead).entries())
         if (i >= MOST - 1 || (old.vessels === vessels && old.title === title && (await shelf.read(old.name)) === piece)) await shelf.remove(old.name)
+      return name
     },
     get: (kept) => shelf.read(kept.name),
   }
@@ -94,19 +105,26 @@ export function openAttic(shelf: Shelf, now: () => number = Date.now): Attic {
  * Of several windows only one saves by itself. The others would put back what they have been showing since yesterday.
  * `waits` is called when another one is open, `granted` when this one may: at once, or when the other has been closed.
  */
-export function claimShelf(granted: (late: boolean) => void, waits: () => void): void {
+export async function claimShelf(granted: (late: boolean) => void, waits: () => void): Promise<void> {
   if (!navigator.locks) return granted(false)
-  let late = false
-  // After a reload the page that was here before may take a moment to let go.
-  const patience = setTimeout(() => {
-    late = true
-    waits()
-  }, 1500)
-  void navigator.locks.request('guraph', () => {
-    clearTimeout(patience)
-    granted(late)
-    return new Promise<never>(() => {})
-  })
+  /** False if another window has it. Otherwise it is held for as long as this page lives. */
+  const grab = (late: boolean, options: LockOptions): Promise<boolean> =>
+    new Promise((answer) => {
+      void navigator.locks.request('guraph', options, (lock) => {
+        answer(lock !== null)
+        if (!lock) return
+        granted(late)
+        return new Promise<never>(() => {})
+      })
+    })
+  // After a reload the page that was here before may take a moment to let go. A single deadline was rejected: a page
+  // that is still busy starting gets its answer after it, and takes itself for the second window.
+  for (let i = 0; i < 6; i++) {
+    if (await grab(false, { ifAvailable: true })) return
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+  waits()
+  await grab(true, {})
 }
 
 export interface Keeper {

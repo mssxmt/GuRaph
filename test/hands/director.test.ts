@@ -3,7 +3,7 @@ import { Stage } from '../../src/audio/stage.ts'
 import { stillRuntime } from '../../src/audio/snapshot.ts'
 import type { Camera, Runtime, World } from '../../src/core/contract.ts'
 import { bareVessel, fixtureWorld } from '../../src/core/fixture.ts'
-import { eyeOf, radiusAt } from '../../src/core/geometry.ts'
+import { HOVER, eyeOf, radiusAt } from '../../src/core/geometry.ts'
 import { TAU, type Vec3, clamp, cross, dot, normalize, sub } from '../../src/core/math.ts'
 import { type Shot, createDirector } from '../../src/hands/director.ts'
 import { HOME } from '../../src/hands/rig.ts'
@@ -23,11 +23,13 @@ interface Moment {
   shot: Shot
   /** Seconds since the shot was called. */
   age: number
+  /** The vessel it is in, or on its way into or out of. */
+  within: number | null
   runtime: Runtime
 }
 
-/** Performs a piece without a sound and films it. */
-function* film(world: World, seconds: number, aspect = WIDE, fps = 30, touched?: () => number | null): Generator<Moment> {
+/** Performs a piece without a sound and films it. `press` is how far the wind pushes a vessel's belly in at that moment. */
+function* film(world: World, seconds: number, aspect = WIDE, fps = 30, touched?: () => number | null, press = (_id: number, _beat: number): number => 0): Generator<Moment> {
   const stage = new Stage()
   stage.bpm = world.bpm
   stage.seed = world.seed
@@ -39,19 +41,23 @@ function* film(world: World, seconds: number, aspect = WIDE, fps = 30, touched?:
   const rest = { rate: 0, glow: 0, turnsLeft: NaN, cooling: 0, low: 0, mid: 0, high: 0, gust: { heat: 0, twist: 0, girth: 0, speed: 0 } }
   let shot: Shot | null = null
   let since = 0
+  let left: number | null = null
   for (let k = 0; k < seconds * fps; k++) {
     // The audio thread does it in blocks; the fire then falls on the same beat whatever the picture rate.
     for (let i = 0; i < 12; i++) stage.advance(1 / fps / 12)
     runtime.beat = stage.beat
     runtime.time = k / fps
     runtime.playing = stage.playing
-    for (const w of stage.wheels) runtime.vessels.set(w.id, { ...rest, phase: w.turns, burning: w.burning, level: w.burning ? 0.4 : 0 })
+    for (const w of stage.wheels)
+      runtime.vessels.set(w.id, { ...rest, gust: { ...rest.gust, girth: press(w.id, stage.beat) }, phase: w.turns, burning: w.burning, level: w.burning ? 0.4 : 0 })
     const camera = structuredClone(director.step(1 / fps, runtime))
     if (director.shot !== shot) {
+      left = shot?.kind === 'within' ? shot.focus : null
       shot = director.shot
       since = k / fps
     }
-    yield { time: k / fps, beat: stage.beat, camera, shot, age: k / fps - since, runtime }
+    const age = k / fps - since
+    yield { time: k / fps, beat: stage.beat, camera, shot, age, within: shot.kind === 'within' ? shot.focus : age < shot.glide ? left : null, runtime }
   }
 }
 
@@ -89,20 +95,65 @@ describe('the director', () => {
     eyeOf(first!.camera).forEach((x, i) => expect(x).toBeCloseTo(eyeOf(HOME)[i]!, 1))
   })
 
-  test('stands neither in a vessel nor under the floor', () => {
+  test('stands neither in a vessel it is not visiting nor under the floor', () => {
     for (const [name, make] of Object.entries(PIECES))
       for (const aspect of [WIDE, TALL]) {
         const world = make()
-        for (const { time, camera, shot } of film(world, 150, aspect, 15)) {
+        for (const { time, camera, shot, within } of film(world, 150, aspect, 15)) {
           const [x, y, z] = eyeOf(camera)
           if (!(y > 0.08)) throw new Error(`${name}: under the floor at ${time.toFixed(1)} s in ${shot.kind}`)
           for (const v of world.vessels) {
-            if (y > v.height + 0.05) continue
+            if (v.id === within || y > v.height + 0.05) continue
             const gap = Math.hypot(x - v.x, z - v.z) - radiusAt(v.profile, Math.min(1, y / v.height))
             if (gap < 0.05) throw new Error(`${name}: inside ${v.name} at ${time.toFixed(1)} s in ${shot.kind}`)
           }
         }
       }
+  })
+
+  test('visits a vessel through its mouth, and there keeps off its wall', () => {
+    let visits = 0
+    for (const [name, make] of Object.entries(PIECES))
+      for (const aspect of [WIDE, TALL]) {
+        const world = make()
+        let before: Moment | null = null
+        for (const m of film(world, 240, aspect, 30)) {
+          const v = world.vessels.find((w) => w.id === m.within)
+          const [x, y, z] = eyeOf(m.camera)
+          if (m.shot.kind === 'within' && m.shot !== before?.shot) visits++
+          if (v) {
+            const isIn = (e: Vec3): boolean => e[1] < HOVER + v.height && Math.hypot(e[0] - v.x, e[2] - v.z) < radiusAt(v.profile, clamp((e[1] - HOVER) / v.height, 0, 1))
+            const at = `${name} ${v.name} at ${m.time.toFixed(1)} s in ${m.shot.kind}`
+            if (m.shot.kind === 'within' && m.age >= m.shot.glide) {
+              const gap = radiusAt(v.profile, clamp((y - HOVER) / v.height, 0, 1)) - Math.hypot(x - v.x, z - v.z)
+              if (!isIn([x, y, z]) || gap < 0.05) throw new Error(`not inside ${at}`)
+            }
+            // Nobody walks through a wall: whoever changes sides does so above or at the lip.
+            if (before && before.within === v.id && isIn(eyeOf(before.camera)) !== isIn([x, y, z]) && Math.min(y, eyeOf(before.camera)[1]) < HOVER + v.height - 0.12) throw new Error(`through the wall of ${at}`)
+          }
+          before = m
+        }
+      }
+    expect(visits).toBeGreaterThan(6)
+  })
+
+  test('is not left outside when the wind presses the belly in with every beat', () => {
+    const world = hail()
+    // 底 is what the kick blows at.
+    const blown = world.vessels.find((v) => v.name === '底')!
+    const gust = (id: number, beat: number): number => (id === blown.id ? -0.64 * Math.exp(-3 * (beat % 1)) : 0)
+    let inside = 0
+    for (const { camera, shot, age, beat } of film(world, 240, WIDE, 30, undefined, gust)) {
+      if (shot.kind !== 'within' || shot.focus !== blown.id || age < shot.glide) continue
+      inside++
+      const [x, y, z] = eyeOf(camera)
+      const v = (y - HOVER) / blown.height
+      const wall = radiusAt(blown.profile, v) * (1 + gust(blown.id, beat) * Math.sin(v * Math.PI))
+      expect(Math.hypot(x - blown.x, z - blown.z)).toBeLessThan(wall - 0.05)
+      // From the bottom, up through what closes and opens.
+      expect(camera.pitch).toBeLessThan(-0.09)
+    }
+    expect(inside).toBeGreaterThan(60)
   })
 
   test('never steps back so far that the vessels drop out of the drawing', () => {
@@ -279,6 +330,24 @@ describe('the director', () => {
     for (const v of cold.vessels) v.kindled = false
     for (const world of [cold, { ...hail(), vessels: [], links: [] }])
       for (const { camera } of film(world, 40, WIDE, 10)) expect([camera.distance, camera.yaw, camera.pitch, camera.fov, ...camera.target].every(Number.isFinite)).toBe(true)
+  })
+
+  test('is not kept by a vessel that is put where it stands', () => {
+    let swallowed = 0
+    for (const make of [calm, tides, glow])
+      for (const when of [9, 21, 34, 47, 58]) {
+        const world = make()
+        let put: World['vessels'][number] | null = null
+        let inside = 0
+        for (const { time, camera } of film(world, when + 12, WIDE, 30)) {
+          const [x, y, z] = eyeOf(camera)
+          if (!put && time >= when && y < 1.7) world.vessels.push((put = { ...bareVessel(99, '壁', x, z, 1), height: 2.2 }))
+          else if (put && y < HOVER + put.height && Math.hypot(x - put.x, z - put.z) < radiusAt(put.profile, (y - HOVER) / put.height)) inside += 1 / 30
+        }
+        if (put) swallowed++
+        expect(inside, `${when} s`).toBeLessThan(0.7)
+      }
+    expect(swallowed).toBeGreaterThan(6)
   })
 
   test('goes on when a vessel it was looking at is gone', () => {

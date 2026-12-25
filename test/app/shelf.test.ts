@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { type Keeper, type Shelf, createKeeper, openAttic } from '../../src/app/shelf.ts'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { type Keeper, type Shelf, claimShelf, createKeeper, openAttic } from '../../src/app/shelf.ts'
 import { fixtureWorld } from '../../src/core/fixture.ts'
 import { Packed, packWorld, unpackWorld } from '../../src/core/pack.ts'
 import { createWorkshop } from '../../src/core/workshop.ts'
@@ -40,6 +40,28 @@ describe('pieces that make room for others', () => {
     const attic = openAttic(memory())
     for (const one of [piece('同じ', [{}], 1), piece('別の'), piece('同じ', [{}], 1), piece('同じ', [{}], 2)]) await attic.put(one)
     expect((await attic.list()).map((k) => k.title)).toEqual(['同じ', '同じ', '別の'])
+  })
+
+  test('that are still being worked on take one place, not one for every save', async () => {
+    const attic = openAttic(memory())
+    await attic.put(piece('前の'))
+    let mine: string | null = null
+    for (let i = 0; i < 20; i++) mine = await attic.put(piece('途中', [{}, {}], i), mine)
+    const list = await attic.list()
+    expect(list.map((k) => k.title)).toEqual(['途中', '前の'])
+    expect(await attic.get(list[0]!)).toBe(piece('途中', [{}, {}], 19))
+    // Nothing in it any more: what was there last stays.
+    expect(await attic.put(piece('途中', []), mine)).toBe(mine)
+    expect(await attic.list()).toHaveLength(2)
+  })
+
+  test('saved again within the same moment are not lost', async () => {
+    const attic = openAttic(memory(), () => 7)
+    const first = await attic.put(piece('途中', [{}], 1))
+    await attic.put(piece('途中', [{}], 2), first)
+    const list = await attic.list()
+    expect(list).toHaveLength(1)
+    expect(await attic.get(list[0]!)).toBe(piece('途中', [{}], 2))
   })
 
   test('with nothing in them are not kept', async () => {
@@ -107,6 +129,68 @@ describe('saving by itself', () => {
     expect(save).not.toHaveBeenCalled()
     await live(8)
     expect(save).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('of several windows', () => {
+  type Ask = (lock: object | null) => unknown
+  /** The locks of a browser in which somebody else may hold the one there is. Every answer takes a while, as on a busy machine. */
+  function locks(slow: number): { request(name: string, options: LockOptions, ask: Ask): Promise<void>; free(): void; held: boolean } {
+    const queue: Ask[] = []
+    const locks = {
+      held: false,
+      async request(_name: string, { ifAvailable = false }: LockOptions, ask: Ask) {
+        await new Promise((resolve) => setTimeout(resolve, slow))
+        if (locks.held) return void (ifAvailable ? ask(null) : queue.push(ask))
+        locks.held = true
+        ask({})
+      },
+      free() {
+        locks.held = false
+        const next = queue.shift()
+        if (next) locks.held = true
+        next?.({})
+      },
+    }
+    return locks
+  }
+  const claim = (slow: number, held = false): { said: string[]; free(): void } => {
+    const lock = locks(slow)
+    lock.held = held
+    vi.stubGlobal('navigator', { locks: lock })
+    const said: string[] = []
+    void claimShelf((late) => said.push(late ? 'granted late' : 'granted'), () => said.push('waits'))
+    return { said, free: lock.free }
+  }
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  test('the only one may save, and does not take itself for a second one however long the answer takes', async () => {
+    for (const slow of [0, 2000, 9000]) {
+      const { said } = claim(slow)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(said, `${slow} ms`).toEqual(['granted'])
+    }
+  })
+
+  test('one that has just been loaded again waits for the page it was before without a word', async () => {
+    const { said, free } = claim(1, true)
+    await vi.advanceTimersByTimeAsync(700)
+    free()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(said).toEqual(['granted'])
+  })
+
+  test('the second one says so, and takes over when the first is closed', async () => {
+    const { said, free } = claim(1, true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(said).toEqual(['waits'])
+    free()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(said).toEqual(['waits', 'granted late'])
   })
 })
 

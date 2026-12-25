@@ -74,8 +74,12 @@ export function createProgram(gl: GL, name: string, vertex: string, fragment: st
  * every frame that reads that texture. One small upload per frame was enough to make each frame wait for the one before.
  */
 export function post(gl: GL, pixels: ArrayBufferView, write: (offset: number) => void): void {
-  const buffer = parcels.get(gl) ?? gl.createBuffer()
-  parcels.set(gl, buffer)
+  let buffer = parcels.get(gl)
+  if (!buffer) {
+    parcels.set(gl, (buffer = gl.createBuffer()))
+    // A context that comes back is the same object, and takes nothing out of a buffer it had before.
+    gl.canvas.addEventListener('webglcontextlost', () => parcels.delete(gl), { once: true })
+  }
   gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, buffer)
   gl.bufferData(gl.PIXEL_UNPACK_BUFFER, pixels, gl.STREAM_DRAW)
   write(0)

@@ -2,8 +2,9 @@ import {
   type Contact, type Element, type FrameState, type Mark, type Runtime, type SoundHost, type TileFace, type Vessel, type Workshop, CLAY_SPECS,
 } from '../core/contract.ts'
 import { HOVER } from '../core/geometry.ts'
-import { type Vec3, ease } from '../core/math.ts'
+import { type Vec3, clamp, ease } from '../core/math.ts'
 import { type Bodies, createBodies } from './bodies.ts'
+import { type Chamber, createPress } from './chamber.ts'
 import { type Director, type Shot, createDirector } from './director.ts'
 import { type Bench, type Finger, type Grip, closeSteps, footprintOf } from './grip.ts'
 import { gripFor } from './grips/index.ts'
@@ -14,7 +15,7 @@ import { figuresAt } from './measure.ts'
 import { type Hit, type Scene, pick } from './pick.ts'
 import { LATE, type Rig, createRig } from './rig.ts'
 import { CHARGE, type Scans, chargeOf, createScans } from './scans.ts'
-import { type Stance, stanceOf } from './stance.ts'
+import { type Stance, clearanceOf, radiusOf, stanceOf } from './stance.ts'
 import { ELEMENTS, type Held, MARKS, type Tray, createTray } from './tray.ts'
 
 export type Uses = Partial<Record<Deed, number>>
@@ -80,6 +81,8 @@ export interface Hands {
   beholdAll(): void
   /** Hands off, eyes only. */
   watch(on: boolean): void
+  /** Into a vessel, or out of the one the eye is in. */
+  enter(id: number | null): void
 
   /** Once per frame, before anything is drawn. */
   step(dt: number, now: number, runtime: Runtime, dusk: number): void
@@ -89,6 +92,8 @@ export interface Hands {
   readonly mound: FrameState['mound']
   readonly whisper: Whisper
   readonly watching: boolean
+  /** The vessel the eye is in. */
+  readonly within: number | null
   /** The picture that is being taken while nobody but the audience is there. */
   readonly shot: Shot | null
   /** Hints stay on even for things already learnt. */
@@ -108,6 +113,8 @@ const LINGER = 0.9
 /** The finger has to rest this long before anyone speaks to it. */
 const HESITATION = 0.16
 
+/** Who has come as close as one can and goes on by this factor means to go through the wall. Seconds after which a pause ends the attempt. */
+const [INSISTENCE, PAUSE] = [0.5, 0.6]
 /** Seconds for which a camera that was touched while watching is left alone before the pictures go on. */
 const REFRAIN = 6
 
@@ -117,6 +124,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
   const held: Held = { element: 'earth', clay: 0, mark: 'line' }
   const rig = createRig(height)
   const bodies = createBodies()
+  const press = createPress()
   const scans = createScans()
   const tray = createTray()
   const timers: { left: number; work: () => void }[] = []
@@ -131,6 +139,9 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
   let grip: Grip | null = null
   let hit: Hit | null = null
   let watching = false
+  let within: number | null = null
+  let insisted = 1
+  let pausing = 0
   let director: Director | null = null
   let untouched = 0
   let guiding = false
@@ -168,8 +179,12 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
   }
 
   workshop.subscribe((change) => {
-    if (change.kind === 'vessel-removed') bodies.forget(change.id)
+    if (change.kind === 'vessel-removed') {
+      bodies.forget(change.id)
+      if (change.id === within) hands.enter(null)
+    }
     if (change.kind === 'reset') {
+      hands.enter(null)
       for (const id of [...bodies.poses.keys()]) bodies.forget(id)
       grip = null
     }
@@ -214,6 +229,32 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
     const made = createDirector({ world: workshop.world, aspect: () => size.width / size.height, start: rig.camera })
     director = made
     rig.lead((dt) => made.step(dt, runtime))
+  }
+
+  /** The eye is out of whatever vessel it was in, wherever it goes next. */
+  function emerge(): void {
+    if (within === null) return
+    within = null
+    sound.attend(null)
+  }
+
+  const chamberOf = (id: number) => (): Chamber | null => {
+    const s = standingOf(id)
+    const wall = s && { ...s, wind: Math.min(s.wind, press.of(id)) }
+    return wall && { x: s.x, z: s.z, foot: s.y, lip: s.y + s.height, radiusAt: (y) => radiusOf(wall, clamp((y - s.y) / s.height, 0, 1)) }
+  }
+
+  /** Whatever is under the finger, or else whoever stands closest to the middle of the picture. */
+  function nearest(): number | null {
+    if (hit && 'id' in hit && hit.kind !== 'link') return hit.id
+    let best: number | null = null
+    let least = Infinity
+    for (const s of scene.stances) {
+      const { x, y, depth } = lens.spot([s.x, s.y + s.height / 2, s.z])
+      const off = Math.hypot(x - size.width / 2, y - size.height / 2)
+      if (depth > 0 && off < least) [best, least] = [s.vessel.id, off]
+    }
+    return best
   }
 
   function wakeSound(): void {
@@ -267,6 +308,9 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
     whisper,
     get watching() {
       return watching
+    },
+    get within() {
+      return within
     },
     get shot() {
       return rig.isLed ? (director?.shot ?? null) : null
@@ -328,7 +372,11 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
         const v = workshop.vessel(under.id)
         if (v) about = [v.x, 0.6, v.z]
       }
-      rig.zoom(factor, about)
+      const left = rig.zoom(factor, about)
+      insisted *= within === null ? Math.min(1, left) : Math.max(1, left)
+      pausing = PAUSE
+      if (within === null && insisted < INSISTENCE && under.kind === 'vessel') hands.enter(under.id)
+      else if (within !== null && insisted > 1 / INSISTENCE) hands.enter(null)
     },
 
     key({ code, down, repeat, shift, command }) {
@@ -355,6 +403,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       if (code === 'Escape') {
         if (grip) hands.lose()
         else if (watching) hands.watch(false)
+        else if (within !== null) hands.enter(null)
         else return false
         return true
       }
@@ -371,6 +420,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
         }
       } else if (code === 'Digit0') hands.beholdAll()
       else if (code === 'KeyV') hands.watch(!watching)
+      else if (code === 'KeyN') hands.enter(within === null ? nearest() : null)
       else if (code === 'KeyH') guiding = !guiding
       else return false
       return true
@@ -392,6 +442,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       survey()
     },
     beholdAll() {
+      emerge()
       rig.behold(
         workshop.world.vessels.map((v) => ({ x: v.x, z: v.z, radius: footprintOf(v).radius, girth: Math.max(...v.profile), height: v.height })),
         size.width / size.height,
@@ -400,9 +451,23 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
     watch(on) {
       if (on === watching) return
       watching = on
+      emerge()
       if (on && !still()) return direct()
       hands.beholdAll()
       if (!on) tray.wake()
+    },
+
+    enter(id) {
+      insisted = 1
+      if (id === null) {
+        if (within !== null) rig.enter(null)
+        return emerge()
+      }
+      if (id === within || !standingOf(id)) return
+      watching = false
+      within = id
+      rig.enter(chamberOf(id))
+      sound.attend(id)
     },
 
     step(dt, now, live, darkness) {
@@ -415,11 +480,19 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
         guarded(t.work)
       }
       bodies.step(dt)
+      press.step(dt, live)
       untouched = watching && !rig.isLed && !grip ? untouched + dt : 0
       if (untouched > REFRAIN && !still()) direct()
-      rig.heed(highestThrown())
+      rig.heed(within === null ? highestThrown() : null)
       rig.step(dt)
       survey()
+      pausing -= dt
+      if (pausing < 0) insisted = 1
+      // Down through the mouth is a way in as well.
+      if (within === null && !watching && !rig.isGliding) {
+        const around = scene.stances.find((s) => clearanceOf(s, lens.eye) < 0)
+        if (around) hands.enter(around.vessel.id)
+      }
       scans.step(dt, workshop.world.vessels, (id, strength) => {
         sound.ping(id, strength)
         bodies.nudge(id, 0, 0, 1.4 * strength)
