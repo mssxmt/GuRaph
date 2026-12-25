@@ -247,7 +247,7 @@ vec3 ground(vec3 ro, vec3 rd) {
   // ---- the far sun rakes over the cuts: every line that faces it lights up along its curve
   if (uMood.w > .2) {
     float s0 = 1.;
-    for (int j = 0; j < COUNT; j++) s0 *= passing(j, P, P + SUN * 18.);
+    for (int j = 0; j < COUNT; j++) s0 *= sunned(j, P);
     vec3 h = normalize(SUN + V);
     float ht = dot(h, Tn), hn = max(dot(h, N0), .05), hb = dot(h, B);
     float lobe = exp(-ht * ht / (.012 * hn * hn) - hb * hb / (.22 * hn * hn));
@@ -265,6 +265,9 @@ vec3 ground(vec3 ro, vec3 rd) {
   float reach = exp2(blur) * 1.6 * uSize.w;
   for (int k = -2; k <= 2; k++) image += textureLod(uMirrorImage, at + vec2(0., float(k) * reach), blur).rgb * (3. - abs(float(k)));
   image /= 9.;
+  // Grey gas in a black mirror is only fog, and a vessel cut out of it lay on the floor like a slab. Far away the haze may stay.
+  float murk = luma(image);
+  image *= mix(1., murk / (murk + .12), black * smoothstep(.035, .11, nv));
   float F = mix(.03 + .10 * wet, .085 + .12 * wet, black) + mix(.35, .84, black) * pow(1. - nv, mix(5., 3.2, black));
   color = mix(color, image, clamp(F, 0., 1.) * mix(.55, 1., black));
 

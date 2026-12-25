@@ -447,7 +447,7 @@ void main() {
   // the far sun
   if (uMood.w > .2) {
     float s0 = 1.;
-    for (int j = 0; j < COUNT; j++) if (j != i) s0 *= passing(j, vP, vP + SUN * 18.);
+    for (int j = 0; j < COUNT; j++) if (j != i) s0 *= sunned(j, vP);
     float ns = max(dot(N, SUN), 0.) * smoothstep(-.05, .12, dot(Nw, SUN)) * s0;
     vec3 skin = mix(shell, GLAZE[0] * .25 * wa.x + GLAZE[1] * wa.y * .8 + GLAZE[2] * wa.z * .2 + GLAZE[4] * wb.x + GLAZE[5] * wb.y, cover);
     color += skin * vec3(1., .97, .92) * ns * .95 * SUNLIGHT;

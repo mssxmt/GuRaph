@@ -199,6 +199,17 @@ float passing(int j, vec3 p, vec3 c) {
   float over = smoothstep(-.01, .05, max(h - 1., -h) * V0[j].z);
   return mix(1., max(side, over), V5[j].z);
 }
+// Share of the far sun that gets past vessel j. Not passing(): seen from the floor a vessel stands well in front of the sun,
+// and an edge that sharp lay on the level lines like a black board.
+float sunned(int j, vec3 p) {
+  vec2 a = p.xz - axisAt(j, .5), d = SUN.xz;
+  float t = max(-dot(a, d) / dot(d, d), 0.);
+  float y = p.y + SUN.y * t - V3[j].z, h = y / V0[j].z;
+  float soft = .03 + .11 * t;
+  float side = smoothstep(-soft, soft, length(a + d * t) - wallAt(j, h).x);
+  float over = smoothstep(-soft, soft, max(y - V0[j].z, -y));
+  return 1. - (1. - side) * (1. - over) * V5[j].z;
+}
 float shaded(int i, vec3 p) {
   float s = 1.;
   vec3 c = corePos(i);
