@@ -17,7 +17,12 @@ uniform sampler2DArray uFieldB; // clays 4, 5, gold, press
 vec4 bead(vec4 a) { return sqrt(clamp(1. + log(max(a, 1e-4)) * .4, 0., 1.)) * (DOME + (1. - DOME) * a); }
 vec4 beadSlope(vec4 a) {
   vec4 s = sqrt(clamp(1. + log(max(a, 1e-4)) * .4, 0., 1.));
-  return step(1e-3, s) * (.2 / (max(a, .05) * max(s, .22)) * (DOME + (1. - DOME) * a) + (1. - DOME) * s);
+  vec4 k = step(1e-3, s) * (.2 / (max(a, .05) * max(s, .22)) * (DOME + (1. - DOME) * a) + (1. - DOME) * s);
+#ifdef ROUND
+  // An ellipse is infinitely steep at its edge. Light thrown far by that edge lands as loose dots instead of a curve.
+  k = mix(k, vec4(1.25), ROUND);
+#endif
+  return k;
 }
 
 // Strokes start within two columns; at that steepness a droplet looks chipped, so its nose is rounded a little.

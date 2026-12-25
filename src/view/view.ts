@@ -7,13 +7,13 @@ import { FOOT_HZ, teethOf } from '../core/pitch.ts'
 import { type Stance, combPoint, combReach, stanceOf } from '../hands/stance.ts'
 import { Fingers, MAX_TOUCHES } from './fingers.ts'
 import { type End, createWeave } from './links.ts'
-import { WHOLE, packLayers, splitDirty, unionDirty } from './field.ts'
+import { WHOLE, holdsAny, packLayers, splitDirty, unionDirty } from './field.ts'
 import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced } from './gl.ts'
 import { coreOf, outlineOf, unfolded, wallAtComb } from './layout.ts'
 import { type Grid, sweepGrid } from './mesh.ts'
 import { Needles } from './needles.ts'
 import { CORE_V, LUT_N, elevationTable } from './rays.ts'
-import { GAS_FRAG, LAMP_FINE, LAMP_FRAG, LAMP_VERT, LAMP_WIDE } from './shaders/bake.ts'
+import { COPY_FRAG, GAS_FRAG, LAMP_FINE, LAMP_FRAG, LAMP_VERT, LAMP_WIDE, SIFT_FRAG } from './shaders/bake.ts'
 import { GLOW_FRAG, GLOW_VERT, LINE_FRAG, LINE_VERT, POST_FRAG, POST_VERT } from './shaders/comb.ts'
 import {
   EMBER_START, FAR, HEAD_FLOATS, HISTORY, HISTORY_RATE, LAMP_H, LAMP_LARGE, LAMP_W, NEAR, SCENE_FLOATS, TEETH_W, TOUCH_START,
@@ -52,6 +52,8 @@ const REST_BEFORE_FULL = 160
 
 /** Fixed texture units, so that no pass has to re-bind what another one needs. */
 const UNIT = {
+/** Clays that throw their light as lines and rings instead of as an image of the mark. */
+const CLEAR_CLAYS = [0, 3] as const
   fieldA: 0, fieldB: 1, profile: 2, rays: 3, lamp: 4, gas: 5, history: 6, mirror: 7, depth: 8, scene: 9, air: 10, image: 11, bloom: 12, work: 13, letters: 14, teeth: 15,
 } as const
 
@@ -61,6 +63,8 @@ interface Slot {
   shape: boolean
   /** Which pass the map of light still needs, and from when on (0: at once, there is nothing to show yet). */
   lamp: 'done' | 'draft' | 'full'
+  /** Clay one can see through has been put on it. */
+  clear: boolean
   due: number
   tuning: string
   needles: Needles
@@ -125,8 +129,8 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     ground: program('ground', SCREEN_VERT, GROUND_FRAG),
     sky: program('sky', SCREEN_VERT, `#define MIRROR\n${GROUND_FRAG}`),
     lamp: program('lamp', LAMP_VERT, LAMP_FRAG),
-    copy: program('copy', SCREEN_VERT, `precision highp float; uniform sampler2D uSource; uniform float uLevel; in vec2 vUv; out vec4 oColor;
-void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
+    sift: program('sift', SCREEN_VERT, SIFT_FRAG),
+    copy: program('copy', SCREEN_VERT, COPY_FRAG),
     gas: program('gas', SCREEN_VERT, GAS_FRAG),
     post: program('post', POST_VERT, POST_FRAG),
     line: program('line', LINE_VERT, LINE_FRAG),
@@ -330,7 +334,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     const layer = free.shift()
     if (layer === undefined) return null
     const slot: Slot = {
-      layer, field: WHOLE, shape: true, lamp: 'full', due: 0, tuning: '', needles: new Needles(teethOf(vessel, workshop.world)),
+      layer, field: WHOLE, clear: false, shape: true, lamp: 'full', due: 0, tuning: '', needles: new Needles(teethOf(vessel, workshop.world)),
       born: clock + 0.09 * births++, presence: 0, outline: new Float32Array(PROFILE_N), stood: [0, 0, 0, 0],
     }
     slots.set(vessel.id, slot)
@@ -404,6 +408,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
       bind(r.set === 0 ? UNIT.fieldA : UNIT.fieldB, gl.TEXTURE_2D_ARRAY, fields[r.set])
       gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, r.col0, r.row0, slot.layer, r.cols, r.rows, 1, gl.RGBA, gl.FLOAT, packLayers(vessel.field, r))
     }
+    slot.clear = (slot.clear && dirty !== WHOLE) || holdsAny(vessel.field, CLEAR_CLAYS, dirty)
   }
 
   function bakeLamp(index: number, slot: Slot, quality: 'draft' | 'full'): void {
@@ -424,26 +429,48 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     // Three focal lengths: a tight one keeps every mark readable where it is, a longer one unfolds its light into
     // wings, and the last throws faint sheets across half the sky. Real glass does all of it at once with one lens, but
     // then nothing stays where the score says it is.
-    const draw = (sheet: typeof fineSheet, soft: readonly [number, number], power: number, gain: number, bare: number, spread: number): void => {
+    const draw = (
+      sheet: typeof fineSheet, soft: readonly [number, number], round: number, power: number, gain: number, bare: number, spread: number, margin: number,
+      strands: readonly (readonly number[])[],
+    ): void => {
       gl.bindVertexArray(sheet.vao)
       gl.uniform2i(gl.getUniformLocation(p.handle, 'uSheet'), sheet.size[0], sheet.size[1])
       p.f('uSoft', soft[0], soft[1])
       p.f('uBare', bare)
-      for (const [bend, r, g, b] of spread ? spectrum : WHITE) {
-        p.f('uGain', gain * r, gain * g, gain * b)
-        p.f('uPower', power * (1 + bend * spread))
+      p.f('uRound', round)
+      p.f('uMargin', margin)
+      for (const [bend, r, g, b] of strands) {
+        p.f('uGain', gain * r!, gain * g!, gain * b!)
+        p.f('uPower', power * (1 + bend! * spread))
         gl.drawElements(gl.TRIANGLES, sheet.count, gl.UNSIGNED_INT, 0)
       }
     }
-    draw(fineSheet, [3, 1], 0.026, 0.6, 1, 0)
-    draw(fineSheet, [3.6, 1.15], 0.066, 0.75, 0, 0.03)
-    draw(wideSheet, [6, 1.9], 0.3, 2.2, 0, 0.022)
-    gl.disable(gl.BLEND)
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, rough.framebuffer)
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, smooth.framebuffer)
-    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
-    bind(UNIT.work, gl.TEXTURE_2D, smooth.color)
-    gl.generateMipmap(gl.TEXTURE_2D)
+    const throwLight = (): void => {
+      draw(fineSheet, [3, 1], 0, 0.026, 0.6, 1, 0, 0.03, WHITE)
+      draw(fineSheet, [3.6, 1.15], 0.5, 0.066, 0.75, 0, 0.03, 0.1, SPECTRUM_DRAFT)
+      draw(wideSheet, [6, 1.9], 1, 0.3, 2.2, 0, 0.011, 0.28, spectrum)
+    }
+    const resolve = (): void => {
+      gl.disable(gl.BLEND)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, rough.framebuffer)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, smooth.framebuffer)
+      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+      bind(UNIT.work, gl.TEXTURE_2D, smooth.color)
+      gl.generateMipmap(gl.TEXTURE_2D)
+    }
+    if (slot.clear) {
+      p.f('uClear', 1)
+      throwLight()
+      resolve()
+      gl.bindFramebuffer(gl.FRAMEBUFFER, rough.framebuffer)
+      programs.sift.use()
+      fullscreen()
+      gl.enable(gl.BLEND)
+      p.use()
+    }
+    p.f('uClear', 0)
+    throwLight()
+    resolve()
     gl.bindFramebuffer(gl.FRAMEBUFFER, bakeTarget)
     programs.copy.use()
     for (let level = 0; level < levels; level++) {
