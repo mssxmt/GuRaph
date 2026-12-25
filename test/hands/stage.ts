@@ -10,7 +10,7 @@ import { type Stance, combPoint, mouthOf, stanceOf, wallOf } from '../../src/han
 
 export const W = 1600
 export const H = 1000
-export const FRAME = 1 / 60
+export const FRAME = 1 / Number(process.env.FPS ?? 60)
 
 export interface Point {
   x: number

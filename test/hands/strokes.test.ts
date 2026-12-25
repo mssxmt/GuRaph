@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { COLS, type Link } from '../../src/core/contract.ts'
 import { dab } from '../../src/core/fixture.ts'
 import { columnAt, radiusAt, wheelRadius } from '../../src/core/geometry.ts'
@@ -982,6 +982,29 @@ describe('眺めるだけの視点', () => {
     s.by(100, 0, 0.3)
     s.lift()
     expect(s.verbs).toHaveLength(0)
+  })
+})
+
+describe('次のコマを待たずに押しても', () => {
+  test('取り消しで消えたばかりの縁や器は、もう掴めない', () => {
+    const complaints = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const s = createStage(pair())
+    s.workshop.pour(1, 2)
+    s.wait(1 / 60)
+    const [edge, wall] = [s.see(linkCurve(s.workshop.world.links[0]!, s.stance(1), s.stance(2))[14]!), s.wall(2, 0, 0.5)]
+    s.workshop.undo()
+    s.workshop.sink(2)
+    for (const element of ['hand', 'earth', 'water', 'fire', 'wind', 'void'] as const) {
+      s.hold(element)
+      for (const at of [edge, wall]) {
+        // As if each of these came before the picture has caught up.
+        s.press(at)
+        s.lift()
+        expect(s.open(), element).toBe(0)
+      }
+    }
+    expect(complaints).not.toHaveBeenCalled()
+    complaints.mockRestore()
   })
 })
 

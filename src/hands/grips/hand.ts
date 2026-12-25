@@ -107,33 +107,38 @@ export function kneading(bench: Bench, hit: VesselHit, finger: Finger): Grip {
 }
 
 /** The silhouette follows the finger: drawing along it draws the vessel. */
-export function shaping(bench: Bench, hit: VesselHit): Grip {
+export function shaping(bench: Bench, hit: VesselHit, finger: Finger): Grip {
   const { workshop, bodies } = bench
   const id = hit.id
   const side = hit.edge || 1
   const commit = openStep(workshop)
   const shown: Partial<Shown> = { over: { vessel: id, zone: 'body' }, words: wordsFor('shape') }
-  let slack: number | null = null
   let changed = 0
   const letGo = (): void => {
     bodies.loosen(id)
     if (changed > 0.01) bench.did('shape')
     commit()
   }
+  /** How wide the wall is where the finger is, and how wide the finger would have it. */
+  const span = (f: Finger) => {
+    const now = touching(bench, id, f)
+    if (!now) return null
+    const { stance, at } = now
+    const [ax, az] = axisOf(stance, at.v)
+    const axis = bench.lens.spot([ax, stance.y + at.v * stance.height, az])
+    return { stance, at, depth: axis.depth, have: radiusOf(stance, at.v), reach: (side * (f.x - axis.x)) / bench.lens.scale(axis.depth) }
+  }
+  const start = span(finger)
+  const slack = start ? start.reach - start.have : 0
   return {
     shown,
     vessel: id,
     step(f) {
-      const now = touching(bench, id, f)
+      const now = span(f)
       if (!now) return
       const { stance, at } = now
-      const [ax, az] = axisOf(stance, at.v)
-      const axis = bench.lens.spot([ax, stance.y + at.v * stance.height, az])
-      const reach = (side * (f.x - axis.x)) / bench.lens.scale(axis.depth)
-      const have = radiusOf(stance, at.v)
-      slack ??= reach - have
-      const dr = clamp((reach - slack - have) / swellAt(stance, at.v), -0.25, 0.25)
-      const width = clamp(80 / (bench.lens.scale(axis.depth) * stance.vessel.height), 0.05, 0.3)
+      const dr = clamp((now.reach - slack - now.have) / swellAt(stance, at.v), -0.25, 0.25)
+      const width = clamp(80 / (bench.lens.scale(now.depth) * stance.vessel.height), 0.05, 0.3)
       if (Math.abs(dr) > 1e-4) {
         workshop.shape(id, at.v, dr, width)
         changed += Math.abs(dr)
@@ -205,6 +210,8 @@ export function wringing(bench: Bench, hit: VesselHit, finger: Finger): Grip {
 /** Upward speed, in pixels per second, from which on a vessel leaves the floor. */
 const FLING = 1000
 const CALM = 420
+/** Seconds over which the speed of a flick is measured. */
+const WINDOW = 0.07
 
 /** Where the vessel in the hand came from, when it did not stand on the floor before. */
 type Origin = { deed: 'tear' } | { deed: 'copy'; of: number } | null
@@ -217,7 +224,8 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
   const first = workshop.vessel(id)!
   const floor = bench.lens.floor(finger.x, finger.y)
   const offset = floor ? [first.x - floor[0], first.z - floor[1]] as const : [0, 0] as const
-  let calm = { x: first.x, z: first.z, px: finger.x, py: finger.y }
+  /** Where it was put down last, the earliest first. The speed lags behind the finger by its window, and so does this. */
+  const rests = [{ x: first.x, z: first.z, px: finger.x, py: finger.y, t: finger.t }]
   let onto: number | null = null
   let airborne = false
 
@@ -258,7 +266,9 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
       const { lens } = bench
       motion.add(f.x, f.y, f.t)
       if (motion.reach <= SLOP && !origin) return
-      const [vx, vy] = motion.velocity(f.t, 0.07)
+      const [vx, vy] = motion.velocity(f.t, WINDOW)
+      while (!airborne && rests.length > 1 && rests[1]!.t <= f.t - WINDOW) rests.shift()
+      const calm = rests[0]!
       if (!airborne && -vy > FLING && -vy > 1.4 * Math.abs(vx)) {
         // Going up the picture also means going away over the floor. Take back what the flick has already moved.
         airborne = true
@@ -291,7 +301,7 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
       bodies.carry(id, under ? under.height * 0.5 : origin ? 0.3 : 0.07)
       // Jelly: the rim trails behind.
       if (dt > 0) bodies.pull(id, (-dx / dt) * 0.045, (-dz / dt) * 0.045)
-      if (Math.hypot(vx, vy) < CALM) calm = { x: spot.x, z: spot.z, px: f.x, py: f.y }
+      if (Math.hypot(vx, vy) < CALM) rests.push({ x: spot.x, z: spot.z, px: f.x, py: f.y, t: f.t })
       shown.words = under && !home(onto) ? wordsFor('merge') : wordsFor(origin?.deed ?? 'move')
       shown.figures = under ? `${vessel.name} + ${under.name}` : `x ${signed(spot.x, 2)}  z ${signed(spot.z, 2)}`
     },
@@ -305,7 +315,7 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
       } else if (home(onto)) {
         workshop.sink(id)
       } else if (airborne) {
-        const up = -motion.velocity(f.t, 0.07)[1] / bench.lens.scale(depthOf(vessel.x, vessel.z))
+        const up = -motion.velocity(f.t, WINDOW)[1] / bench.lens.scale(depthOf(vessel.x, vessel.z))
         return bodies.toss(id, clamp(up, 0, 8), land)
       } else if (onto !== null) {
         const lit = isBurning(bench, id) && !isBurning(bench, onto)

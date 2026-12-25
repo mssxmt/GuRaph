@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { UNITS_PER_BEAT } from '../../src/core/geometry.ts'
 import { fixtureWorld } from '../../src/core/fixture.ts'
+import { teethOf } from '../../src/core/pitch.ts'
 import { TOOLS, check } from '../../src/link/catalog.ts'
 import { readWall } from '../../src/link/notation.ts'
 import { freeSpot, grooveOf } from '../../src/link/paths.ts'
@@ -46,6 +47,20 @@ describe('one instruction', () => {
       expect(look(), tool).toBe(before)
       workshop.redo()
     }
+  })
+
+  test('sounds while it is carried out, like any other hand, and is silent afterwards', async () => {
+    const { call, ghost, touched, world } = bench(fixtureWorld())
+    const vessel = world.vessels.find((v) => v.name === '薄氷')!
+    const teeth = teethOf(vessel, world)
+    await call('knead', { vessel: vessel.id, how: 'scrape' })
+    touched.length = 0
+    await call('lay', { vessel: vessel.id, clay: 'jade', notes: [{ at: 0, pitch: 'D5', beats: 1 }, { at: 2, pitch: 'A5', beats: 1 }] })
+    for (let i = 0; i < 30; i++) ghost.step(1 / 60)
+    const heard = touched.filter((t) => t !== null)
+    expect(new Set(heard.map((t) => t.clay))).toEqual(new Set([1]))
+    expect([...new Set(heard.map((t) => Math.round(teeth.hz[teeth.v.indexOf(t.v)]!)))]).toEqual([587, 880])
+    expect(touched.at(-1)).toBeNull()
   })
 
   test('can fill the whole room with a piece out of nothing, and the player\'s own is not reached by undo', async () => {
