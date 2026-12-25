@@ -1,7 +1,6 @@
 import { clamp, turnDelta } from '../../core/math.ts'
 import { type Bench, type Finger, type Grip, type Shown, type VesselHit, brush, contactOf, openStep, touching } from '../grip.ts'
 import { wordsFor } from '../hints.ts'
-import { hertz, noteOf, pitchAt } from '../measure.ts'
 import { type WallPoint, pick } from '../pick.ts'
 import { radiusOf } from '../stance.ts'
 
@@ -22,8 +21,6 @@ export function scraping(bench: Bench, hit: VesselHit, finger: Finger): Grip {
     const { stance, at } = now
     const radius = brush(bench.lens, stance, at.depth, BLADE_PX, 0.015)
     shown.contact = contactOf(stance, at, radius, 'void', f)
-    const hz = pitchAt(stance.vessel, workshop.world, at.v)
-    shown.figures = `${noteOf(hz)}  ${hertz(hz)}`
     if (at.over > 6) {
       last = null
       return

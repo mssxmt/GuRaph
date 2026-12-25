@@ -7,10 +7,11 @@ import {
   standing, touching,
 } from '../grip.ts'
 import { wordsFor } from '../hints.ts'
-import { decibels, noteOf, pitchAt, signed, tidy } from '../measure.ts'
+import { gain, signed, tidy } from '../measure.ts'
+import { noteName } from '../../trace/units.ts'
 import { createMotion, createShaker, isTap } from '../motion.ts'
 import type { Hit, WallPoint } from '../pick.ts'
-import { axisOf, radiusOf } from '../stance.ts'
+import { axisOf, radiusOf, swellAt } from '../stance.ts'
 
 const GRAB_PX = 54
 const FOLD_TURNS = 3
@@ -85,7 +86,7 @@ export function kneading(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       turnsSeen = shaken
       shown.words = folds ? `揉む　${2 ** folds} 倍` : wordsFor('knead')
       const { beats, height } = stance.vessel
-      shown.figures = folds ? null : `${signed(turned * beats, 2)} beat  ${signed(climbed * octaves(height) * 12, 1)} st`
+      shown.figures = folds ? null : `${signed(turned * beats, 2)} 拍  ${signed(climbed * octaves(height) * 12, 1)} 半音`
     },
     end(f) {
       letGo()
@@ -125,7 +126,7 @@ export function shaping(bench: Bench, hit: VesselHit): Grip {
       const reach = (side * (f.x - axis.x)) / bench.lens.scale(axis.depth)
       const have = radiusOf(stance, at.v)
       slack ??= reach - have
-      const dr = clamp((reach - slack - have) / stance.swell, -0.25, 0.25)
+      const dr = clamp((reach - slack - have) / swellAt(stance, at.v), -0.25, 0.25)
       const width = clamp(80 / (bench.lens.scale(axis.depth) * stance.vessel.height), 0.05, 0.3)
       if (Math.abs(dr) > 1e-4) {
         workshop.shape(id, at.v, dr, width)
@@ -134,7 +135,7 @@ export function shaping(bench: Bench, hit: VesselHit): Grip {
       const [rx, , rz] = bench.lens.right
       bodies.pull(id, rx * side * dr * 1.4, rz * side * dr * 1.4)
       shown.contact = contactOf(stance, at, width * 0.6, 'hand', f)
-      shown.figures = `${decibels(girthGainAt(stance.vessel.profile, at.v))}  ${noteOf(pitchAt(stance.vessel, workshop.world, at.v))}`
+      shown.figures = gain(girthGainAt(stance.vessel.profile, at.v))
     },
     end: letGo,
     cancel: letGo,
@@ -180,7 +181,7 @@ export function wringing(bench: Bench, hit: VesselHit, finger: Finger): Grip {
         // Half of the shear happens above the waist, so the lip itself keeps up with the finger.
         const turned = twist + (front * 2 * dx) / (TAU * radiusOf(stance, 1) * lens.scale(depth))
         workshop.setTwist(id, f.alt ? turned : magnet(turned, 0, 0.035))
-        shown.figures = `twist ${signed(stance.vessel.twist, 2)} rev`
+        shown.figures = `捻 ${signed(stance.vessel.twist, 2)} 回`
       } else {
         const tall = height + lens.rise(-dy, depth)
         workshop.setHeight(id, f.alt ? tall : magnet(tall, 2, 0.05))
@@ -324,7 +325,7 @@ export function leaning(bench: Bench, id: number, finger: Finger): Grip {
       const x = lean + (f.x - finger.x) / 150
       workshop.setLean(id, f.alt ? x : magnet(x, 0, 0.04))
       const now = workshop.vessel(id)
-      if (now) shown.figures = `lean ${now.lean.toFixed(2)}`
+      if (now) shown.figures = `芯 ${now.lean.toFixed(2)}`
     },
     end() {
       bench.did('lean')
@@ -365,7 +366,7 @@ export function sliding(bench: Bench, hit: Extract<Hit, { kind: 'comb' }>, finge
       workshop.transpose(id, shift + (caught - held) / 100)
       if (now.shift !== before) sound.knock(id, hit.v, 0.16)
       shown.words = wordsFor('transpose')
-      shown.figures = `${signed(now.shift - shift, 0)} st  ${noteOf(FOOT_HZ * 2 ** (now.shift / 12))}–`
+      shown.figures = `${signed(now.shift - shift, 0)} 半音  ${noteName(FOOT_HZ * 2 ** (now.shift / 12))} –`
     },
     end(f) {
       if (isTap(motion, f.t)) {
@@ -411,7 +412,7 @@ export function widening(bench: Bench, hit: Extract<Hit, { kind: 'wheel' }>, fin
         sound.knock(id, 0.02, 0.14)
       }
       shown.words = `${tidy(now.beats)} 拍`
-      shown.figures = `${((now.beats * 60) / workshop.world.bpm).toFixed(2)} s/rev`
+      shown.figures = `${((now.beats * 60) / workshop.world.bpm).toFixed(2)} 秒/回`
     },
     end() {
       if (workshop.vessel(id)?.beats !== first) bench.did('beats')

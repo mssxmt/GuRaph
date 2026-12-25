@@ -46,10 +46,12 @@
         text-shadow: 0 0 3px var(--haze), 0 0 10px var(--haze);
         -webkit-font-smoothing: antialiased;
       }
-      #words button {
+      /* :where() keeps the reset weaker than every rule below it. */
+      :where(#words) button {
         all: unset;
         box-sizing: border-box;
         cursor: pointer;
+        pointer-events: auto;
       }
       #words button:focus-visible { outline: 0.5px solid var(--ink); outline-offset: 5px; }
 
@@ -70,7 +72,6 @@
         margin-top: -1.55em;
         white-space: pre;
       }
-      .whisper-text.below { margin-top: 0.5em; }
       .whisper-text.left { flex-direction: row-reverse; }
       .words:empty, .figures:empty { display: none; }
       .figures {
@@ -82,13 +83,13 @@
 
       .menu {
         position: absolute;
-        left: 28px;
-        top: 24px;
+        left: 24px;
+        /* The measuring layer writes tempo and scale on the line above. */
+        top: 42px;
         transition: opacity 0.7s var(--settle);
       }
       .watching .menu { opacity: 0; }
       .menu .title {
-        pointer-events: auto;
         padding: 6px 0;
         font: 400 13px/1 var(--mono);
         letter-spacing: 0.02em;
@@ -137,7 +138,6 @@
         transition-delay: calc(var(--i, 0) * 22ms);
       }
       .menu li button { display: flex; align-items: baseline; gap: 1em; width: 100%; padding: 7px 0; }
-      .menu.open li button { pointer-events: auto; }
       .menu li button::before {
         content: "";
         align-self: center;

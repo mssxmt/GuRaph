@@ -1,4 +1,4 @@
-import { COMB_ANGLE, type FrameState, type Link, type Vessel, type VesselRuntime, type Zone } from '../core/contract.ts'
+import { COMB_ANGLE, PROFILE_N, type FrameState, type Link, type Vessel, type VesselRuntime, type Zone } from '../core/contract.ts'
 import { HOVER, leanOffset, radiusAt, wheelRadius } from '../core/geometry.ts'
 import { TAU, type Vec3, lerp } from '../core/math.ts'
 
@@ -14,8 +14,10 @@ export interface Stance {
   /** Height of the foot above the floor. */
   readonly y: number
   readonly height: number
-  /** Factor on every radius. */
-  readonly swell: number
+  /** Factor on every radius: what is pressed down gets wider. */
+  readonly spread: number
+  /** How much the wind fills the belly. */
+  readonly wind: number
   readonly bendX: number
   readonly bendZ: number
   readonly twist: number
@@ -31,26 +33,27 @@ export const bendAt = (v: number): number => v * v
 export function stanceOf(vessel: Vessel, runtime?: VesselRuntime, pose: Readonly<Pose> = AT_REST): Stance {
   const phase = runtime?.phase ?? 0
   const [ox, oz] = leanOffset(vessel.lean, phase)
-  const swell = (1 + (runtime?.gust.girth ?? 0)) * (1 + 0.5 * pose.squash)
+  const shape = { vessel, spread: 1 + 0.4 * pose.squash, wind: runtime?.gust.girth ?? 0 }
   let girth = 0
-  for (const r of vessel.profile) girth = Math.max(girth, r)
+  for (let i = 0; i < PROFILE_N; i++) girth = Math.max(girth, radiusOf(shape, i / (PROFILE_N - 1)))
   return {
-    vessel,
+    ...shape,
     x: vessel.x + ox,
     z: vessel.z + oz,
     y: HOVER + pose.lift,
     height: vessel.height * (1 - pose.squash),
-    swell,
     bendX: pose.bendX,
     bendZ: pose.bendZ,
     twist: vessel.twist + (runtime?.gust.twist ?? 0),
     phase,
     burning: runtime?.burning ?? false,
-    girth: girth * swell,
+    girth,
   }
 }
 
-export const radiusOf = (s: Stance, v: number): number => radiusAt(s.vessel.profile, v) * s.swell
+/** Factor on the stored radius at height v. Wind leaves the foot and the lip as they are. */
+export const swellAt = (s: Pick<Stance, 'spread' | 'wind'>, v: number): number => s.spread * Math.max(0.2, 1 + s.wind * Math.sin(v * Math.PI))
+export const radiusOf = (s: Pick<Stance, 'vessel' | 'spread' | 'wind'>, v: number): number => radiusAt(s.vessel.profile, v) * swellAt(s, v)
 export const axisOf = (s: Stance, v: number): [number, number] => [s.x + s.bendX * bendAt(v), s.z + s.bendZ * bendAt(v)]
 export function wallOf(s: Stance, angle: number, v: number): Vec3 {
   const r = radiusOf(s, v)
@@ -62,7 +65,7 @@ export function wallOf(s: Stance, angle: number, v: number): Vec3 {
 export function combReach(vessel: Pick<Vessel, 'profile' | 'beats'>): number {
   let girth = 0
   for (const r of vessel.profile) girth = Math.max(girth, r)
-  return Math.max(girth + 0.2, wheelRadius(vessel.beats) + 0.06)
+  return Math.max(girth + 0.2, wheelRadius(vessel.beats) + 0.13)
 }
 /** The comb is planted next to the wheel, so it follows neither a leaning vessel nor a lifted one. */
 export function combPoint(vessel: Vessel, y: number): Vec3 {
@@ -87,7 +90,7 @@ export function linkCurve(link: Pick<Link, 'kind' | 'path' | 'zone'>, from: Stan
   if (link.kind === 'water') {
     a = [...mouthOf(from)]
     b = [...mouthOf(to)]
-    top = Math.max(a[1], b[1]) + 0.3 + 0.16 * distance
+    top = Math.max(a[1], b[1]) + 0.2 + 0.09 * distance
   } else {
     const heading = Math.atan2(to.x - from.x, to.z - from.z) / TAU
     a = wallOf(from, heading, ZONE_HEIGHT.body)

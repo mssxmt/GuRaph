@@ -5,6 +5,8 @@ import { createWorkshop, emptyWorld } from '../core/workshop.ts'
 import { type Hands, type Uses, createHands } from '../hands/hands.ts'
 import type { Deed } from '../hands/hints.ts'
 import type { Hit } from '../hands/pick.ts'
+import { wallOf } from '../hands/stance.ts'
+import type { Trace } from '../trace/trace.ts'
 import { cursorFor } from './cursor.ts'
 import { createDusk, duskWanted } from './dusk.ts'
 import { chooseFile, saveFile } from './files.ts'
@@ -16,13 +18,6 @@ import { openNotes } from './notes.ts'
 import { openingWorld } from './opening.ts'
 import { type Shelf, createKeeper, openShelf } from './shelf.ts'
 import { createWhisper } from './whisper.ts'
-
-/** Tracking marks and figures drawn over the picture. */
-export interface Trace {
-  /** 0 none, 1 what matters, 2 everything. */
-  density: number
-  draw(frame: FrameState, cssWidth: number, cssHeight: number, dpr: number): void
-}
 
 /** What the app is put together from. */
 export interface Parts {
@@ -185,7 +180,7 @@ export async function createApp(parts: Parts): Promise<App> {
     if (view.quality !== quality) view.quality = quality
     view.render(frame)
     trace.draw(frame, width, height, dpr)
-    whisper.draw(hands.whisper, width, height, trace.density > 0)
+    whisper.draw(hands.whisper, width, height, { figures: trace.density > 0, ring: ringOf(hands.contact) })
 
     const overTile = !hands.working && frame.tiles.some((t) => t.hover > 0.5 && t.alpha > 0.3 && within(t))
     const wanted = hands.watching ? 'none' : overTile ? 'pointer' : cursorFor(hands.held, hands.working)
@@ -198,6 +193,12 @@ export async function createApp(parts: Parts): Promise<App> {
       title = workshop.world.title
       document.title = title ? `${title} — GuRaph` : 'GuRaph'
     }
+  }
+  function ringOf(contact: Contact | null): number {
+    const stance = contact && hands.stance(contact.vessel)
+    if (!stance) return 0
+    const { depth } = hands.lens.spot(wallOf(stance, contact.angle, contact.v))
+    return Math.max(7, contact.radius * hands.lens.scale(Math.max(0.05, depth)))
   }
   const within = (t: FrameState['tiles'][number]): boolean => {
     const { x, y } = hands.whisper

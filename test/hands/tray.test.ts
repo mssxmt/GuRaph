@@ -3,7 +3,7 @@ import type { Runtime } from '../../src/core/contract.ts'
 import { fixtureWorld } from '../../src/core/fixture.ts'
 import { LEARNT, deedsAt, hintAt } from '../../src/hands/hints.ts'
 import { createLens } from '../../src/hands/lens.ts'
-import { beatAt, figuresAt, noteOf, turning } from '../../src/hands/measure.ts'
+import { beatAt, figuresAt, turning } from '../../src/hands/measure.ts'
 import type { Hit } from '../../src/hands/pick.ts'
 import { HOME } from '../../src/hands/rig.ts'
 import { type Held, type TrayInput, createTray, slotsOf } from '../../src/hands/tray.ts'
@@ -124,33 +124,32 @@ describe('指先の一行', () => {
 })
 
 describe('添える数値', () => {
-  test('音名はいちばん近い平均律で、ずれが聞こえるときだけセントを付ける', () => {
-    expect(noteOf(440)).toBe('A4')
-    expect(noteOf(261.6256)).toBe('C4')
-    expect(noteOf(440 * 2 ** (14 / 1200))).toBe('A4+14')
-    expect(noteOf(440 * 2 ** (-31 / 1200))).toBe('A4−31')
-  })
-
-  test('拍の位置は一拍目を 1 と数える', () => {
-    expect(beatAt(0, 4)).toBe('1.00/4')
-    expect(beatAt(0.25, 8)).toBe('3.00/8')
-    expect(beatAt(0.5, 0.5)).toBe('1.25/0.5')
+  test('拍の位置は計測の層と同じく、ループの頭を 0 と数える', () => {
+    expect(beatAt(0, 4)).toBe('0.00 / 4 拍')
+    expect(beatAt(0.25, 8)).toBe('2.00 / 8 拍')
+    expect(beatAt(0.5, 0.5)).toBe('0.25 / 0.5 拍')
   })
 
   test('ゆっくりなら一周の秒数、速ければ毎秒の回転数で言う', () => {
-    expect(turning(0.4)).toBe('2.50 s/rev')
-    expect(turning(55)).toBe('55.0 rev/s')
-    expect(turning(0)).toBe('0 rev/s')
+    expect(turning(0.4)).toBe('2.50 秒/回')
+    expect(turning(55)).toBe('55.0 回/秒')
+    expect(turning(0)).toBe('止')
   })
 
+  const world = fixtureWorld()
+  const runtime: Runtime = { time: 0, beat: 0, playing: false, vessels: new Map(), embers: [], streams: new Map(), level: 0 }
+  const lens = createLens({ ...HOME, target: [0, 1, 0] }, 1600, 1000)
+  const say = (hit: Hit, h: Held = held()): string => figuresAt(hit, h, world, runtime, lens)
+
   test('触っている所の値は、鳴らす側が使う値と同じ', () => {
-    const world = fixtureWorld()
-    const runtime: Runtime = { time: 0, beat: 0, playing: false, vessels: new Map(), embers: [], streams: new Map(), level: 0 }
-    const lens = createLens({ ...HOME, target: [0, 1, 0] }, 1600, 1000)
-    const say = (hit: Hit, h: Held = held()): string => figuresAt(hit, h, world, runtime, lens)
-    expect(say(wall({ u: 0.25 }), held({ element: 'earth' }))).toMatch(/^[A-G]♯?\d  \d+\.\d Hz  3\.00\/8$/)
-    expect(say({ kind: 'link', id: 1, t: 0.4 })).toBe('8 beats  100 %')
-    expect(say({ kind: 'ground', x: 1, z: 2 }, held({ element: 'wind' }))).toBe('96 BPM')
+    expect(say(wall({ u: 0.25 }), held({ element: 'earth' }))).toMatch(/^[A-G]♯?\d(?:[+−]\d+)?  \d+\.\d Hz  2\.00 \/ 8 拍$/)
+    expect(say({ kind: 'link', id: 1, t: 0.4 })).toBe('8 拍  100 %')
+    expect(say({ kind: 'ground', x: 1, z: 2 }, held({ element: 'wind' }))).toBe('♩ 96')
     expect(say({ kind: 'comb', id: 3, v: 0.5 })).toContain('律')
+  })
+
+  test('器の札にもう書いてある値は、指先で繰り返さない', () => {
+    expect(say(wall({ zone: 'mouth', v: 1 }))).toBe('')
+    expect(say(wall({}), held({ element: 'fire' }))).toBe('')
   })
 })

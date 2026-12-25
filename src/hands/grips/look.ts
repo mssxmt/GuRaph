@@ -56,7 +56,7 @@ export function resting(bench: Bench, x: number, z: number, finger: Finger, inne
   return {
     get shown() {
       if (chargeOf(seconds) === 0) return inner.shown
-      return { ...inner.shown, ...shown, figures: `scan ${chargeOf(seconds).toFixed(2)}` }
+      return { ...inner.shown, ...shown, figures: chargeOf(seconds).toFixed(2) }
     },
     vessel: null,
     step(f, dt) {

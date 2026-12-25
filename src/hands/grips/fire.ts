@@ -46,7 +46,7 @@ export function flaming(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       }
       workshop.heat(id, clamp(heat - dy / 280, 0, 1))
       shown.words = wordsFor('heat')
-      shown.figures = `heat ${stance.vessel.heat.toFixed(2)}`
+      shown.figures = `熱 ${stance.vessel.heat.toFixed(2)}`
     },
     end(f) {
       if (heating) bench.did('heat')
@@ -115,7 +115,7 @@ export function tracing(bench: Bench, from: number, finger: Finger, commit = ope
     shown.draft = { kind: 'fire', from, to: [tip[0]!, 0, tip[1]!], target, path }
     shown.over = target === null ? null : { vessel: target, zone: 'foot' }
     shown.words = target === from ? '火の道　自分に戻る' : '火の道'
-    shown.figures = `${beatsAlong(target === null ? path.slice(2) : path)} beats`
+    shown.figures = `${beatsAlong(target === null ? path.slice(2) : path)} 拍`
   }
   look(finger)
   return {
@@ -159,14 +159,14 @@ export function dimming(bench: Bench, finger: Finger): Grip {
       motion.add(f.x, f.y, f.t)
       commit ??= openStep(workshop)
       workshop.setDusk(clamp(start + (f.y - finger.y) / 380, 0, 1))
-      shown.figures = `dusk ${(workshop.world.dusk ?? 0).toFixed(2)}`
+      shown.figures = `暗 ${(workshop.world.dusk ?? 0).toFixed(2)}`
     },
     end(f) {
       if (commit) bench.did('dusk')
       else if (isTap(motion, f.t) && workshop.world.dusk !== null) {
         workshop.setDusk(null)
         shown.words = '明るさは火にまかせる'
-        shown.figures = 'dusk auto'
+        shown.figures = null
       }
       commit?.()
     },

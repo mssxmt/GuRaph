@@ -1,7 +1,7 @@
 import { TAU, clamp, turnDelta } from '../../core/math.ts'
 import { type Bench, type Finger, type Grip, SLOP, type Shown, contactOf, openStep, touching } from '../grip.ts'
 import { wordsFor } from '../hints.ts'
-import { tidy, turning } from '../measure.ts'
+import { signed, tidy, turning } from '../measure.ts'
 import { createMotion, isTap } from '../motion.ts'
 import { radiusOf } from '../stance.ts'
 import { linking } from './edges.ts'
@@ -80,7 +80,7 @@ export function spinning(bench: Bench, id: number, finger: Finger, onWheel: bool
       const [rx, , rz] = bench.lens.right
       bodies.pull(id, rx * vx * 0.00012, rz * vx * 0.00012)
       shown.contact = contactOf(stance, at, 0.11, 'wind', f)
-      shown.figures = `${turned >= 0 ? '+' : '−'}${Math.abs(turned * stance.vessel.beats).toFixed(2)} beat`
+      shown.figures = `${signed(turned * stance.vessel.beats, 2)} 拍`
     },
     end(f) {
       const vessel = workshop.vessel(id)

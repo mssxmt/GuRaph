@@ -40,7 +40,7 @@ export function smoothing(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       }
       y = f.y
       sound.touch(id, stance.vessel.body, at.v, 0.12 * f.pressure)
-      shown.figures = `wet ${stance.vessel.wet.toFixed(2)}`
+      shown.figures = `濡 ${stance.vessel.wet.toFixed(2)}`
     },
     end() {
       sound.release(id)
@@ -67,7 +67,7 @@ export function wetting(bench: Bench, finger: Finger): Grip {
     step(f) {
       commit ??= openStep(workshop)
       workshop.setSpace(clamp(space + (f.x - finger.x - (f.y - finger.y)) / 620, 0, 1))
-      shown.figures = `space ${workshop.world.space.toFixed(2)}`
+      shown.figures = `響 ${workshop.world.space.toFixed(2)}`
     },
     end() {
       if (commit) bench.did('space')

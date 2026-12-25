@@ -1,4 +1,3 @@
-import type { Vessel, World } from '../../core/contract.ts'
 import { TAU, clamp, ease, lerp, smoothstep, turnDelta } from '../../core/math.ts'
 import { type Teeth, nearestTooth, teethOf } from '../../core/pitch.ts'
 import { snapU, snapV } from '../../core/snap.ts'
@@ -7,7 +6,7 @@ import {
   touching, undercoat,
 } from '../grip.ts'
 import { layingDeed, wordsFor } from '../hints.ts'
-import { beatAt, hertz, noteOf, pitchAt, tidy } from '../measure.ts'
+import { tidy } from '../measure.ts'
 import { createMotion } from '../motion.ts'
 import type { WallPoint } from '../pick.ts'
 import { radiusOf } from '../stance.ts'
@@ -35,11 +34,6 @@ export function chordOffsets(teeth: Teeth, v: number): number[] {
     if (best > 0) picks.add(best)
   }
   return [...picks].map((i) => teeth.v[i]! - teeth.v[root]!)
-}
-
-const figuresOf = (vessel: Vessel, world: World, u: number, v: number): string => {
-  const hz = pitchAt(vessel, world, v)
-  return `${noteOf(hz)}  ${hertz(hz)}  ${beatAt(u, vessel.beats)}`
 }
 
 /** Pixels beyond the silhouette, as world units, from which on the wall gives way. */
@@ -105,7 +99,6 @@ export function laying(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       pen = ease(pen, f.alt ? at.v : snapV(stance.vessel, workshop.world, at.v), 30, dt)
       if (Math.abs(pen - before) < 1e-5) pen = before
       shown.contact = { ...contactOf(stance, at, brush(bench.lens, stance, at.depth, PEN_PX, 0.012), 'earth', f), v: pen }
-      shown.figures = figuresOf(stance.vessel, workshop.world, start + head, pen)
       shown.words = wordsFor(layingDeed(mark))
 
       if (at.over > 10) {
@@ -197,7 +190,7 @@ export function rolling(bench: Bench, hit: VesselHit, finger: Finger): Grip {
     pulses = n
     workshop.rope(id, clay, v, { pulses, steps, rotate, accent: 0.35 }, { amount: amountOf(f) })
     sound.touch(id, clay, v, f.pressure)
-    shown.figures = `E(${pulses},${steps})  ${noteOf(pitchAt(vessel, workshop.world, v))}`
+    shown.figures = `E(${pulses},${steps})`
   }
   roll(first, finger)
   return {
@@ -245,7 +238,7 @@ export function chattering(bench: Bench, hit: VesselHit, finger: Finger): Grip {
     if (drawn) takeBack()
     drawn = key
     workshop.chatter(id, clay, { u: back ? start - length : start, v }, { count, length, ratio, climb }, { amount: amountOf(f) })
-    shown.figures = `${count} hits  ${tidy(length * vessel.beats)} beat  ×${ratio.toFixed(2)}`
+    shown.figures = `${count} 打  ${tidy(length * vessel.beats)} 拍  ×${ratio.toFixed(2)}`
   }
   cut(clamp(0.5 / vessel.beats, 0.03, 0.5), 0, false, finger)
   sound.touch(id, clay, v, finger.pressure)

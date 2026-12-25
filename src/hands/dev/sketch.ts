@@ -5,7 +5,7 @@ import { angleOf, wheelRadius } from '../../core/geometry.ts'
 import { TAU, type Vec3, lerp } from '../../core/math.ts'
 import { teethOf } from '../../core/pitch.ts'
 import { type Lens, createLens } from '../lens.ts'
-import { type Stance, combPoint, linkCurve, mouthOf, stanceOf, wallOf } from '../stance.ts'
+import { type Stance, combPoint, linkCurve, mouthOf, radiusOf, stanceOf, wallOf } from '../stance.ts'
 
 const CELL_COLS = 256
 const CELL_ROWS = 64
@@ -114,7 +114,7 @@ export function createSketch(canvas: HTMLCanvasElement, workshop: Workshop): Vie
     c.globalAlpha = 1
     const day = CLAY_SPECS[v.body]!.glaze.map((g) => lerp(0.86, g, 0.16))
     c.fillStyle = srgb(day.map((g, i) => lerp(g, 0.02 + 0.05 * glow * CLAY_SPECS[v.body]!.light[i]!, frame.dusk)))
-    line(lens, circle(s.x, s.y, s.z, s.swell * v.profile[0]!), true)
+    line(lens, circle(s.x, s.y, s.z, radiusOf(s, 0)), true)
     c.fill()
     line(lens, [...left, ...right.reverse()], true)
     c.fill()
@@ -244,18 +244,6 @@ export function createSketch(canvas: HTMLCanvasElement, workshop: Workshop): Vie
         line(lens, [...side(-1), ...side(1).reverse()], true)
         c.fill()
       }
-      for (const t of frame.contacts) {
-        const s = byId.get(t.vessel)
-        if (!s) continue
-        const p = lens.spot(wallOf(s, t.angle, t.v))
-        c.strokeStyle = '#e4007f'
-        c.globalAlpha = 0.9
-        c.lineWidth = 1
-        c.beginPath()
-        c.arc(p.x, p.y, Math.max(2, lens.scale(p.depth) * t.radius), 0, TAU)
-        c.stroke()
-      }
-
       for (const t of frame.tiles) {
         c.globalAlpha = t.alpha
         c.fillStyle = frame.dusk > 0.45 ? `rgb(24 28 34 / .86)` : `rgb(250 252 253 / .9)`

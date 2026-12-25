@@ -1,6 +1,7 @@
 import { type App, createApp } from './app/app.ts'
 import { createSoundHost } from './audio/host.ts'
 import { createSketch } from './hands/dev/sketch.ts'
+import { createTrace } from './trace/trace.ts'
 
 declare global {
   interface Window {
@@ -17,5 +18,5 @@ window.guraph = await createApp({
   words: part('words'),
   createSoundHost,
   createView: createSketch,
-  createTrace: () => ({ density: 1, draw() {} }),
+  createTrace,
 })

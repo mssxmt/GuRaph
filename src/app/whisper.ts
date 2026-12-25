@@ -1,8 +1,14 @@
 import type { Whisper } from '../hands/hands.ts'
 
 export interface WhisperLine {
+  draw(whisper: Whisper, width: number, height: number, around: Around): void
+}
+
+export interface Around {
   /** Figures can be switched off, words stay. */
-  draw(whisper: Whisper, width: number, height: number, figures: boolean): void
+  figures: boolean
+  /** Pixels around the finger that are already drawn on; 0 when it only points. */
+  ring: number
 }
 
 const SVG = 'http://www.w3.org/2000/svg'
@@ -28,30 +34,31 @@ export function createWhisper(root: HTMLElement): WhisperLine {
   line.append(leader, text)
   root.append(line)
 
-  let shown = { words: '', figures: '', left: false, below: false }
+  let shown = ''
   let wide = 0
   return {
-    draw(w, width, height, withFigures) {
+    draw(w, width, height, { figures: withFigures, ring }) {
       line.style.opacity = w.alpha < 0.01 ? '0' : w.alpha.toFixed(3)
       if (w.alpha < 0.01) return
       const digits = withFigures ? w.figures : ''
-      const changed = w.words !== shown.words || digits !== shown.figures
-      if (changed) {
+      if (words.textContent !== w.words || figures.textContent !== digits) {
         words.textContent = w.words
         figures.textContent = digits
         wide = Math.ceil(text.getBoundingClientRect().width)
       }
-      const left = w.x + LEAN + REST + wide + 24 > width
-      const below = w.y < 70 && w.y < height / 2
-      if (changed || left !== shown.left || below !== shown.below) {
-        const sx = left ? -1 : 1
-        const sy = below ? 1 : -1
-        path.setAttribute('d', `M${8 * sx} ${8 * sy}L${LEAN * sx} ${LEAN * 1.15 * sy}H${(LEAN + REST + wide) * sx}`)
-        text.style.transform = `translate(${left ? -(LEAN + REST + wide) : LEAN + REST}px, ${below ? LEAN * 1.15 : -LEAN * 1.15}px)`
-        text.classList.toggle('below', below)
+      // Above the finger the measuring layer writes its own figures as soon as clay is touched.
+      const below = ring > 0 ? w.y < height - 90 : w.y < 70
+      const start = Math.max(8, ring * 0.72 + 2)
+      const out = start + LEAN - 8
+      const left = w.x + out + REST + wide + 24 > width || (ring > 0 && !below)
+      const sx = left ? -1 : 1
+      const sy = below ? 1 : -1
+      const drawn = `M${start * sx} ${start * sy}L${out * sx} ${(out + 2) * sy}H${(out + REST + wide) * sx}`
+      if (drawn !== shown) {
+        path.setAttribute('d', (shown = drawn))
+        text.style.transform = `translate(${left ? -(out + REST + wide) : out + REST}px, ${(out + 2) * sy}px)`
         text.classList.toggle('left', left)
       }
-      shown = { words: w.words, figures: digits, left, below }
       line.style.transform = `translate3d(${w.x.toFixed(1)}px, ${w.y.toFixed(1)}px, 0)`
     },
   }
