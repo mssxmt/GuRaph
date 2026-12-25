@@ -112,8 +112,11 @@ export function createBodies(): Bodies {
       return b !== undefined && b.mode !== 'standing'
     },
     forget(id) {
+      const landed = bodies.get(id)?.landed
       bodies.delete(id)
       poses.delete(id)
+      // Whoever threw it is still waiting to finish the stroke.
+      landed?.(0)
     },
     step(dt) {
       for (const [id, b] of bodies) {

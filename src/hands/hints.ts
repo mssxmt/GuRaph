@@ -55,6 +55,10 @@ const WORDS: Readonly<Record<Deed, string>> = {
 }
 export const PUT_OUT = '火を消す'
 export const wordsFor = (deed: Deed): string => WORDS[deed]
+const DEED_BY_WORDS = new Map(Object.entries(WORDS).map(([deed, words]) => [words, deed as Deed]))
+DEED_BY_WORDS.set(PUT_OUT, 'kindle')
+/** Null for words that report something instead of teaching it. */
+export const deedOf = (words: string): Deed | null => DEED_BY_WORDS.get(words) ?? null
 
 /** What the wind shakes, by where it arrives. */
 export const WIND_MOVES: Readonly<Record<Zone, string>> = { mouth: '熱が揺れる', rim: '捻りが揺れる', body: '胴が揺れる', foot: '速さが揺れる' }
