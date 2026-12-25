@@ -1,4 +1,4 @@
-import { UNITS_PER_BEAT } from '../../core/geometry.ts'
+import { type Ray, UNITS_PER_BEAT } from '../../core/geometry.ts'
 import { TAU, clamp } from '../../core/math.ts'
 import { fitPath } from '../../core/workshop.ts'
 import {
@@ -7,7 +7,7 @@ import {
 import { PUT_OUT, wordsFor } from '../hints.ts'
 import { burning, tidy } from '../measure.ts'
 import { createMotion, isTap } from '../motion.ts'
-import type { Hit } from '../pick.ts'
+import { type Hit, lowest, trackWall } from '../pick.ts'
 import { targetUnder } from './edges.ts'
 
 export function toggleFire(bench: Bench, id: number): void {
@@ -44,7 +44,7 @@ export function flaming(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       const led = Math.abs(dx) > Math.abs(dy) && at.over > 24
       if (!heating || led) {
         workshop.heat(id, heat)
-        return tracing(bench, id, finger, commit)
+        return tracing(bench, hit, finger, commit)
       }
       workshop.heat(id, clamp(heat - dy / 280, 0, 1))
       shown.words = wordsFor('heat')
@@ -104,7 +104,8 @@ export function stoking(bench: Bench, hit: Extract<Hit, { kind: 'wheel' }>, fing
   }
 }
 
-const STRIDE = 0.07
+/** Between two points of a trail that is being drawn. */
+const STRIDE_PX = 4
 
 /** Evenly spaced and without the trembling of the hand, but still the way that was walked. */
 export function smoothPath(points: readonly (readonly [number, number])[], spacing = 0.14): number[] {
@@ -136,30 +137,67 @@ const beatsAlong = (path: readonly number[]): number => {
   return Math.max(1, Math.round(sum / UNITS_PER_BEAT))
 }
 
-/** Fire led over the floor. The way it takes is the groove, and its length is the wait. */
-export function tracing(bench: Bench, from: number, finger: Finger, commit = openStep(bench.workshop)): Grip {
+type Flat = readonly [x: number, z: number]
+/** A finger that points at the horizon means nothing that far away. */
+const FAR = 40
+
+/**
+ * Where a flame is over the floor that is carried along this ray, never higher than `most`: as close as it gets to the way
+ * from a to b. The floor under the finger was what counted before. Behind a vessel that is far away, and fire led straight
+ * from one mouth to the next took twenty metres.
+ */
+function shadow({ origin: [x, y, z], dir: [dx, dy, dz] }: Ray, most: number, a: Flat, b: Flat): Flat | null {
+  const flat = Math.hypot(dx, dz)
+  const reach = FAR / Math.max(1e-6, flat)
+  const [low, high] = [-y / dy, (most - y) / dy]
+  const [from, to] = dy < 0 ? [Math.max(0, high), Math.min(reach, low)] : [0, y > most ? -1 : Math.min(reach, dy > 0 ? high : reach)]
+  if (from > to) return null
+  const [ex, ez] = [b[0] - a[0], b[1] - a[1]]
+  const long = ex * ex + ez * ez
+  const off = (t: number): number => {
+    const [px, pz] = [x + dx * t - a[0], z + dz * t - a[1]]
+    const along = long > 0 ? clamp((px * ex + pz * ez) / long, 0, 1) : 0
+    return Math.hypot(px - ex * along, pz - ez * along)
+  }
+  const t = lowest(off, from, to)
+  return [x + dx * t, z + dz * t]
+}
+
+/** Fire led from vessel to vessel. The way it takes is the groove, and its length is the wait. */
+export function tracing(bench: Bench, { id: from, point: [, lifted] }: VesselHit, finger: Finger, commit = openStep(bench.workshop)): Grip {
   const { workshop } = bench
   const source = workshop.vessel(from)!
   const home = footprintOf(source).radius
-  const points: [number, number][] = []
+  const start: Flat = [source.x, source.z]
+  const rays: Ray[] = []
+  let last: Finger | null = null
   const shown: Partial<Shown> = { words: '火の道' }
   let target: number | null = null
   let strayed = 0
+  let drawn: number[] = []
   const look = (f: Finger): void => {
-    const floor = bench.lens.floor(f.x, f.y)
-    if (floor && Math.hypot(floor[0] - bench.lens.eye[0], floor[1] - bench.lens.eye[2]) < 40) {
-      const last = points[points.length - 1]
-      if (!last || Math.hypot(floor[0] - last[0], floor[1] - last[1]) >= STRIDE) points.push([floor[0], floor[1]])
-      strayed = Math.max(strayed, Math.hypot(floor[0] - source.x, floor[1] - source.z))
+    // Asked for anew each time: the eye may still be on its way.
+    const { lens } = bench
+    const ray = lens.ray(f.x, f.y)
+    if (!last || Math.hypot(f.x - last.x, f.y - last.y) >= STRIDE_PX) {
+      rays.push(ray)
+      last = f
     }
-    const hit = targetUnder(bench, f, from)
-    const back = floor !== null && strayed > home + 0.7 && Math.hypot(floor[0] - source.x, floor[1] - source.z) < home
-    target = hit?.id ?? (back ? from : null)
+    const tip = shadow(ray, lifted, start, start)
+    const away = tip ? Math.hypot(tip[0] - source.x, tip[1] - source.z) : 0
+    strayed = Math.max(strayed, away)
+    const under = targetUnder(bench, f, from)
+    const back = tip !== null && strayed > home + 0.7 && away < home
+    target = under?.id ?? (back ? from : null)
     const end = target === null ? null : workshop.vessel(target)
-    const drawn = smoothPath(points)
+    const stance = under && under.zone !== 'foot' ? bench.stance(under.id) : null
+    const most = Math.max(lifted, stance ? stance.y + stance.height * trackWall(lens, stance, f.x, f.y).v : 0)
+    const goal: Flat = end ? [end.x, end.z] : start
+    const points = [...rays, ray].map((r) => shadow(r, most, start, goal)).filter((p) => p !== null)
+    drawn = smoothPath(points)
     const path = end && target !== from ? fitPath(source, end, drawn) : [source.x, source.z, ...outside(drawn, source, home)]
-    const tip = path.length >= 2 ? path.slice(-2) : [source.x, source.z]
-    shown.draft = { kind: 'fire', from, to: [tip[0]!, 0, tip[1]!], target, path }
+    const [x, z] = path.slice(-2) as [number, number]
+    shown.draft = { kind: 'fire', from, to: [x, 0, z], target, path }
     shown.over = target === null ? null : { vessel: target, zone: 'foot' }
     shown.words = target === from ? '火の道　自分に戻る' : '火の道'
     shown.figures = `${beatsAlong(target === null ? path.slice(2) : path)} 拍`
@@ -172,7 +210,7 @@ export function tracing(bench: Bench, from: number, finger: Finger, commit = ope
     end(f) {
       look(f)
       if (target !== null) {
-        const link = workshop.trail(from, target, target === from ? undefined : smoothPath(points))
+        const link = workshop.trail(from, target, target === from ? undefined : drawn)
         if (link) {
           bench.did('trail')
           // Left burning, the other vessel would drown out the one thing a trail is for: waiting until the fire arrives.

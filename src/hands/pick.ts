@@ -174,7 +174,7 @@ function bisect(f: (t: number) => number, lo: number, hi: number): number {
   return (lo + hi) / 2
 }
 
-function lowest(f: (t: number) => number, lo: number, hi: number): number {
+export function lowest(f: (t: number) => number, lo: number, hi: number): number {
   for (let i = 0; i < 24; i++) {
     const p = lo + (hi - lo) / 3
     const q = hi - (hi - lo) / 3
