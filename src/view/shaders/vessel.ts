@@ -454,7 +454,9 @@ void main() {
     vec3 room = vec3(0);
     if (uPlain == 0 && bent > .003) {
       vec2 at = gl_FragCoord.xy * uSize.zw;
-      room = vec3(unsquash(textureLod(uBehind, at + bend * .93, 0.).rgb).r, unsquash(textureLod(uBehind, at + bend, 0.).rgb).g, unsquash(textureLod(uBehind, at + bend * 1.07, 0.).rgb).b);
+      // The colours part by a few pixels at most: a lens this strong would tear a line up close into three bare ones.
+      float split = min(.07, .0011 * uSize.y / max(length(bend * uSize.xy), 1e-3));
+      room = vec3(unsquash(textureLod(uBehind, at + bend * (1. - split), 0.).rgb).r, unsquash(textureLod(uBehind, at + bend, 0.).rgb).g, unsquash(textureLod(uBehind, at + bend * (1. + split), 0.).rgb).b);
     }
     if (bodyId == 0) {
       // Where the line of sight stays inside the wall it runs a long way through glass, along light that is caught in there.

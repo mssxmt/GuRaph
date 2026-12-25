@@ -128,12 +128,14 @@ vec4 veil(vec3 d) {
 }
 
 // Air that glows by itself at night, seen edge on where the disc ends: one thread of green, and under it a breath of blue.
+// It is measured in pixels. Of a fixed height it became a broad painted stripe as soon as the camera came close to one vessel.
 vec3 airglow(vec3 p, float t) {
-  float fine = uMisc.x * t, h = max(p.y, 0.);
+  float fine = uMisc.x * t * uSize.y / 1440., h = max(p.y, 0.) / fine;
+  if (h > 40.) return vec3(0);
   float along = texture(uGas, vec3(normalize(p.xz + 1e-5) * .21, TIME * .0013)).r;
   // sharp above, where the air ends, and soft below
-  float wide = max(h > .15 ? .016 : .045, fine * .8), line = exp(-sq((h - .15) / wide));
-  vec3 c = vec3(.14, .95, .74) * line * .60 + vec3(.05, .26, 1.) * exp(-h / .11) * .22;
+  float line = exp(-sq((h - 8.) / max(h > 8. ? 1.5 : 3.2, 1440. / uSize.y * .8)));
+  vec3 c = vec3(.20, .92, .76) * line * .42 + vec3(.07, .27, .80) * exp(-h / 6.) * .17;
   return c * exp((9. - t) * .15) * (.40 + 1.1 * smoothstep(.30, .72, along)) * smoothstep(.80, .96, uMood.w);
 }
 
@@ -149,7 +151,7 @@ vec3 heavens(vec3 ro, vec3 rd, float detail, float sharp) {
     vec3 thrown = projection(p, t, detail, g) * 1.15;
     thrown *= mix(hueOf(a, b), vec3(1), smoothstep(.006, .06, max3(thrown)));
     beyond += thrown * smoothstep(.05, .8, uMood.w);
-    if (p.y < 1.2) beyond += airglow(p, t);
+    beyond += airglow(p, t);
     c = mix(beyond, wall.rgb + beyond * .25, wall.a);
   }
   return c;

@@ -10,14 +10,15 @@ import { createEngravings } from './engravings.ts'
 import { type End, createWeave } from './links.ts'
 import { WHOLE, holdsAny, packLayers, splitDirty, unionDirty } from './field.ts'
 import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced } from './gl.ts'
+import { createLamps } from './lamps.ts'
 import { coreOf, outlineOf, unfolded, wallAtComb } from './layout.ts'
 import { type Grid, sweepGrid } from './mesh.ts'
 import { Needles } from './needles.ts'
 import { CORE_V, LUT_N, elevationTable } from './rays.ts'
-import { COPY_FRAG, GAS_FRAG, LAMP_FINE, LAMP_FRAG, LAMP_VERT, LAMP_WIDE, SIFT_FRAG } from './shaders/bake.ts'
+import { GAS_FRAG } from './shaders/bake.ts'
 import { GLOW_FRAG, GLOW_VERT, LINE_FRAG, LINE_VERT, POST_FRAG, POST_VERT } from './shaders/comb.ts'
 import {
-  EMBER_START, FAR, HEAD_FLOATS, HISTORY, HISTORY_RATE, LAMP_H, LAMP_LARGE, LAMP_W, NEAR, SCENE_FLOATS, TEETH_W, TOUCH_START,
+  EMBER_START, FAR, HEAD_FLOATS, HISTORY, HISTORY_RATE, NEAR, SCENE_FLOATS, TEETH_W, TOUCH_START,
 } from './shaders/common.ts'
 import { FILM_FRAG, FILM_VERT } from './shaders/film.ts'
 import { CORONA, STAR_R } from './shaders/matter.ts'
@@ -33,26 +34,12 @@ const CANVAS_SIDE = 5120
 const BLOOM_LEVELS = 6
 const GAS_SIZE = 128
 
-/** Bend and colour of each strand of white light. Three strands split into bare red, green and blue; six blend into a rainbow. */
-const SPECTRUM = [
-  [-1, 0.42, 0.0, 0.03],
-  [-0.6, 0.36, 0.1, 0.0],
-  [-0.2, 0.18, 0.33, 0.0],
-  [0.2, 0.0, 0.36, 0.12],
-  [0.6, 0.0, 0.18, 0.35],
-  [1, 0.04, 0.03, 0.5],
-] as const
-/** Enough while a hand is still moving. */
-const SPECTRUM_DRAFT = [
-  [-0.7, 0.8, 0.12, 0.02],
-  [0, 0.16, 0.7, 0.1],
-  [0.7, 0.04, 0.18, 0.88],
-] as const
-const WHITE = [[0, 1, 1, 1]] as const
 /** Bodies one can look through, and those in which lightning is seen as it is instead of by the light it throws on the wall. */
 const SEE_THROUGH = [true, false, false, false, true, true] as const
 /** Milliseconds a vessel has to be left alone before its light is worked out in full. */
 const REST_BEFORE_FULL = 160
+/** Vessels whose light is worked out anew in one frame, when a whole piece of them arrives or an AI rearranges it. */
+const DRAFTS = 2
 /** Clays that throw their light as lines and rings instead of as an image of the mark. */
 const CLEAR_CLAYS = [0, 3] as const
 
@@ -67,8 +54,8 @@ interface Slot {
   /** Clay one can see through has been put on it. */
   clear: boolean
   shape: boolean
-  /** Which pass the map of light still needs, and from when on (0: at once, there is nothing to show yet). */
-  lamp: 'done' | 'draft' | 'full'
+  /** Its map of light: not there yet, out of date, roughly right, or final; and from when on it may be worked out in full. */
+  lamp: 'none' | 'stale' | 'rough' | 'done'
   due: number
   tuning: string
   needles: Needles
@@ -119,7 +106,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     uFieldA: UNIT.fieldA, uFieldB: UNIT.fieldB, uProfile: UNIT.profile, uRays: UNIT.rays, uLamp: UNIT.lamp, uGas: UNIT.gas,
     uHistory: UNIT.history, uMirrorImage: UNIT.mirror, uDepth: UNIT.depth, uScene: UNIT.scene, uAir: UNIT.air, uImage: UNIT.image,
     uBloom: UNIT.bloom, uSource: UNIT.work, uLetters: UNIT.letters, uTeeth: UNIT.teeth, uBehind: UNIT.scene,
-    uSwell: UNIT.depth,
+    uSwell: UNIT.depth, uBend: UNIT.scene, uVeil: UNIT.scene, uShine: UNIT.image,
   }
   /** Compiles one more program and points its samplers at the fixed units. */
   const program = (name: string, vertex: string, fragment: string): Program => {
@@ -134,9 +121,6 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     swell: program('swell', SCREEN_VERT, SWELL_FRAG),
     ground: program('ground', SCREEN_VERT, GROUND_FRAG),
     sky: program('sky', SCREEN_VERT, `#define MIRROR\n${GROUND_FRAG}`),
-    lamp: program('lamp', LAMP_VERT, LAMP_FRAG),
-    sift: program('sift', SCREEN_VERT, SIFT_FRAG),
-    copy: program('copy', SCREEN_VERT, COPY_FRAG),
     gas: program('gas', SCREEN_VERT, GAS_FRAG),
     post: program('post', POST_VERT, POST_FRAG),
     line: program('line', LINE_VERT, LINE_FRAG),
@@ -219,11 +203,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   }
   const hill = sheetOf(MOUND_SHEET)
   const weave = createWeave(gl, program, sheetOf, UNIT.work)
-  const half = ([around, up]: readonly [number, number]): [number, number] => [around / 2, up / 2]
-  const sheets = {
-    full: { fine: sheetOf(LAMP_FINE), wide: sheetOf(LAMP_WIDE), spectrum: SPECTRUM },
-    draft: { fine: sheetOf(half(LAMP_FINE)), wide: sheetOf(half(LAMP_WIDE)), spectrum: SPECTRUM_DRAFT },
-  }
+  const lamps = createLamps(gl, program, sheetOf, { lamp: UNIT.lamp, work: UNIT.work, bend: UNIT.scene, shine: UNIT.image }, timer)
 
   const SIDES = 20
   const posts = new Batch(gl, 9, 1400)
@@ -264,32 +244,6 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, null, 0, 0)
   bind(UNIT.gas, gl.TEXTURE_3D, gas)
   gl.generateMipmap(gl.TEXTURE_3D)
-
-  /** Lamp maps of all vessels, and the sheet one is drawn on before it is filed. Reallocated when the crowd outgrows it. */
-  let lamps: { texture: WebGLTexture; layers: number; width: number; height: number; levels: number; rough: Target; sheet: Target } | null = null
-  function lampsFor(layers: number): NonNullable<typeof lamps> {
-    if (lamps && layers <= lamps.layers) return lamps
-    if (lamps) {
-      gl.deleteTexture(lamps.texture)
-      lamps.rough.dispose()
-      lamps.sheet.dispose()
-    }
-    const k = layers <= LAMP_LARGE ? 1 : 2
-    const size = { width: LAMP_W / k, height: LAMP_H / k }
-    const levels = Math.log2(size.width) + 1
-    gl.activeTexture(gl.TEXTURE0 + UNIT.lamp)
-    const count = layers <= LAMP_LARGE ? LAMP_LARGE : MAX_VESSELS
-    const texture = createTexture(gl, {
-      ...size, target: gl.TEXTURE_2D_ARRAY, depth: count, levels, format: gl.R11F_G11F_B10F, wrapS: gl.REPEAT, mip: gl.LINEAR_MIPMAP_LINEAR,
-    })
-    gl.activeTexture(gl.TEXTURE0 + UNIT.work)
-    // Folds are thinner than a texel; without multisampling they break up into dots.
-    const rough = createTarget(gl, { ...size, format: gl.R11F_G11F_B10F, samples: 4 })
-    const sheet = createTarget(gl, { ...size, format: gl.R11F_G11F_B10F, levels })
-    lamps = { texture, layers: count, ...size, levels, rough, sheet }
-    for (const s of slots.values()) { s.lamp = 'full'; s.due = 0 }
-    return lamps
-  }
 
   gl.activeTexture(gl.TEXTURE0 + UNIT.work)
   const swell = createTarget(gl, { width: SWELL_SIZE, height: SWELL_SIZE, format: gl.RGBA16F })
@@ -351,7 +305,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     const layer = free.shift()
     if (layer === undefined) return null
     const slot: Slot = {
-      layer, field: WHOLE, clear: false, shape: true, lamp: 'full', due: 0, tuning: '', needles: new Needles(teethOf(vessel, workshop.world)),
+      layer, field: WHOLE, clear: false, shape: true, lamp: 'none', due: 0, tuning: '', needles: new Needles(teethOf(vessel, workshop.world)),
       born: clock + 0.09 * births++, presence: 0, outline: new Float32Array(PROFILE_N), stood: [0, 0, 0, 0],
     }
     slots.set(vessel.id, slot)
@@ -368,7 +322,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     if (change.kind === 'reset') {
       const alive = new Set(workshop.world.vessels.map((v) => v.id))
       for (const id of [...slots.keys()]) if (!alive.has(id)) drop(id)
-      for (const s of slots.values()) { s.field = WHOLE; s.shape = true; s.lamp = 'full'; s.due = 0 }
+      for (const s of slots.values()) { s.field = WHOLE; s.shape = true }
     } else if (change.kind === 'vessel-removed') drop(change.id)
     else if (change.kind === 'vessel') {
       const s = slots.get(change.id)
@@ -428,77 +382,6 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     }
   }
 
-  function bakeLamp(index: number, slot: Slot, quality: 'draft' | 'full'): void {
-    const { fine: fineSheet, wide: wideSheet, spectrum } = sheets[quality]
-    const { texture, width: w, height: h, levels, rough, sheet: smooth } = lamps!
-    gl.disable(gl.DEPTH_TEST)
-    gl.disable(gl.CULL_FACE)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, rough.framebuffer)
-    gl.viewport(0, 0, w, h)
-    gl.clearColor(0, 0, 0, 1)
-    gl.clear(gl.COLOR_BUFFER_BIT)
-    gl.enable(gl.BLEND)
-    gl.blendFunc(gl.ONE, gl.ONE)
-    const p = programs.lamp
-    p.use()
-    p.i('uIndex', index)
-    p.f('uTexels', w, h)
-    // Three focal lengths: a tight one keeps every mark readable where it is, a longer one unfolds its light into
-    // wings, and the last throws faint sheets across half the sky. Real glass does all of it at once with one lens, but
-    // then nothing stays where the score says it is.
-    const draw = (
-      sheet: typeof fineSheet, soft: readonly [number, number], round: number, power: number, gain: number, bare: number, spread: number, margin: number,
-      strands: readonly (readonly number[])[],
-    ): void => {
-      gl.bindVertexArray(sheet.vao)
-      gl.uniform2i(gl.getUniformLocation(p.handle, 'uSheet'), sheet.size[0], sheet.size[1])
-      p.f('uSoft', soft[0], soft[1])
-      p.f('uBare', bare)
-      p.f('uRound', round)
-      p.f('uMargin', margin)
-      for (const [bend, r, g, b] of strands) {
-        p.f('uGain', gain * r!, gain * g!, gain * b!)
-        p.f('uPower', power * (1 + bend! * spread))
-        gl.drawElements(gl.TRIANGLES, sheet.count, gl.UNSIGNED_INT, 0)
-      }
-    }
-    const throwLight = (): void => {
-      draw(fineSheet, [3, 1], 0, 0.026, 0.6, 1, 0, 0.03, WHITE)
-      draw(fineSheet, [3.6, 1.15], 0.5, 0.066, 0.75, 0, 0.03, 0.1, SPECTRUM_DRAFT)
-      draw(wideSheet, [6, 1.9], 1, 0.3, 2.2, 0, 0.011, 0.28, spectrum)
-    }
-    const resolve = (): void => {
-      gl.disable(gl.BLEND)
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, rough.framebuffer)
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, smooth.framebuffer)
-      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
-      bind(UNIT.work, gl.TEXTURE_2D, smooth.color)
-      gl.generateMipmap(gl.TEXTURE_2D)
-    }
-    if (slot.clear) {
-      p.f('uClear', 1)
-      throwLight()
-      resolve()
-      gl.bindFramebuffer(gl.FRAMEBUFFER, rough.framebuffer)
-      programs.sift.use()
-      fullscreen()
-      gl.enable(gl.BLEND)
-      p.use()
-    }
-    p.f('uClear', 0)
-    throwLight()
-    resolve()
-    gl.bindFramebuffer(gl.FRAMEBUFFER, bakeTarget)
-    programs.copy.use()
-    for (let level = 0; level < levels; level++) {
-      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, texture, level, slot.layer)
-      gl.viewport(0, 0, Math.max(1, w >> level), Math.max(1, h >> level))
-      programs.copy.f('uLevel', level)
-      fullscreen()
-    }
-    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, null, 0, 0)
-  }
-
   // ---- the block of constants every shader reads ----------------------------------------------------------------------
   const scene = new Float32Array(SCENE_FLOATS)
   const mirrored = new Float32Array(SCENE_FLOATS)
@@ -525,9 +408,27 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   }
 
   function touch(slot: Slot): void {
-    if (slot.lamp === 'full' && slot.due === 0) return
-    slot.lamp = 'draft'
+    if (slot.lamp === 'none') return
+    slot.lamp = 'stale'
     slot.due = performance.now() + REST_BEFORE_FULL
+  }
+
+  function throwLight(actors: readonly Actor[]): void {
+    if (lamps.reserve(Math.max(1, ...actors.map((a) => a.slot.layer + 1)))) for (const s of slots.values()) s.lamp = 'none'
+    let drafts = 0
+    actors.forEach(({ slot }, i) => {
+      if (slot.lamp !== 'none' && slot.lamp !== 'stale') return
+      // One that has stood there for a while and has nothing to show cannot wait: its light would blink.
+      if (drafts >= DRAFTS && (slot.lamp === 'stale' || slot.presence < 0.2)) return
+      lamps.draft(i, slot.layer, slot.clear)
+      slot.lamp = 'rough'
+      drafts++
+    })
+    if (drafts) return
+    const now = performance.now()
+    const i = actors.findIndex(({ slot }) => slot.lamp === 'rough' && now >= slot.due && slot.stood[3] === 1)
+    const slot = actors[i]?.slot
+    if (slot && lamps.refine(i, slot.layer, slot.clear)) slot.lamp = 'done'
   }
 
   function gather(frame: FrameState): Actor[] {
@@ -606,7 +507,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
         scene[o] = a; scene[o + 1] = b; scene[o + 2] = c; scene[o + 3] = d
       }
       put(0, at.x, at.z, at.height, at.twist)
-      put(1, frac(at.phase), run?.rate ?? 0, glow, heat)
+      put(1, frac(at.phase), run?.rate ?? 0, slot.lamp === 'none' ? 0 : glow, heat)
       put(2, wheelRadius(vessel.beats), vessel.beats, vessel.wet, run?.level ?? 0)
       put(3, vessel.body, slot.layer, at.y, at.y + CORE_V * at.height)
       put(4, at.bendX, at.bendZ, 0, slot.stood[3] === 1 ? at.girth : Math.max(...slot.outline))
@@ -776,20 +677,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     for (const batch of [posts, lines, glows]) batch.upload(gl)
     describe(frame, actors)
 
-    timer.begin('lamps')
-    lampsFor(Math.max(1, ...actors.map((a) => a.slot.layer + 1)))
-    const now = performance.now()
-    let refined = false
-    actors.forEach(({ slot }, i) => {
-      if (slot.lamp === 'draft') {
-        bakeLamp(i, slot, 'draft')
-        slot.lamp = 'full'
-      } else if (slot.lamp === 'full' && (slot.due === 0 || (now >= slot.due && !refined))) {
-        refined ||= slot.due > 0
-        bakeLamp(i, slot, 'full')
-        slot.lamp = 'done'
-      }
-    })
+    throwLight(actors)
     const fromNear = [...actors].sort((a, b) => away(a, eye) - away(b, eye))
     const clear = fromNear.filter(seeThrough).reverse()
 
