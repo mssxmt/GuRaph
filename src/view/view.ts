@@ -1,5 +1,5 @@
 import {
-  COLS, type Change, type Dirty, type FrameState, LAYERS, MAX_VESSELS, PROFILE_N, ROWS, type Vessel, type VesselRuntime, type View, type Workshop,
+  COLS, type Change, type Dirty, type FrameState, LAYERS, MAX_VESSELS, PROFILE_N, ROWS, SCAN_SPEED, type Vessel, type VesselRuntime, type View, type Workshop,
 } from '../core/contract.ts'
 import { HOVER, eyeOf, wheelRadius } from '../core/geometry.ts'
 import { TAU, type Vec3, clamp, cross, frac, lookAt, multiply, normalize, perspective, scale, smoothstep, sub } from '../core/math.ts'
@@ -18,12 +18,13 @@ import { CORE_V, LUT_N, elevationTable } from './rays.ts'
 import { GAS_FRAG } from './shaders/bake.ts'
 import { GLOW_FRAG, GLOW_VERT, LINE_FRAG, LINE_VERT, POST_FRAG, POST_VERT } from './shaders/comb.ts'
 import {
-  EMBER_START, FAR, HEAD_FLOATS, HISTORY, HISTORY_RATE, NEAR, SCENE_FLOATS, TEETH_W, TOUCH_START,
+  EMBER_START, FAR, HEAD_FLOATS, HISTORY, HISTORY_RATE, MAX_SCANS, NEAR, SCAN_START, SCENE_FLOATS, TEETH_W, TOUCH_START,
 } from './shaders/common.ts'
 import { FILM_FRAG, FILM_VERT } from './shaders/film.ts'
 import { CORONA, STAR_R } from './shaders/matter.ts'
 import { GROUND_FRAG, SCREEN_VERT, SWELL_FRAG, SWELL_SIZE } from './shaders/ground.ts'
 import { MOUND_FRAG, MOUND_SHEET, MOUND_VERT } from './shaders/mound.ts'
+import { SCAN_SHOWS } from './shaders/probe.ts'
 import { AIR_FRAG, DEVELOP_FRAG, DOWN_FRAG, FINISH_FRAG, UP_FRAG } from './shaders/post.ts'
 import { VESSEL_FRAG, VESSEL_VERT } from './shaders/vessel.ts'
 import { createTiles, heldClay } from './tiles.ts'
@@ -62,6 +63,9 @@ interface Slot {
   /** When it left the floor, on the clock of the view, and how much of it is there. */
   born: number
   presence: number
+  /** Seconds since a scan reached its foot, and how strong it was. */
+  probed: number
+  echo: number
   /** The outline last sent to the GPU, and what it was derived from. */
   outline: Float32Array
   stood: readonly [spread: number, wind: number, height: number, open: number]
@@ -301,7 +305,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     if (layer === undefined) return null
     const slot: Slot = {
       layer, field: WHOLE, clear: false, shape: true, lamp: 'none', due: 0, tuning: '', needles: new Needles(teethOf(vessel, workshop.world)),
-      born: clock + 0.09 * births++, presence: 0, outline: new Float32Array(PROFILE_N), stood: [0, 0, 0, 0],
+      born: clock + 0.09 * births++, presence: 0, probed: Infinity, echo: 0, outline: new Float32Array(PROFILE_N), stood: [0, 0, 0, 0],
     }
     slots.set(vessel.id, slot)
     return slot
@@ -426,6 +430,17 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     if (slot && lamps.refine(i, slot.layer, slot.clear)) slot.lamp = 'done'
   }
 
+  /** A wave leaves the list once it is spent, but what it has woken in a wall still has to climb and to fade. */
+  function probe(slot: Slot, vessel: Vessel, frame: FrameState): void {
+    slot.probed += frame.dt
+    for (const s of frame.scans) {
+      const since = (s.radius - Math.hypot(vessel.x - s.x, vessel.z - s.z)) / SCAN_SPEED
+      if (s.radius <= 0 || since < 0 || since > slot.probed) continue
+      if (slot.probed - since > 0.1) slot.echo = s.strength
+      slot.probed = since
+    }
+  }
+
   function gather(frame: FrameState): Actor[] {
     const actors: Actor[] = []
     births = 0
@@ -444,6 +459,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
       }
       const age = clock - slot.born
       const open = unfolded(age)
+      probe(slot, vessel, frame)
       slot.presence = smoothstep(0, 0.45, age)
       if (slot.shape || slot.stood[0] !== at.spread || slot.stood[1] !== at.wind || slot.stood[2] !== at.height || slot.stood[3] !== open) {
         uploadShape(slot, at, open)
@@ -484,7 +500,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
       row(0, eye, frame.time)
       row(1, x, touches.length)
       row(2, y, weave.burning)
-      row(3, forward, 0)
+      row(3, forward, Math.min(frame.scans.length, MAX_SCANS))
       const noon = 1 - clamp(dusk, 0, 1)
       o.set([dusk, noon ** 2.1, smoothstep(0.22, 0.95, dusk), clamp(dusk, 0, 1)], 32)
       o.set([workshop.world.space, actors.length, 1.32 + 0.35 * dusk, frame.runtime.beat], 36)
@@ -509,7 +525,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
       put(5, vessel.x, vessel.z, slot.presence, combReach(vessel))
       put(6, run?.low ?? 0, run?.mid ?? 0, run?.high ?? 0, run?.cooling ?? 0)
       put(7, eager[0]!, eager[1]!, eager[2]!, eager[3]!)
-      put(8, eager[4]!, eager[5]!, 0, 0)
+      put(8, eager[4]!, eager[5]!, Math.min(slot.probed, 99), slot.echo)
     })
     touches.forEach((t, i) => {
       const o = TOUCH_START + i * 4
@@ -519,6 +535,11 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
       scene.set([t.press, t.glow, t.age, 0], o + 2 * row)
     })
     scene.set(weave.embers, EMBER_START)
+    frame.scans.slice(0, MAX_SCANS).forEach((s, k) => {
+      // One that is still being wound up under a vessel has to show around its foot.
+      const over = s.radius > 0 ? undefined : actors.find(({ vessel }) => vessel.x === s.x && vessel.z === s.z)
+      scene.set([s.x, s.z, over ? -(over.slot.outline[0]! + 0.09) : s.radius, s.strength], SCAN_START + k * 4)
+    })
     mirrored.set(scene.subarray(HEAD_FLOATS), HEAD_FLOATS)
     gl.bindBuffer(gl.UNIFORM_BUFFER, sceneBuffer)
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, scene)
@@ -638,7 +659,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   }
 
   const away = (a: Actor, eye: Vec3): number => Math.hypot(a.at.x - eye[0], a.at.z - eye[2])
-  const seeThrough = (a: Actor): boolean => SEE_THROUGH[a.vessel.body]!
+  const seeThrough = (a: Actor): boolean => SEE_THROUGH[a.vessel.body]! || a.slot.probed < SCAN_SHOWS
 
   /** pixel: angle of one, or 0 for the reflection. */
   function drawVessels(actors: readonly Actor[], which: readonly Actor[], eye: Vec3, pixel: number): void {

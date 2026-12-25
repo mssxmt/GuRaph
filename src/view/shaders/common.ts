@@ -25,8 +25,10 @@ const VESSEL_ROWS = 9
 export const HEAD_FLOATS = 16 + 4 * 9
 export const TOUCH_START = HEAD_FLOATS + MAX_VESSELS * 4 * VESSEL_ROWS
 export const MAX_EMBERS = 8
+export const MAX_SCANS = 5
 export const EMBER_START = TOUCH_START + MAX_TOUCHES * 4 * 3
-export const SCENE_FLOATS = EMBER_START + MAX_EMBERS * 4
+export const SCAN_START = EMBER_START + MAX_EMBERS * 4
+export const SCENE_FLOATS = SCAN_START + MAX_SCANS * 4
 /** Texels of the row that knows, for every height of a wall, where the nearest tooth of its comb is. */
 export const TEETH_W = 1024
 
@@ -60,7 +62,7 @@ layout(std140) uniform Scene {
   vec4 uEye;    // xyz, seconds
   vec4 uRayX;   // camera right, scaled to the edge of the picture; number of fingers
   vec4 uRayY;   // camera up; number of fires on their way
-  vec4 uRayZ;
+  vec4 uRayZ;   // camera forward; number of scans
   vec4 uMood;   // dusk, room light, blackness of the floor, how far space has opened
   vec4 uRoom;   // wetness of the ground, vessel count, exposure, beat
   vec4 uSize;   // width, height, 1/width, 1/height
@@ -74,14 +76,16 @@ layout(std140) uniform Scene {
   vec4 V5[MAXV]; // wheel x, wheel z, presence, comb distance
   vec4 V6[MAXV]; // low, mid, high, cooling
   vec4 V7[MAXV]; // how near a hand is to the mouth, the rim, the body, the foot
-  vec4 V8[MAXV]; // to the comb, to the wheel; free
+  vec4 V8[MAXV]; // to the comb, to the wheel; seconds since a scan reached the foot, and how strong it was
   vec4 T0[MAXT]; // fingers: vessel, world angle, v, radius in world units
   vec4 T1[MAXT]; // colour of their light, kind (fingers.ts GLEAM)
   vec4 T2[MAXT]; // press, glow, seconds on the clay, free
   vec4 E0[${MAX_EMBERS}]; // fires on their way: position, strength
+  vec4 S0[${MAX_SCANS}]; // scans: x, z, radius (not above 0: still being wound up, around a foot this wide), strength
 };
 #define FINGERS int(uRayX.w)
 #define EMBERS int(uRayY.w)
+#define SCANS int(uRayZ.w)
 const vec3 EMBER_LIGHT = vec3(1., .43, .13);
 #define COUNT int(uRoom.y)
 #define TIME uEye.w

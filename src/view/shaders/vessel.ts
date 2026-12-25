@@ -1,8 +1,9 @@
 import { CLAY_SPECS } from '../../core/contract.ts'
 import { BLOCK, PART } from '../mesh.ts'
-import { COMMON, LAMPS, TEETH_W, WALLS, vec3 } from './common.ts'
+import { COMMON, LAMPS, WALLS, vec3 } from './common.ts'
 import { LEVELS, WELLS } from './ground.ts'
 import { MATTER, STAR } from './matter.ts'
+import { PROBE, PULSE } from './probe.ts'
 import { SKY } from './sky.ts'
 
 /** How stored relief becomes glass. Shared by the wall itself and by the map of light it lets through. */
@@ -183,9 +184,10 @@ ${STAR}
 ${WELLS}
 ${LEVELS}
 ${MATTER}
+${PULSE}
+${PROBE}
 uniform int uIndex;
 uniform int uPlain;
-uniform sampler2D uTeeth;
 in vec3 vP;
 in vec4 vG;
 out vec4 oColor;
@@ -373,6 +375,15 @@ void main() {
       float run = pow(.5 + .5 * cos(TAU * (turn - TIME * .22)), 24.);
       color = mix(color, color * (.25 + s) + (s * (.35 + glow * .5) + run * 1.6) * mix(.10, 1., uMood.x), V7[i].y);
       keep *= 1. - V7[i].y;
+    }
+    if (PROBED(i)) {
+      // Behind an open wall there is no clay either. The far side is drawn by the wall in front of it, and here only where one looks in over the lip.
+      float height = part == ${PART.lip} ? 1. : part == ${PART.inside} ? v : 0., ray = opened(i, height);
+      vec3 drawn = part == ${PART.lip} ? PULSE * .7 * (hair(vG.z * WALL * 1.57, pixel * 1.4) + hair((1. - vG.z) * WALL * 1.57, pixel * 1.4)) : vec3(0);
+      if (part == ${PART.inside}) drawn = drafted(i, vec2(u, v), inkAt(vec2(u, v), layer), pixel / max(abs(dot(Nw, V)), .16), passed(i, v), 0.) * .34;
+      float a = min(max3(drawn), 1.) * day;
+      color = mix(color, mix(drawn * night, vec3(.045, .085, .13) * a, day), ray) + PULSE * climbing(i, height, pixel) * .5 * night;
+      keep = mix(keep, 1. - a, ray);
     }
     color = squash(max(color, 0.));
     oColor = vec4(color, 1. - keep * (1. - max3(color)));
@@ -647,7 +658,7 @@ void main() {
   if (uPlain == 0) {
     // The teeth of the comb, ruled into the wall as hairlines. Always drawn they would turn the vessel into a gauge, so
     // they only come up where the comb reads and where a hand is.
-    vec3 tooth = texelFetch(uTeeth, ivec2(clamp(v, 0., .9999) * ${TEETH_W}., int(layer + .5)), 0).rgb;
+    vec3 tooth = toothAt(v, layer);
     float up = length(Xv), hair = max(pixel * .62, .0013);
     float rule = exp(-sq((v - tooth.r) * up / hair)) * min(1., .0022 / hair) * mix(.5, 1., tooth.g) * smoothstep(2.5, 6., tooth.b * up / pixel);
     float asked = .05 + .42 * exp(-sq((fract(turn - COMB_ANGLE + .5) - .5) / .035)) + .55 * V7[i].z * (.25 + .75 * smoothstep(.25, .9, nv));
@@ -669,6 +680,17 @@ void main() {
       color = mix(color, color * (.30 + 1.0 * s) + s * uMood.x * (.05 + .22 * glow), edge_);
     }
     color = color * ft + fl * mix(.10, 1., uMood.x);
+  }
+
+  if (PROBED(i)) {
+    float ray = opened(i, v), through_ = 0., line_ = climbing(i, v, pixel);
+    vec3 drawn = probed(i, vP, V, Nw, vec2(u, v), vec4(mix(stored * cover, GILT, s.gold), max(s.h, RELIEF_CLAY * .5 * s.gold)), pixel, through_);
+    // By night the drawing is made of light, by day of ink.
+    float a = min(max3(drawn), 1.) * day;
+    color = mix(color, mix(drawn * night, vec3(.045, .085, .13) * a, day), ray);
+    keep = mix(keep, through_ * (1. - a), ray);
+    color = mix(color, vec3(.045, .085, .13), min(line_ * .5, .9) * day) + PULSE * line_ * night;
+    keep *= 1. - min(line_, 1.);
   }
 
   color = squash(max(color, 0.));

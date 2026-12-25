@@ -1,5 +1,6 @@
 import { COMMON, HISTORY, HISTORY_RATE, LAMPS, WALLS, WAVE_SPEED, float } from './common.ts'
 import { SKIRT, TIP } from '../layout.ts'
+import { PULSE } from './probe.ts'
 import { SKY } from './sky.ts'
 
 export const SCREEN_VERT = /* glsl */ `
@@ -61,6 +62,13 @@ void main() {
     y += high;
     slope += (skirtAt(r + e) - high) / e * d / r;
   }
+  // A scan lifts the floor as it runs along under it.
+  for (int k = 0; k < SCANS; k++) {
+    vec2 d = p - S0[k].xy;
+    float r = max(length(d), 1e-3), x = (r - S0[k].z) / .15, high = .042 * S0[k].w * exp(-x * x) * smoothstep(0., .5, S0[k].z);
+    y += high;
+    slope -= 2. * x / .15 * high * d / r;
+  }
   oColor = vec4(y, slope, 1.);
 }
 `
@@ -111,6 +119,7 @@ ${LAMPS}
 ${SKY}
 ${WELLS}
 ${LEVELS}
+${PULSE}
 uniform sampler2D uMirrorImage;
 uniform sampler2D uSwell;
 in vec2 vUv;
@@ -172,6 +181,30 @@ vec3 hearth(vec3 p, vec3 n) {
     vec3 d = vec3(V0[i].x, V3[i].w, V0[i].y) - p;
     float l2 = max(dot(d, d), R * R);
     sum += ember(heat * .85) * scorch(heat) * V5[i].z * max(dot(n, d), 0.) / sqrt(l2) * R * R / l2;
+  }
+  return sum;
+}
+
+// Light of the scans: a sharp edge with a graduation behind it, and every cut it has just crossed still holds some of it.
+float probing(vec2 p, vec2 look, float pixel, float grazing, float cut) {
+  float sum = 0.;
+  for (int k = 0; k < SCANS; k++) {
+    vec2 e = p - S0[k].xy;
+    float r = max(length(e), 1e-3), turn = atan(e.x, e.y) / TAU + .5, power = S0[k].w;
+    vec2 dir = e / r;
+    float along = abs(dot(dir, look)), across = abs(dir.x * look.y - dir.y * look.x);
+    float fr = pixel * (along / grazing + across), ft = pixel * (across / grazing + along);
+    if (S0[k].z <= 0.) {
+      // being wound up: an arc closes around the finger, or around the foot of the vessel it is on
+      float R = max(.17, -S0[k].z) - .05 * power;
+      sum += scratch(r - R, .0035, fr) * (.22 + 2.4 * step(turn, power)) + scratch(r - R * .45, .002, fr) * .5 * power + scratch(r, .007, fr) * 2.;
+      continue;
+    }
+    float behind = S0[k].z - r;
+    if (behind < -.1 || behind > 5.) continue;
+    float a = turn * 72., tick = scratch((fract(a + .5) - .5) / 72. * TAU * r, .0022, ft), deep = mix(.045, .11, step(abs(fract(a / 6. + .5) - .5) * 6., .5));
+    float tail = behind > 0. ? exp(-behind / .85) : 0.;
+    sum += power * (scratch(behind, .0055, fr) * 3. + tick * step(0., behind) * step(behind, deep) * .9 * smoothstep(.25, .9, r) + tail * (cut * 1.5 + .010));
   }
   return sum;
 }
@@ -271,6 +304,10 @@ vec3 ground(vec3 ro, vec3 rd) {
   float albedo = mix(.74, .16, black);
   color += lit * (albedo * 1.35 + cut * mix(-.15, .55, black)) + streak * mix(.25, 1.25, black);
   color += hearth(P, N) * (albedo + cut * .5 * black);
+  if (SCANS > 0) {
+    float w = probing(P.xz, look, pixel, max(-rd.y, .03), cut);
+    color = mix(color, vec3(.045, .085, .13), min(w * .45, .85) * day) + PULSE * w * .55 * uMood.x;
+  }
   // the level lines of the wells never go quite dark
   color += vec3(.024, .035, .054) * cut * black * (.35 + .9 * exp(-max(d, 0.) * .42));
 
