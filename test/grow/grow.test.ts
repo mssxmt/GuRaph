@@ -60,6 +60,10 @@ describe('a piece out of nothing', () => {
   })
 })
 
+/** toEqual walks a million cells one by one, which costs more than everything else in this file. */
+const alike = (a: Float32Array, b: Float32Array): boolean =>
+  Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength))
+
 describe('writing one wall anew', () => {
   test('keeps the vessel and changes only its marks, in one step of undo', () => {
     for (let clay = 0; clay < CLAYS; clay++)
@@ -74,10 +78,10 @@ describe('writing one wall anew', () => {
         const { field, ...rest } = v
         const { field: marks, ...was } = before
         expect({ ...rest, profile: [...rest.profile] }).toEqual({ ...was, profile: [...was.profile] })
-        expect(field).not.toEqual(marks)
+        expect(alike(field, marks)).toBe(false)
         expect(field.some((x) => x > 0.1), `${CLAY_SPECS[clay]!.name} ${mood}`).toBe(true)
         shop.undo()
-        expect(v.field).toEqual(marks)
+        expect(alike(v.field, marks)).toBe(true)
       }
   })
 })

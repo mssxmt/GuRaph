@@ -20,5 +20,10 @@ export default defineConfig({
   preview: { host: '127.0.0.1', port, strictPort: true },
   worker: { format: 'es' },
   build: { target: 'es2023', chunkSizeWarningLimit: 2000 },
-  test: { include: ['test/**/*.test.ts'], exclude: ['.claude/**', 'node_modules/**'] },
+  test: {
+    include: ['test/**/*.test.ts'],
+    exclude: ['.claude/**', 'node_modules/**'],
+    // Many of these play real music to the end; on a busy machine the default five seconds fail them for being slow.
+    testTimeout: 30_000,
+  },
 })
