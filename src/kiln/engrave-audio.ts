@@ -38,18 +38,21 @@ export function engraveSound(sound: Sound, wall: Wall, note: (share: number) => 
   const mono = sound.right ? sound.left.map((l, i) => (l + sound.right![i]!) / 2) : sound.left
   const part = trim(mono, rate)
   if (!part) return null
-  const { beats, turn, cut } = fit(part, mono.length / rate, wall)
+  const tempo = wall.open ? tempoOf(onsetsOf(mono.slice(0, Math.round(LISTENING * rate)), rate), part.from, mono.length / rate) : null
+  const { beats, turn, cut } = fit(part, mono.length / rate, { ...wall, ...tempo })
   const x = mono.slice(Math.round(part.from * rate), Math.round(Math.min(part.to, part.from + turn) * rate))
   const { notes, strokes, gusts, spoken } = gesturesOf(x, rate, note)
   if (notes.length + strokes.length + gusts.length === 0) return null
 
+  // Whoever speaks keeps no time, however well the syllables may seem to fall.
+  if (tempo && spoken) return engraveSound(sound, { ...wall, open: false }, note)
   // Speech passes through every pitch there is. A room with all twelve would be faithful to it and of no use to anything else.
   const tuning = (wall.open && !spoken && tuningOf(notes)) || undefined
   const profile = wall.vessel && !wall.vessel.bare ? undefined : silhouette(x, rate, wall)
   const board = new Board({ ...wall, ...tuning }, turn, HOP / rate, Float32Array.from(profile ?? wall.vessel!.profile))
   board.write(notes, strokes, gusts)
   note(1)
-  return { beats, from: part.from, seconds: turn, planes: board.planes(), profile, body: board.most(), cut, tuning }
+  return { beats, from: part.from, seconds: turn, planes: board.planes(), profile, body: board.most(), cut, tuning, tempo: tempo?.bpm }
 }
 
 export interface Gestures {
@@ -120,6 +123,47 @@ function fit(part: { from: number; to: number }, whole: number, wall: Wall): { b
   if (near.length > 0) return { beats: near.reduce((a, b) => (cost(b) < cost(a) ? b : a)), turn: wanted * beat, cut: false }
   const beats = clamp(Math.ceil(wanted), 1, most)
   return { beats, turn: beats * beat, cut: false }
+}
+
+/** Seconds of a sound in which its tempo is looked for. */
+const LISTENING = 40
+/** Beats a minute that are counted as beats; the pulse people agree on lies in the middle. */
+const [SLOWEST, FASTEST, COMMON] = [62, 185, 110] as const
+/** How far from the grid its strokes may lie on average, in sixteenths. Strokes at random lie a quarter away. */
+const LOOSE = 0.1
+
+/**
+ * The tempo of a sound that keeps one. A loop is taken at its word: its length is whole beats, and only how many has to
+ * be found. The usual way, a peak in the autocorrelation, is a percent or two off, which after four bars is a sixteenth.
+ */
+export function tempoOf(onsets: readonly Onset[], from: number, whole: number): { bpm: number } | null {
+  if (onsets.length < 4) return null
+  const most = LIMITS.beats[1]
+  const force = onsets.reduce((sum, o) => sum + o.force, 0)
+  const judge = (bpm: number, start: number): number => {
+    const beat = 60 / bpm
+    let [off, on] = [0, 0]
+    for (const { at, force } of onsets) {
+      const place = (at - start) / beat
+      off += force * Math.abs(4 * place - Math.round(4 * place))
+      if (Math.abs(place - Math.round(place)) < 0.1) on += force
+    }
+    if (off / force > LOOSE) return 0
+    return (1 - (5 * off) / force) * (0.5 + on / force) * Math.exp(-(Math.log2(bpm / COMMON) ** 2) / 0.6)
+  }
+  let best: { bpm: number } | null = null
+  let least = 0
+  const consider = (bpm: number, start: number, weight: number): void => {
+    if (bpm < SLOWEST || bpm > FASTEST) return
+    const score = weight * judge(bpm, start)
+    if (score > least) [least, best] = [score, { bpm }]
+  }
+  if (from < 0.05) for (let beats = 1; beats <= most; beats++) consider((60 * beats) / whole, 0, 1 - 0.5 * oddness(beats))
+  if (best || onsets.length < 12) return best
+  // Finer than what would carry the last stroke a quarter of a sixteenth away.
+  const fine = 1 + 1 / (16 * (FASTEST / 60) * (onsets.at(-1)!.at - from))
+  for (let bpm: number = SLOWEST; bpm <= FASTEST; bpm *= fine) consider(bpm, onsets[0]!.at, 1)
+  return best
 }
 
 /** Those that agree with instruments. */
