@@ -1,4 +1,6 @@
+import { createApp } from '../src/app/app.ts'
 import { openingWorld } from '../src/app/opening.ts'
+import { createSoundHost } from '../src/audio/host.ts'
 import { CLAYS, COLS, ROWS, type View, type Workshop, type World } from '../src/core/contract.ts'
 import { bareVessel, dab, fixtureWorld, ring } from '../src/core/fixture.ts'
 import { frac } from '../src/core/math.ts'
@@ -7,11 +9,16 @@ import { HOME } from '../src/hands/rig.ts'
 import { createSketch } from '../src/hands/dev/sketch.ts'
 import { type FilmOrder, bakeFilm, bitrateFor } from '../src/kiln/film.ts'
 import { asPlayed, lengthOf } from '../src/kiln/length.ts'
+import { plugKiln } from '../src/kiln/plug.ts'
 import { BlobSink } from '../src/kiln/sink.ts'
+import { PIECES } from '../src/pieces/index.ts'
+import { plugPieces } from '../src/pieces/plug.ts'
+import { createTrace } from '../src/trace/trace.ts'
 import { createView } from '../src/view/view.ts'
 
 /** Pieces with one property each, so that a recording of them can be checked by a machine. */
 export const WORLDS: Record<string, () => World> = {
+  ...Object.fromEntries(PIECES.map((p) => [p.id, () => asPlayed(p.make())])),
   opening: () => asPlayed(openingWorld()),
   fixture: fixtureWorld,
   /** One short stroke per beat and nothing else: wherever a mark meets the comb, a stroke must be heard. */
@@ -114,4 +121,24 @@ async function film({ world: named, view = 'gl', only_first, keep = [], ...over 
 
 const bench = { WORLDS, film, lengthOf, bitrateFor, HOME }
 export type Bench = typeof bench
+
+/** The app as src/main.ts puts it together, with the kiln in it. */
+async function openRoom(wishes: URLSearchParams): Promise<void> {
+  const shell = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html')
+  document.head.append(...shell.querySelectorAll('style'))
+  document.body.replaceChildren(...shell.querySelectorAll('body > :not(script)'))
+  const part = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
+  const draw = wishes.get('view') === 'sketch' ? createSketch : createView
+  const app = await createApp({
+    stage: part<HTMLCanvasElement>('stage'), trace: part<HTMLCanvasElement>('trace'), words: part('words'), createSoundHost, createView: draw, createTrace,
+  })
+  plugPieces(app)
+  plugKiln(app, { createView: draw })
+  const world = WORLDS[wishes.get('world') ?? '']
+  if (world) await app.open(world())
+  window.guraph = app
+}
+
+const wishes = new URLSearchParams(location.search)
+if (!wishes.has('bench')) await openRoom(wishes)
 Object.assign(window, { kiln: bench })

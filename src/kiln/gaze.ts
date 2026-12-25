@@ -25,6 +25,11 @@ const FRAME = 0.88
 const LEAN_IN = 0.07
 const BREATH = 88
 const EYE_LEVEL = [0.03, 0.105] as const
+/**
+ * For a film that is taller than wide: how much higher the camera goes, because seen from above the room is deep instead
+ * of flat, and how far it looks over the room's head, as a share of the distance. What is up there is worth more than floor.
+ */
+const TALL = { pitch: 0.045, up: 0.045 } as const
 const MOST_LIFT = 0.19
 
 interface Body {
@@ -47,13 +52,15 @@ export function createGaze({ start, world, screen, film, seconds }: Shoot): (t: 
 
   const xs = bodies.flatMap((b) => [b.x - b.radius, b.x + b.radius])
   const zs = bodies.flatMap((b) => [b.z - b.radius, b.z + b.radius])
+  const tall = smoothstep(1, 0.6, film)
   const whole: Camera = {
     target: [(Math.min(...xs) + Math.max(...xs)) / 2, 0.46 * Math.max(...bodies.map((b) => b.height)), (Math.min(...zs) + Math.max(...zs)) / 2],
-    yaw: first.yaw, pitch: clamp(first.pitch, ...EYE_LEVEL), distance: 1, fov: first.fov,
+    yaw: first.yaw, pitch: clamp(first.pitch + TALL.pitch * tall, ...EYE_LEVEL), distance: 1, fov: first.fov,
   }
   let needed = 0
   for (let k = 0; k <= 12; k++) needed = Math.max(needed, distanceFor({ ...whole, yaw: first.yaw + travelled((k / 12) * seconds) }, bodies, film))
   whole.distance = clamp(first.distance, needed / (1 - LEAN_IN), 1.7 * needed)
+  whole.target[1] += TALL.up * tall * whole.distance
   const opening = Math.min(OPENING, Math.max(2, seconds * 0.45))
 
   const at = (t: number, lift: number): Camera => {

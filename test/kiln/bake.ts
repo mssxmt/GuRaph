@@ -8,12 +8,16 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { type Page, chromium } from 'playwright-core'
+import { type Download, type Locator, type Page, chromium } from 'playwright-core'
 import type { Bench } from '../../dev/kiln.ts'
 
 declare global {
   interface Window {
     kiln?: Bench
+    /** File names the page asked a place for. */
+    asked?: string[]
+    /** Moments at which the room moved on. */
+    beats?: number[]
   }
 }
 
@@ -37,8 +41,9 @@ const browser = await chromium.launch({
     '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
 })
 
-async function openPage(path: string): Promise<Page> {
+async function openPage(path: string, before?: () => void): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  if (before) await page.addInitScript(before)
   page.on('pageerror', (e) => check(`no error on the page`, false, e.message))
   page.on('console', (m) => {
     if (m.type() === 'error') check('no error in the console', false, m.text())
@@ -159,6 +164,75 @@ function checkFilm(file: string, wanted: { frames: number; width: number; height
   check('the decoded sound is as long as the pictures', Math.abs(samples / 48000 - wanted.frames / 60) < 1 / 60, `${(samples / 48000).toFixed(4)} s`)
 }
 
+// ---- the app ----------------------------------------------------------------------------------------------------------
+
+/** The app with the kiln in it. Files go to the browser's private store instead of a dialog, which nobody could answer here. */
+async function openApp(world: string): Promise<Page> {
+  const page = await openPage(`/dev/kiln.html?fresh&world=${world}`, () => {
+    window.asked = []
+    Object.assign(window, {
+      async showSaveFilePicker({ suggestedName }: { suggestedName: string }) {
+        window.asked!.push(suggestedName)
+        return (await navigator.storage.getDirectory()).getFileHandle(suggestedName, { create: true })
+      },
+    })
+  })
+  await page.waitForFunction(() => window.guraph)
+  // The camera is still on its way to where everything can be seen, and the menu waits for the piece to rest.
+  await page.waitForTimeout(2500)
+  await page.locator('.menu .title').click()
+  return page
+}
+const lineOf = (page: Page, label: string): Locator => page.locator('.menu li button').filter({ has: page.locator('span', { hasText: new RegExp(`^${label}$`) }) })
+const noteOf = async (page: Page, label: string): Promise<string> => (await lineOf(page, label).locator('small').textContent()) ?? ''
+const isBusy = async (page: Page, label: string): Promise<boolean> => (await lineOf(page, label).getAttribute('aria-busy')) !== null
+
+/** Everything a film must leave alone. */
+const roomOf = (page: Page): Promise<string> => page.evaluate(() => {
+  const { workshop: { world }, camera, canvas, trace } = window.guraph!
+  const marks = world.vessels.map((v) => v.field.reduce((sum, x, i) => (sum * 31 + Math.round(x * 1e4) * (i + 1)) % 1e9, 7))
+  const rest = { ...world, vessels: world.vessels.map((v) => ({ ...v, field: null, profile: [...v.profile] })) }
+  return JSON.stringify({ rest, marks, camera, size: [canvas.width, canvas.height], quiet: trace.density })
+})
+
+/** Brings a file out of the browser's private store, or says that there is none. */
+async function fetchStored(page: Page, name: string, file: string): Promise<boolean> {
+  const coming = page.waitForEvent('download', { timeout: 60_000 })
+  coming.catch(() => {})
+  const is = await page.evaluate(async (name) => {
+    try {
+      const handle = await (await navigator.storage.getDirectory()).getFileHandle(name)
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(await handle.getFile())
+      link.download = 'stored'
+      link.click()
+      return true
+    } catch {
+      return false
+    }
+  }, name)
+  if (is) await keepDownload(await coming, file)
+  return is
+}
+async function keepDownload(download: Download, file: string): Promise<string> {
+  await download.saveAs(file)
+  made.push(file)
+  return file
+}
+
+const probe = (file: string, ...entries: string[]): Record<string, string> => Object.fromEntries(execFileSync('ffprobe', [
+  '-v', 'error', '-show_entries', `stream=${entries.join(',')}`, '-of', 'default=nw=1', file,
+]).toString().trim().split('\n').map((l) => l.split('=') as [string, string]))
+
+/** Pictures of a film side by side, for somebody with eyes. */
+function contactSheet(file: string, times: readonly number[], width: number, name: string): void {
+  const out = `${OUT}/${name}.png`
+  const parts = times.flatMap((t) => ['-ss', String(t), '-i', file])
+  const scaled = times.map((_, i) => `[${i}:v]trim=end_frame=1,scale=${width}:-2[p${i}]`).join(';')
+  execFileSync('ffmpeg', ['-v', 'error', '-y', ...parts, '-filter_complex', `${scaled};${times.map((_, i) => `[p${i}]`).join('')}hstack=inputs=${times.length}`, '-frames:v', '1', out])
+  console.log(`    ${out}`)
+}
+
 // ---- steps ------------------------------------------------------------------------------------------------------------
 
 const STEPS: Record<string, () => Promise<void>> = {
@@ -179,6 +253,139 @@ const STEPS: Record<string, () => Promise<void>> = {
       const true_ = strokes.map((s, i) => s - i * BEAT)
       check('and every stroke is where it was written', true_.every((d) => Math.abs(d) < 0.003), true_.map((d) => (d * 1000).toFixed(1)).join(' ') + ' ms')
     }
+    await page.close()
+  },
+
+  /** Every size, and a drawing that is not WebGL. */
+  async film() {
+    const page = await openPage('/dev/kiln.html?bench')
+    await page.waitForFunction(() => window.kiln)
+    for (const [name, order, width, height, times] of [
+      ['wide', { world: 'hail', only_first: 8 }, 1920, 1080, [0.2, 4, 7.9]],
+      ['tall', { world: 'tides', only_first: 8 }, 1080, 1920, [0.2, 4, 7.9]],
+      ['large', { world: 'glow', only_first: 4 }, 3840, 2160, [0.2, 3.9]],
+      ['sketch', { world: 'opening', only_first: 3, view: 'sketch' }, 1920, 1080, [0.2, 2.9]],
+    ] as const) {
+      const { file } = await film(page, name, { ...order, width, height })
+      checkFilm(file, { frames: order.only_first * 60, width, height })
+      contactSheet(file, times, width > height ? 960 : 540, name)
+      if (!keep_) discard()
+    }
+    await page.close()
+  },
+
+  /** A browser that lacks the usual compressions still gets a film. */
+  async poor() {
+    for (const [video, audio, missing] of [['vp9', 'opus', /^(avc1|mp4a)/], ['av1', 'opus', /^(avc1|vp09|mp4a)/]] as const) {
+      const page = await openPage('/dev/kiln.html?bench')
+      await page.waitForFunction(() => window.kiln)
+      await page.evaluate((missing) => {
+        for (const encoder of [VideoEncoder, AudioEncoder] as { isConfigSupported(c: { codec: string }): Promise<unknown> }[]) {
+          const real = encoder.isConfigSupported.bind(encoder)
+          encoder.isConfigSupported = async (c) => (new RegExp(missing).test(c.codec) ? { supported: false, config: c } : real(c))
+        }
+      }, missing.source)
+      const { file, film: f } = await film(page, `poor-${video}`, { world: 'clock', view: 'signal', density: 0 })
+      checkFilm(file, { frames: f.frames, width: 1920, height: 1080, video, audio })
+      const light = lightOf(file)
+      const sound = soundOf(file)
+      const off = light.flatMap((v, k) => (v > 100 && (k === 0 || light[k - 1]! <= 100) ? [k / 60 - strokeNear(sound, k / 60)] : []))
+      check('and sound and picture still meet', off.length >= 8 && off.every((d) => Math.abs(d) <= 0.5 / 60 + 0.002), off.map((d) => (d * 1000).toFixed(1)).join(' ') + ' ms')
+      await page.close()
+    }
+  },
+
+  /** From the menu, as a player would do it. */
+  async app() {
+    const page = await openApp('clock')
+    const { seconds } = await page.evaluate(() => window.kiln!.lengthOf(window.guraph!.workshop.world, 24))
+    const length = `0:${Math.floor(seconds)}`
+    const notes: string[] = []
+    for (const label of ['映像', '縦の映像', '大きな映像', '演奏を録る', '音', '器ごとの音', '立体']) notes.push(`${label} ${await noteOf(page, label)}`)
+    check('the menu says how long and how large', notes[0] === `映像 ${length} · 1080p` && notes[4] === `音 ${length} · WAV 24bit`, notes.join(' / '))
+    await page.screenshot({ path: `${OUT}/menu.png` })
+
+    // A film, while the room goes on.
+    await page.evaluate(async () => {
+      await window.guraph!.sound.start()
+      window.guraph!.sound.play()
+      window.beats = []
+      window.guraph!.onFrame(() => window.beats!.push(performance.now()))
+    })
+    const before = await roomOf(page)
+    const seen: string[] = []
+    const began = Date.now()
+    await lineOf(page, '映像').click()
+    await page.waitForTimeout(3000)
+    await page.screenshot({ path: `${OUT}/baking.png` })
+    await lineOf(page, '音').click()
+    const refused = await page.locator('.menu .remark').textContent()
+    while (await isBusy(page, '映像')) {
+      seen.push(await noteOf(page, '映像'))
+      await page.waitForTimeout(400)
+    }
+    const spent = (Date.now() - began) / 1000
+    const shares = seen.filter((s) => s.endsWith(' %')).map((s) => parseInt(s))
+    check('it says how far it has got', shares.length > 5 && shares.every((s, i) => i === 0 || s >= shares[i - 1]!), `${shares.slice(0, 8).join(' ')} … ${shares.at(-1)} %, ${spent.toFixed(0)} s for ${seconds.toFixed(1)} s`)
+    check('one load at a time', refused === '先のものが焼き上がってからにしてください', refused)
+    const [frames, longest] = await page.evaluate(() => {
+      const gaps = window.beats!.slice(1).map((t, i) => t - window.beats![i]!).sort((a, b) => a - b)
+      return [gaps.length / (gaps.reduce((a, b) => a + b, 0) / 1000), gaps.at(-1)!]
+    })
+    check('meanwhile the room keeps moving', frames > 20 && longest < 400, `${frames.toFixed(0)} pictures per second, longest pause ${longest.toFixed(0)} ms`)
+    check('and is left as it was', (await roomOf(page)) === before)
+    check('the line says the length again', (await noteOf(page, '映像')) === `${length} · 1080p`)
+    const name = (await page.evaluate(() => window.asked!))[0]!
+    check('the file has the name of the piece', name === '時計.mp4', name)
+    if (await fetchStored(page, name, `${OUT}/app.mp4`)) checkFilm(`${OUT}/app.mp4`, { frames: Math.round(seconds * 60), width: 1920, height: 1080 })
+    else check('the film is where it was meant to go', false)
+
+    // A change of mind.
+    await lineOf(page, '大きな映像').click()
+    await page.waitForFunction(() => [...document.querySelectorAll('.menu [aria-busy] small')].some((n) => /^[1-9]\d* %$/.test(n.textContent!)), null, { timeout: 60_000 })
+    const stopped = Date.now()
+    await lineOf(page, 'やめる').click()
+    await page.waitForFunction(() => !document.querySelector('.menu [aria-busy]'), null, { timeout: 10_000 })
+    check('can be stopped at once', Date.now() - stopped < 1500, `${Date.now() - stopped} ms`)
+    check('nothing is left of it', !(await fetchStored(page, '時計 4K.mp4', `${OUT}/left.mp4`)))
+    check('nor of the way out', (await lineOf(page, 'やめる').count()) === 0)
+    check('and the room is still as it was', (await roomOf(page)) === before)
+
+    // Sound, parts, solids.
+    const bake = async (label: string, file: string): Promise<string> => {
+      const coming = page.waitForEvent('download', { timeout: 120_000 })
+      await lineOf(page, label).click()
+      const download = await coming
+      console.log(`    ${label} → ${download.suggestedFilename()}`)
+      return keepDownload(download, `${OUT}/${file}`)
+    }
+    const wav = probe(await bake('音', 'app.wav'), 'codec_name', 'sample_rate', 'channels', 'duration')
+    check('a WAV of 24 bits, as long as the film', wav.codec_name === 'pcm_s24le' && wav.channels === '2' && Math.abs(Number(wav.duration) - seconds) < 0.001, wav)
+    for (const [label, file, endings] of [['器ごとの音', 'app-stems.zip', ['.wav']], ['立体', 'app-forms.zip', ['.stl', '.obj']]] as const) {
+      const list = execFileSync('unzip', ['-t', await bake(label, file)]).toString()
+      check(`${label}: a whole archive with ${endings.join(' and ')}`, /No errors/.test(list) && endings.every((e) => list.includes(e)), list.trim().split('\n').at(-1)!)
+    }
+
+    // Playing, as it is played.
+    await lineOf(page, '演奏を録る').click()
+    await page.waitForTimeout(400)
+    for (let i = 0; i < 40; i++) {
+      await page.mouse.move(500 + i * 10, 450 + 60 * Math.sin(i / 4))
+      await page.waitForTimeout(80)
+    }
+    await page.locator('.menu .title').click()
+    const running = await noteOf(page, '演奏を録る')
+    const coming = page.waitForEvent('download')
+    await lineOf(page, '演奏を録る').click()
+    const download = await coming
+    const tape = await keepDownload(download, `${OUT}/tape.mp4`)
+    const streams = streamsOf(tape)
+    const light = lightOf(tape)
+    const loud = soundOf(tape).reduce((m, v) => Math.max(m, Math.abs(v)), 0)
+    check('the line shows that it is running', /^0:0\d · もう一度で終わる$/.test(running), running)
+    check('a recording of the performance', download.suggestedFilename() === '時計 演奏.mp4' && streams.length === 2 && light.length > 200, `${download.suggestedFilename()} ${streams.map((s) => s.codec_name).join(' + ')} ${light.length} pictures`)
+    check('with something to see and to hear', Math.max(...light) > 5 && loud > 0.01, `brightness ${Math.max(...light).toFixed(0)}, peak ${loud.toFixed(2)}`)
+    contactSheet(tape, [0.5, 2.5], 960, 'tape')
     await page.close()
   },
 
@@ -218,6 +425,5 @@ try {
   await browser.close()
   if (!keep_) discard()
 }
-void checkFilm
 console.log(failed ? `${failed} failed` : 'all good')
 process.exit(failed ? 1 : 0)

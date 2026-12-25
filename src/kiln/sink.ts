@@ -1,3 +1,5 @@
+import { saveFile } from '../app/files.ts'
+
 /** Where a long file goes while it is being made. */
 export interface Sink {
   /** Behind everything written so far. */
@@ -46,7 +48,7 @@ export class BlobSink implements Sink {
   }
 }
 
-/** Straight into the file the player has chosen. */
+/** Straight into a file. */
 export function fileSink(stream: FileSystemWritableFileStream): Sink {
   let end = 0
   return {
@@ -56,6 +58,50 @@ export function fileSink(stream: FileSystemWritableFileStream): Sink {
     },
     async patch(at, bytes) {
       await stream.write({ type: 'write', position: at, data: bytes as Uint8Array<ArrayBuffer> })
+    },
+  }
+}
+
+export interface Place {
+  sink: Sink
+  /** The file is whole: hand it over. */
+  keep(): Promise<void>
+  /** It will never be. Leaves nothing behind. */
+  drop(): Promise<void>
+}
+
+interface FileHandle extends FileSystemFileHandle {
+  remove?(): Promise<void>
+}
+type Picker = (wish: { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<FileHandle>
+
+/**
+ * Asks where a long file shall go, so that it can be written while it is being made. Has to be called first thing in a
+ * click. Browsers that cannot do this get it all at once at the end. An AbortError means the player thought better of it.
+ */
+export async function choosePlace(name: string, type: string): Promise<Place> {
+  const pick = (globalThis as { showSaveFilePicker?: Picker }).showSaveFilePicker
+  const ending = name.slice(name.lastIndexOf('.'))
+  let handle: FileHandle | null = null
+  try {
+    handle = (await pick?.({ suggestedName: name.replace(/[\\/:*?"<>|]/g, '_'), types: [{ description: ending.slice(1).toUpperCase(), accept: { [type]: [ending] } }] })) ?? null
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    // Not allowed here, inside a frame for example. There is still the other way.
+  }
+  if (!handle) {
+    const sink = new BlobSink()
+    return { sink, keep: async () => saveFile(name, sink.blob(type)), drop: async () => {} }
+  }
+  // Asked before anything is written: a film from yesterday under the same name must outlive a change of mind.
+  const isNew = (await handle.getFile()).size === 0
+  const stream = await handle.createWritable()
+  return {
+    sink: fileSink(stream),
+    keep: () => stream.close(),
+    async drop() {
+      await stream.abort().catch(() => {})
+      if (isNew) await handle.remove?.().catch(() => {})
     },
   }
 }

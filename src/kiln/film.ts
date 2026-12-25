@@ -1,4 +1,5 @@
-import { createDusk, duskWanted } from '../app/dusk.ts'
+import { AT_REST, createDusk, duskWanted } from '../app/dusk.ts'
+import { createGauge } from '../app/gauge.ts'
 import { blendShots, stillRuntime } from '../audio/snapshot.ts'
 import type { Camera, FrameState, View, Workshop, World } from '../core/contract.ts'
 import { createWorkshop } from '../core/workshop.ts'
@@ -7,7 +8,7 @@ import {
   type Pictures, type Sounds, audioData, bytesOf, choosePictures, chooseSounds, colorOf, copied, recordOf, skipOf,
 } from './codecs.ts'
 import { createGaze } from './gaze.ts'
-import { type Helper, hire } from './hire.ts'
+import { hire } from './hire.ts'
 import { FPS, type Length, RATE } from './length.ts'
 import { type Movie, Mp4Writer, type VideoTrack } from './mp4.ts'
 import type { Sink } from './sink.ts'
@@ -51,10 +52,13 @@ const EPOCH = 100
 const PAGE = 720
 
 /**
- * Bits per picture element and second that keep the dark gradients whole. Measured, see test/kiln/bake.ts: below this
- * the encoder flattens the grain of the night, and what is left are contour lines.
+ * Bits per second that keep the dark gradients whole: below this the encoder flattens the grain of the night, and what
+ * is left are contour lines. Measured with `node test/kiln/bake.ts bitrate` as the error of the tone in dark places,
+ * in steps of 1/255. At 1920×1080: 1.43 with 8 Mbps, 0.81 with 16, 0.62 with 24, 0.41 with 40, 0.33 with 60. At
+ * 3840×2160: 0.86 with 40, 0.50 with 80, 0.38 with 120. Less than half a step does not show; four times the area needs
+ * less than three times as much, because it is the same picture.
  */
-export const bitrateFor = (width: number, height: number): number => Math.round(width * height * 60 * 0.32)
+export const bitrateFor = (width: number, height: number): number => Math.round(40e6 * ((width * height) / (1920 * 1080)) ** 0.75)
 
 /**
  * Films a piece picture by picture. Nothing here waits for a clock: on a slow machine it takes longer, and sound and
@@ -152,7 +156,8 @@ function openCamera(order: FilmOrder): FilmCamera {
   pen.imageSmoothingQuality = 'high'
 
   const gaze = createGaze({ start: order.start, world, screen: order.screen, film: width / height, seconds: length.seconds })
-  const dusk = createDusk(world.dusk ?? 0)
+  const dusk = createDusk(world.dusk ?? AT_REST)
+  const gauge = createGauge(stage, 1 - dusk.value)
   const runtime = stillRuntime()
   const frame: FrameState = {
     time: EPOCH, dt: 1 / FPS, camera: gaze(0), dusk: dusk.value, runtime, contacts: [], hover: null, draft: null, mound: null,
@@ -160,7 +165,9 @@ function openCamera(order: FilmOrder): FilmCamera {
   }
   const draw = (): void => {
     view.render(frame)
-    trace?.draw(frame, ...page)
+    if (!trace) return
+    gauge.read(frame.dt, page[0], page[1])
+    trace.draw(frame, ...page, gauge.at)
   }
 
   return {
@@ -180,7 +187,8 @@ function openCamera(order: FilmOrder): FilmCamera {
       blendShots(shot, shot, 1, runtime)
       frame.time = EPOCH + runtime.time
       frame.camera = gaze(runtime.time)
-      frame.dusk = dusk.step(1 / FPS, duskWanted(world, runtime), false)
+      // Whoever sees a film is looking on, and for them the night goes all the way.
+      frame.dusk = dusk.step(1 / FPS, duskWanted(world, runtime, true), false)
       draw()
       const timing = { timestamp: Math.round((k * 1e6) / FPS), duration: Math.round(1e6 / FPS) }
       // A drawing buffer is only good until this task ends; both ways of taking it copy it at once.
@@ -287,5 +295,3 @@ const breathe = (): Promise<void> => {
     port2.postMessage(null)
   })
 }
-
-export type { Helper }

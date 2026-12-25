@@ -1,4 +1,6 @@
 import type { World } from '../core/contract.ts'
+import { bakeStems, bakeWav } from './audio.ts'
+import { bakeForms } from './form.ts'
 import type { Length } from './length.ts'
 import { type Passage, Performer } from './perform.ts'
 
@@ -18,6 +20,9 @@ const works = {
     if (!performer) throw new Error('nothing has been opened')
     return performer.play(samples)
   },
+  wav: bakeWav,
+  stems: bakeStems,
+  forms: bakeForms,
 }
 export type Works = typeof works
 export type Order<K extends keyof Works> = Parameters<Works[K]>[0]
