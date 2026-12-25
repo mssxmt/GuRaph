@@ -10,6 +10,7 @@ import { wordsFor } from '../hints.ts'
 import { gain, lateness, signed, tidy } from '../measure.ts'
 import { noteName } from '../../trace/units.ts'
 import { createMotion, createShaker, isTap } from '../motion.ts'
+import { createPalm } from '../palm.ts'
 import { type Hit, type WallPoint, rimAxes } from '../pick.ts'
 import { axisOf, radiusOf, swellAt } from '../stance.ts'
 
@@ -26,6 +27,7 @@ export function kneading(bench: Bench, hit: VesselHit, finger: Finger): Grip {
   const commit = openStep(workshop)
   const motion = createMotion(finger.x, finger.y, finger.t)
   const shaker = createShaker()
+  const palm = createPalm(bench, id)
   const shown: Partial<Shown> = { over: { vessel: id, zone: 'body' } }
   let last: WallPoint | null = null
   let turnsSeen = 0
@@ -37,6 +39,7 @@ export function kneading(bench: Bench, hit: VesselHit, finger: Finger): Grip {
   sound.hold(id, true)
   bodies.nudge(id, 0, 0, 0.9)
   const letGo = (): void => {
+    palm.lift()
     sound.hold(id, false)
     bodies.loosen(id)
     commit()
@@ -44,15 +47,18 @@ export function kneading(bench: Bench, hit: VesselHit, finger: Finger): Grip {
   return {
     shown,
     vessel: id,
-    step(f) {
+    step(f, dt) {
       const now = touching(bench, id, f)
       if (!now) return
       const { stance, at } = now
       motion.add(f.x, f.y, f.t)
       const radius = brush(bench.lens, stance, at.depth, GRAB_PX, 0.05)
       shown.contact = contactOf(stance, at, radius, 'hand', f)
-      // The wheel needs a moment to stop. Until the finger moves, nothing is dragged along by that.
+      palm.rest(at, radius * 0.6, 0.4 + 0.6 * f.pressure)
+      // The wheel needs a moment to stop. Until the finger moves, nothing is dragged along by that; what has slipped
+      // on is turned back, so that the finger ends up on what it reached for.
       if (!last || motion.reach <= SLOP) {
+        sound.scrub(id, turnDelta(at.u, hit.u) * (1 - Math.exp(-14 * dt)))
         last = at
         return
       }

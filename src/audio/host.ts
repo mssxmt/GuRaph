@@ -147,8 +147,8 @@ export function createSoundHost(): SoundHost {
     ignite: (id, on) => now({ kind: 'ignite', id, on }),
     hold: (id, held) => now({ kind: 'hold', id, held }),
     scrub: (id, turns) => now({ kind: 'scrub', id, turns }),
-    touch: (id, clay: ClayId, v, pressure) => now({ kind: 'touch', id, clay, v, pressure }),
-    release: (id) => now({ kind: 'release', id }),
+    touch: (id, clay: ClayId, v, pressure, finger) => now({ kind: 'touch', id, clay, v, pressure, finger }),
+    release: (id, finger) => now({ kind: 'release', id, finger }),
     knock: (id, v, force) => now({ kind: 'knock', id, v, force }),
     ping: (id, force) => now({ kind: 'ping', id, force }),
     setVolume(next) {

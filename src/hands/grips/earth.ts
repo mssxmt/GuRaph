@@ -77,7 +77,11 @@ export function laying(bench: Bench, hit: VesselHit, finger: Finger): Grip {
   let outside = 0
 
   lay(0, pen, 0, pen, { amount })
-  sound.touch(id, clay, pen, finger.pressure)
+  /** Every line that is being drawn sounds, and the finger they all follow is one of them. */
+  const sing = (pressure: number): void => {
+    for (const [i, o] of offsets.entries()) if (pen + o <= 1) sound.touch(id, clay, pen + o, pressure, i)
+  }
+  sing(finger.pressure)
 
   const letGo = (): void => {
     sound.release(id)
@@ -121,12 +125,12 @@ export function laying(bench: Bench, hit: VesselHit, finger: Finger): Grip {
           return idle
         }
         shown.words = wordsFor('tear')
-        sound.touch(id, clay, pen, f.pressure * 0.6)
+        sing(f.pressure * 0.6)
         return
       }
       if (outside > 0) bodies.loosen(id)
       outside = 0
-      sound.touch(id, clay, pen, f.pressure)
+      sing(f.pressure)
       if (motion.age(f.t) < LINE_AFTER && motion.reach < SLOP + 4) return
 
       // When the first mark snapped ahead of the finger, the line waits for the finger to get there.
