@@ -62,6 +62,8 @@ export interface StageState {
  */
 export class Stage {
   bpm = 96
+  /** Every start from the top throws the same dice. */
+  seed = 1
   beat = 0
   time = 0
   readonly wheels: Wheel[] = []
@@ -72,10 +74,6 @@ export class Stage {
 
   get playing(): boolean {
     return this.sparks.length > 0 || this.wheels.some((w) => w.burning)
-  }
-
-  seed(seed: number): void {
-    this.dice = seed >>> 0
   }
 
   wheel(id: number): Wheel | undefined {
@@ -127,8 +125,8 @@ export class Stage {
   }
 
   /** From the top: every wheel at its downbeat, and whatever is kindled takes fire. */
-  play(seed: number): void {
-    this.seed(seed)
+  play(): void {
+    this.dice = this.seed >>> 0
     this.beat = 0
     this.sparks.length = 0
     for (const w of this.wheels) {

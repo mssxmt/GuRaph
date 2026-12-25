@@ -26,7 +26,7 @@ describe('fire', () => {
     stage.set(1, spec({ burn: 2, kindled: true }))
     stage.set(2, spec({ beats: 3, burn: 1 }))
     stage.link(fire(1, 1, 2, 5))
-    stage.play(1)
+    stage.play()
     const events = run(stage, 30)
     expect(at(events, 'ignite', 1)).toEqual([0])
     expect(at(events, 'out', 1)).toEqual([8])
@@ -41,7 +41,7 @@ describe('fire', () => {
     stage.set(1, spec({ burn: 1, kindled: true }))
     stage.set(2, spec({ beats: 7 }))
     stage.link(fire(1, 1, 2, 5))
-    stage.play(1)
+    stage.play()
     let steepest = 0
     let before = stage.wheel(2)!.turns
     run(stage, 9, () => {
@@ -62,7 +62,7 @@ describe('fire', () => {
     stage.set(2, spec({ burn: 1 }))
     stage.link(fire(1, 1, 2, 2))
     stage.link(fire(2, 2, 1, 2))
-    stage.play(1)
+    stage.play()
     const events = run(stage, 48.01)
     expect(at(events, 'ignite', 1)).toEqual([0, 12, 24, 36, 48])
     expect(at(events, 'ignite', 2)).toEqual([6, 18, 30, 42])
@@ -74,7 +74,7 @@ describe('fire', () => {
     stage.set(2, spec({ burn: 1 }))
     stage.link(fire(1, 1, 1, 3))
     stage.link(fire(2, 1, 2, 1))
-    stage.play(1)
+    stage.play()
     const events = run(stage, 24.5)
     expect(at(events, 'out', 1)).toEqual([])
     expect(at(events, 'ignite', 2)).toEqual([9, 17])
@@ -85,7 +85,7 @@ describe('fire', () => {
     stage.set(1, spec({ burn: 1, kindled: true }))
     stage.set(2, spec({ burn: 2, kindled: true }))
     stage.link(fire(1, 1, 2, 2))
-    stage.play(1)
+    stage.play()
     const events = run(stage, 40)
     expect(at(events, 'ignite', 2)).toEqual([0])
     expect(at(events, 'out', 2)).toEqual([16])
@@ -98,7 +98,8 @@ describe('fire', () => {
       stage.set(2, spec({ beats: 1, burn: 1 }))
       stage.link(fire(1, 1, 1, 1))
       stage.link(fire(2, 1, 2, 1, 0.3))
-      stage.play(seed)
+      stage.seed = seed
+      stage.play()
       return at(run(stage, 400), 'ember').length - 400
     }
     expect(count(5)).toBe(count(5))
@@ -109,7 +110,7 @@ describe('fire', () => {
   test('does not burn out under a hand that holds it', () => {
     const stage = new Stage()
     stage.set(1, spec({ burn: 1, kindled: true }))
-    stage.play(1)
+    stage.play()
     run(stage, 3)
     stage.hold(1, true)
     expect(at(run(stage, 6), 'out')).toEqual([])
@@ -122,7 +123,7 @@ describe('wheels', () => {
   test('a loop of n beats turns once every n beats and stays locked to the world for ever', () => {
     const stage = new Stage()
     stage.set(1, spec({ beats: 3, offset: 0.25 }))
-    stage.play(1)
+    stage.play()
     run(stage, 3000)
     expect(stage.wheel(1)!.turns).toBeCloseTo(stage.beat / 3 + 0.25, 6)
   })
@@ -130,7 +131,7 @@ describe('wheels', () => {
   test('a palm stops the wheel within 0.15 s; let go, it finds the beat again without ever running backwards', () => {
     const stage = new Stage()
     stage.set(1, spec({ lean: 0.6 }))
-    stage.play(1)
+    stage.play()
     run(stage, 5)
     stage.hold(1, true)
     run(stage, (0.15 * 96) / 60)
@@ -150,7 +151,7 @@ describe('wheels', () => {
   test('changing length, speed or offset never makes a wheel jump', () => {
     const stage = new Stage()
     stage.set(1, spec())
-    stage.play(1)
+    stage.play()
     run(stage, 7)
     for (const change of [{ beats: 5 }, { beats: 5, speed: 2 }, { beats: 5, speed: 2, offset: 0.5 }, { beats: 16 }]) {
       stage.set(1, spec(change))
@@ -174,7 +175,8 @@ describe('wheels', () => {
       return stage
     }
     const a = make()
-    a.play(9)
+    a.seed = 9
+    a.play()
     run(a, 5.5)
     const b = make()
     b.restore(structuredClone(a.save()))

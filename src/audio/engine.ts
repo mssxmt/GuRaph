@@ -44,7 +44,6 @@ export class Engine {
   private readonly sendR = new Float32Array(BLOCK)
   private readonly streams = new Map<number, number>()
   private readAt = BLOCK
-  private seed = 1
   private space = 0.5
 
   constructor(sampleRate: number) {
@@ -64,7 +63,7 @@ export class Engine {
         return
       case 'world':
         stage.bpm = m.bpm
-        this.seed = m.seed
+        stage.seed = m.seed
         this.space = m.space
         return
       case 'pot': {
@@ -94,7 +93,7 @@ export class Engine {
         this.streams.delete(m.id)
         return
       case 'play':
-        stage.play(this.seed)
+        stage.play()
         return
       case 'stop':
         stage.stop()
@@ -320,7 +319,7 @@ export class Engine {
       if (written && pot.echo >= 0) top = Math.max(top, this.answer(pot, lane, k, slot, gain))
       if (k === touching) {
         const press = finger.pressure * gain
-        if (finger.fresh) hits.add(0, 0.35 + 0.65 * press, 0.09, slot * 31 + this.seed)
+        if (finger.fresh) hits.add(0, 0.35 + 0.65 * press, 0.09, slot * 31 + this.stage.seed)
         for (let i = 0; i < BLOCK; i++) env[i] = Math.max(env[i]!, press)
         levels[slot] = Math.max(levels[slot]!, press)
         top = Math.max(top, press)
@@ -463,7 +462,7 @@ export class Engine {
     pot.coolIn -= BLOCK / this.rate
     if (pot.coolIn > 0 || pot.teeth === 0) return
     const n = pot.coolCount++
-    const seed = this.seed * 131 + pot.id * 8191 + n * 37
+    const seed = this.stage.seed * 131 + pot.id * 8191 + n * 37
     const c = wheel.cooling
     pot.coolIn = (0.07 + 1.5 * (1 - c) ** 1.6) * (0.35 + 1.5 * chance(seed, 1))
     let hz = pot.hz[Math.floor(pot.teeth * (0.45 + 0.55 * chance(seed, 2)))]!
