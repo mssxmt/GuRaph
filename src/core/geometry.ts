@@ -51,6 +51,14 @@ export function leanOffset(lean: number, phase: number): [number, number] {
  */
 export const lurch = (t: number, lean: number): number => t + (lean * 0.8 * Math.sin(TAU * t)) / TAU
 
+/** The way back from there: how far into its turn a leaning wheel is in time when it stands at this phase. */
+export function steady(phase: number, lean: number): number {
+  if (lean === 0) return phase
+  let t = phase
+  for (let i = 0; i < 6; i++) t -= (lurch(t, lean) - phase) / (1 + lean * 0.8 * Math.cos(TAU * t))
+  return t
+}
+
 /** Point on the bare wall, relief not included. */
 export function wallPoint(vessel: Vessel, angle: number, v: number, phase: number): Vec3 {
   const r = radiusAt(vessel.profile, v)

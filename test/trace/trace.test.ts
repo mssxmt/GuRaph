@@ -53,6 +53,41 @@ describe('following the comb', () => {
   })
 })
 
+describe('a wall rolled out flat', () => {
+  const alone = (change: (shop: ReturnType<typeof createWorkshop>) => void) => {
+    const world = { ...fixtureWorld(), links: [] }
+    const shop = createWorkshop({ ...world, vessels: [bareVessel(1, '試', 0, 0, 0)] })
+    const v = teethOf(shop.vessel(1)!, shop.world).v[14]!
+    const ear = new Listener(shop)
+    change(shop)
+    ear.follow(at(0), shop)
+    return { strips: ear.unroll(1, shop.vessel(1)!.twist).filter((s) => Math.abs(s.v - v) < 1e-6), v }
+  }
+  const tooth = 14
+  const heightOf = (shop: ReturnType<typeof createWorkshop>): number => teethOf(shop.vessel(1)!, shop.world).v[tooth]!
+
+  test('every mark lies where it will be heard, even on a twisted vessel', () => {
+    const { strips, v } = alone((shop) => {
+      shop.setTwist(1, 0.5)
+      shop.lay(1, 0, { u: 0.4, v: heightOf(shop) }, { u: 0.4, v: heightOf(shop) }, { amount: 0.9 })
+    })
+    expect(strips).toHaveLength(1)
+    const [s] = strips
+    expect(s!.clay).toBe(0)
+    expect((s!.from + s!.to) / 2).toBeCloseTo(0.4 + 0.5 * (v - 0.5), 1)
+    expect(Math.max(...s!.levels)).toBeGreaterThan(0.6)
+  })
+
+  test('a mark across the downbeat is cut there, a line all the way round is one line', () => {
+    const crossing = alone((shop) => shop.lay(1, 0, { u: 0.96, v: heightOf(shop) }, { u: 0.04, v: heightOf(shop) }, { amount: 0.9 }))
+    expect(crossing.strips.map((s) => [s.from === 0, s.to === 1]).sort()).toEqual([[false, true], [true, false]])
+    const round = alone((shop) => {
+      for (let i = 0; i < 4; i++) shop.lay(1, 1, { u: i / 4, v: heightOf(shop) }, { u: (i + 1) / 4, v: heightOf(shop) }, { amount: 0.9 })
+    })
+    expect(round.strips.map((s) => [s.from, s.to])).toEqual([[0, 1]])
+  })
+})
+
 test('note names carry their deviation only when it can be heard', () => {
   expect(noteName(440)).toBe('A4')
   expect(noteName(261.6256)).toBe('C4')

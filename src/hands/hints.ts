@@ -4,8 +4,8 @@ import type { Held } from './tray.ts'
 
 /** Everything a hand can do, by the name under which its use is counted. */
 export type Deed =
-  | 'knead' | 'fold' | 'knock' | 'shape' | 'twist' | 'stretch' | 'move' | 'throw' | 'merge' | 'copy' | 'lean' | 'transpose' | 'tune' | 'beats' | 'look'
-  | 'scan' | 'lay' | 'chord' | 'rope' | 'chatter' | 'tear' | 'raise' | 'smooth' | 'pour' | 'space' | 'kindle' | 'heat' | 'trail' | 'dusk'
+  | 'knead' | 'fold' | 'knock' | 'shape' | 'twist' | 'stretch' | 'move' | 'throw' | 'merge' | 'copy' | 'lean' | 'transpose' | 'tune' | 'beats' | 'late' | 'look'
+  | 'scan' | 'lay' | 'chord' | 'rope' | 'chatter' | 'tear' | 'raise' | 'smooth' | 'pour' | 'space' | 'kindle' | 'heat' | 'trail' | 'burn' | 'dusk'
   | 'spin' | 'blow' | 'tempo' | 'scrape' | 'cut' | 'sink' | 'amount'
 
 export interface Hint {
@@ -31,6 +31,7 @@ const WORDS: Readonly<Record<Deed, string>> = {
   transpose: 'ずらす　音の高さが変わる',
   tune: '叩く　音階が替わる',
   beats: '広げる　拍が増える',
+  late: '輪に沿って引く　頭がずれる',
   look: '回り込む',
   scan: '長く押す　波で確かめる',
   lay: '盛る　ここが鳴る',
@@ -45,6 +46,7 @@ const WORDS: Readonly<Record<Deed, string>> = {
   kindle: '火を入れる',
   heat: '上へ引く　灼ける',
   trail: '隣の器へなぞる　火の道',
+  burn: '外へ引く　長く燃える',
   dusk: '上下に　部屋の明るさ',
   spin: '払う　速く回る',
   blow: '隣の器へ引く　動きを送る',
@@ -90,7 +92,7 @@ export function deedsAt(held: Held, hit: Hit, keys?: Keys): readonly Deed[] {
     case 'comb':
       return ['transpose', 'tune']
     case 'wheel':
-      return element === 'wind' ? ['spin'] : ['beats']
+      return element === 'wind' ? ['spin'] : element === 'fire' ? ['burn'] : ['beats', 'late']
     case 'link':
       return element === 'void' ? ['cut'] : ['amount']
     case 'ground':

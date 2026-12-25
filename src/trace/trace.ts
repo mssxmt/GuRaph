@@ -1,12 +1,15 @@
 import {
-  CLAY_SPECS, COMB_ANGLE, type Contact, type FrameState, GOLD, type Link, SCAN_CLIMB, SCAN_SPEED, type Vessel,
+  COMB_ANGLE, type Contact, type FrameState, GOLD, type Link, SCAN_CLIMB, SCAN_SPEED, type Vessel,
   type VesselRuntime, type Workshop,
 } from '../core/contract.ts'
 import { HOVER, radiusAt, wallPoint } from '../core/geometry.ts'
-import { TAU, type Vec3, clamp, ease, frac, lerp, smoothstep } from '../core/math.ts'
+import { TAU, type Vec3, clamp, ease, frac, smoothstep } from '../core/math.ts'
 import { scaleSpec } from '../core/pitch.ts'
+import { type Place, type Rect, type Tag, arrange } from './labels.ts'
 import { Listener, type Reading, type Strike } from './listener.ts'
 import { type Spot, lens } from './project.ts'
+import { KANA, createQuill } from './quill.ts'
+import { createSheets } from './sheet.ts'
 import { beats, clock, decibels, hertz, noteName } from './units.ts'
 
 export interface Trace {
@@ -16,25 +19,14 @@ export interface Trace {
   draw(frame: FrameState, cssWidth: number, cssHeight: number, dpr: number, behind?: (x: number, y: number) => number): void
 }
 
-const MONO = '"SF Mono", ui-monospace, Menlo, Consolas, monospace'
-const KANA = '"Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif'
 /** Seconds a note stays in the sky after it has sounded. */
 const WAKE = 6.5
 const READING = 4.2
 const ROOTS = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B']
-const GOLD_LIGHT: readonly [number, number, number] = [1, 0.72, 0.3]
 /** Notes further apart than this many octaves belong to different figures even in one clay: a kick is not a hat. */
 const FIGURE = 1.5
 /** Levels below this are only the tail of a meter falling back; −80 dB would read as a sound. */
 const QUIET = 0.0005
-/** How dark a coloured line has to be to read as ink on the daylight ground. */
-const DAY_INK = 0.13
-
-/**
- * 1 light ink … 0 dark ink over a picture this bright. Both read equally well on 0.46; the change is quick because
- * anything in between would be grey on grey.
- */
-export const inkOver = (brightness: number): number => 1 - smoothstep(0.43, 0.49, brightness)
 
 interface Star extends Strike {
   born: number
@@ -44,14 +36,21 @@ interface Star extends Strike {
 interface Echo {
   vessel: number
   born: number
+  /** Its wall is being rolled out, so what the teeth found is written there. */
+  rolled: boolean
   reading: Reading
 }
 interface Memory {
   stars: Star[]
-  labelY: number
   shown: number
   /** How much of the running figures is out; a scan's own reading takes their place while it lasts. */
   detail: number
+  place: Place | null
+  /** The side the figures are drawn on now, and how far below the lip they begin. */
+  side: 1 | -1
+  drop: number
+  /** Fades while they change sides: gliding across the vessel they would be in the way. */
+  there: number
 }
 
 /**
@@ -59,54 +58,26 @@ interface Memory {
  * performance or from the clay; nothing here is there to look busy.
  */
 export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trace {
-  const pen = canvas.getContext('2d')!
+  const quill = createQuill(canvas)
+  const { pen, inkFor, ink, light, line, write, hush } = quill
   const ear = new Listener(workshop)
+  const sheets = createSheets(quill, ear, workshop)
   const memory = new Map<number, Memory>()
   let echoes: Echo[] = []
-  let brightness = (_x: number, _y: number): number => 0
-  /** 1 light ink on a dark ground … 0 dark ink on a bright one, for whatever is drawn next. */
-  let night = 0
-  const inkFor = (x: number, y: number): void => {
-    night = inkOver(brightness(x, y))
-  }
+  /** Where something is written already that the figures of the vessels have to leave room for. */
+  let taken: Rect[] = []
 
   const recall = (id: number): Memory => {
     let m = memory.get(id)
-    if (!m) memory.set(id, (m = { stars: [], labelY: NaN, shown: 0, detail: 1 }))
+    if (!m) memory.set(id, (m = { stars: [], shown: 0, detail: 1, place: null, side: 1, drop: NaN, there: 0 }))
     return m
   }
-  const ink = (alpha: number): string => {
-    const c = [lerp(24, 214, night), lerp(34, 230, night), lerp(48, 255, night)].map(Math.round)
-    return `rgb(${c[0]} ${c[1]} ${c[2]} / ${clamp(alpha, 0, 1)})`
-  }
-  const light = (clay: number, alpha: number): string => {
-    const rgb = clay === GOLD ? GOLD_LIGHT : (CLAY_SPECS[clay]?.light ?? GOLD_LIGHT)
-    const deep = rgb.map((x) => x ** 2.2)
-    const day = Math.min(1, DAY_INK / (0.21 * deep[0]! + 0.72 * deep[1]! + 0.07 * deep[2]!))
-    const c = rgb.map((x, i) => Math.round(255 * lerp(day * deep[i]!, x, night) ** (1 / 2.2)))
-    return `rgb(${c[0]} ${c[1]} ${c[2]} / ${clamp(alpha * lerp(1.3, 1, night), 0, 1)})`
-  }
-  const line = (x0: number, y0: number, x1: number, y1: number): void => {
-    pen.beginPath()
-    pen.moveTo(x0, y0)
-    pen.lineTo(x1, y1)
-    pen.stroke()
-  }
-  const write = (text: string, x: number, y: number, size = 10, align: CanvasTextAlign = 'left', family = MONO): void => {
-    pen.font = `${family === KANA ? 400 : 500} ${size}px ${family}`
-    pen.textAlign = align
-    pen.fillText(text, x, y)
-  }
-
-  /** Makes room in the drawing itself, so figures stay legible without a panel behind them. */
-  const hush = (x: number, y: number, w: number, h: number): void => {
-    pen.save()
-    pen.globalCompositeOperation = 'destination-out'
-    const soft = pen.createLinearGradient(x, 0, x + w, 0)
-    for (const [at, alpha] of [[0, 0], [0.06, 0.88], [0.86, 0.88], [1, 0]] as const) soft.addColorStop(at, `rgb(0 0 0 / ${alpha})`)
-    pen.fillStyle = soft
-    pen.fillRect(x, y, w, h)
-    pen.restore()
+  /** Written where it belongs; the figures of the vessels have to keep clear of it. */
+  const note = (text: string, x: number, y: number, size = 10, align: CanvasTextAlign = 'left'): void => {
+    write(text, x, y, size, align)
+    const w = pen.measureText(text).width
+    const left = align === 'left' ? x : align === 'right' ? x - w : x - w / 2
+    taken.push([left - 4, y - size - 2, left + w + 4, y + 4])
   }
 
   const trace: Trace = {
@@ -123,18 +94,20 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       pen.lineWidth = 1
       pen.textBaseline = 'alphabetic'
       const byTheClock = 1 - smoothstep(0.25, 0.6, frame.dusk)
-      brightness = behind ?? (() => byTheClock)
+      quill.brightness = behind ?? (() => byTheClock)
 
       const spot = lens(frame.camera, width, height)
       for (const s of ear.follow(frame.runtime, workshop)) remember(s, frame)
       for (const id of memory.keys()) if (!workshop.vessel(id)) memory.delete(id)
       listenForEchoes(frame)
 
+      taken = frame.tiles.filter((t) => t.alpha > 0.1).map((t): Rect => [t.x - 8, t.y - 8, t.x + t.w + 8, t.y + t.h + 8])
       if (trace.density > 0) {
         const arriving = new Map<number, number>()
         for (const link of workshop.world.links) edge(link, frame, spot, arriving)
         ruler(frame, width)
       }
+      taken.push(...sheets.step(frame, (v) => bounds(v, frame, spot), width, height, trace.density >= 2))
       const labels: Label[] = []
       for (const vessel of workshop.world.vessels) {
         const now = frame.runtime.vessels.get(vessel.id)
@@ -143,11 +116,12 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
           wake(vessel, frame, spot)
           comb(vessel, now, frame, spot)
         }
-        const label = tracker(vessel, now, frame, spot, width)
+        const label = tracker(vessel, now, frame, spot)
         if (label) labels.push(label)
       }
-      settle(labels, frame.dt)
+      settle(labels, width, height, frame.dt)
       for (const e of echoes) reading(e, frame, spot)
+      sheets.draw(frame, spot)
       for (const c of frame.contacts) finger(c, frame, spot, width)
     },
   }
@@ -244,13 +218,11 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
 
   // -- vessels -----------------------------------------------------------------------------------------------------
 
-  interface Label {
+  interface Label extends Tag {
     memory: Memory
-    x: number
-    y: number
-    side: 1 | -1
-    height: number
-    paint: (y: number) => void
+    /** Who gets to choose first. */
+    rank: number
+    paint(side: 1 | -1, top: number, shown: number): void
   }
 
   function bounds(vessel: Vessel, frame: FrameState, spot: (p: Vec3) => Spot): [number, number, number, number] | null {
@@ -274,14 +246,13 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     return [x0, y0, x1, y1]
   }
 
-  function tracker(
-    vessel: Vessel, now: VesselRuntime, frame: FrameState, spot: (p: Vec3) => Spot, width: number,
-  ): Label | null {
+  function tracker(vessel: Vessel, now: VesselRuntime, frame: FrameState, spot: (p: Vec3) => Spot): Label | null {
     const m = recall(vessel.id)
     const near = frame.hover?.vessel === vessel.id || frame.contacts.some((c) => c.vessel === vessel.id)
     const wanted = trace.density >= 2 || near ? 1 : trace.density === 0 ? 0 : now.burning ? 0.85 : now.cooling > 0 ? 0.6 : 0.45
+    const answering = echoes.some((e) => frame.time - e.born < READING - 0.6)
     m.shown = ease(m.shown, wanted, 7, frame.dt)
-    m.detail = ease(m.detail, echoes.some((e) => frame.time - e.born < READING - 0.6) ? 0 : 1, 9, frame.dt)
+    m.detail = ease(m.detail, answering || m.place?.short ? 0 : 1, 9, frame.dt)
     if (m.shown < 0.02) return null
     const box = bounds(vessel, frame, spot)
     if (!box) return null
@@ -299,22 +270,25 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     }
 
     const full = trace.density >= 2 || near
-    const side = x1 + 150 > width ? -1 : 1
-    const x = side === 1 ? x1 + 22 : x0 - 22
-    const align: CanvasTextAlign = side === 1 ? 'left' : 'right'
-    const paint = (y: number): void => {
+    const running = now.burning ? 28 : now.cooling > 0 ? 14 : 0
+    const height = 16 + running + (full ? 36 : 0)
+    const width = full ? 134 : running ? 112 : 14 * vessel.name.length + 8
+    const paint = (side: 1 | -1, top: number, visible: number): void => {
+      const x = side === 1 ? x1 + 18 : x0 - 18
+      const y = top + 13
+      const align: CanvasTextAlign = side === 1 ? 'left' : 'right'
       inkFor(x + 50 * side, y + 10)
-      if (m.detail > 0.3) hush(side === 1 ? x - 4 : x - 116, y - 12, 120, (full ? 70 : 44) * m.detail)
-      pen.strokeStyle = ink(0.3 * m.shown)
+      if (m.detail > 0.3) hush(side === 1 ? x - 4 : x - width, top + 1, width + 4, (height + 2) * m.detail)
+      pen.strokeStyle = ink(0.3 * visible)
       pen.beginPath()
-      pen.moveTo(side === 1 ? x1 : x0, y0 + arm)
+      pen.moveTo(side === 1 ? x1 : x0, clamp(y - 4, y0 + arm, y1 - arm))
       pen.lineTo(x - 7 * side, y - 4)
       pen.lineTo(x - 3 * side, y - 4)
       pen.stroke()
-      pen.fillStyle = ink(0.95 * m.shown)
+      pen.fillStyle = ink(0.95 * visible)
       write(vessel.name, x, y, 13, align, KANA)
       if (m.detail < 0.02) return
-      const shown = m.shown * m.detail
+      const shown = visible * m.detail
       let at = y + 15
       const row = (text: string, alpha = 0.62): void => {
         pen.fillStyle = ink(alpha * shown)
@@ -338,7 +312,8 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
         at += 10
       }
     }
-    return { memory: m, x, y: y0 + 6, side, height: full ? 74 : 42, paint }
+    const wake: Rect | null = now.burning && trace.density > 0 ? [x0 - 120, y0, x0, y1] : null
+    return { memory: m, id: vessel.id, box: [x0, y0, x1, y1], wake, width, height, least: 16, rank: near ? 2 : now.burning ? 1 : 0, paint }
   }
 
   function meters(now: VesselRuntime, x: number, y: number, side: 1 | -1, shown: number): void {
@@ -351,20 +326,25 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     })
   }
 
-  /** Labels that would collide push each other apart, and glide rather than jump. */
-  function settle(labels: Label[], dt: number): void {
-    labels.sort((a, b) => a.y - b.y)
-    for (const side of [1, -1] as const) {
-      const column = labels.filter((l) => l.side === side)
-      for (let i = 1; i < column.length; i++)
-        for (let j = 0; j < i; j++) {
-          const [a, b] = [column[j]!, column[i]!]
-          if (Math.abs(a.x - b.x) < 120 && b.y < a.y + a.height && b.y + b.height > a.y) b.y = a.y + a.height
-        }
-    }
-    for (const l of labels) {
-      l.memory.labelY = Number.isFinite(l.memory.labelY) ? ease(l.memory.labelY, l.y, 12, dt) : l.y
-      l.paint(l.memory.labelY)
+  /** Everybody's figures where there is room for them; the most important ones choose first and are drawn last. */
+  function settle(labels: Label[], width: number, height: number, dt: number): void {
+    labels.sort((a, b) => b.rank - a.rank || a.id - b.id)
+    const before = new Map<number, Place>()
+    for (const { id, memory: { place } } of labels) if (place) before.set(id, place)
+    const places = arrange(labels, taken, width, height, before)
+    for (const { id, memory: m, box, paint } of labels.reverse()) {
+      const to = places.get(id)
+      if (!to) continue
+      const drop = to.y - box[1]
+      const stays = m.place !== null && m.side === to.side
+      m.place = to
+      m.there = ease(m.there, stays ? 1 : 0, stays ? 9 : 16, dt)
+      if (stays) m.drop = ease(m.drop, drop, 12, dt)
+      else if (m.there < 0.06 || Number.isNaN(m.drop)) {
+        m.side = to.side
+        m.drop = drop
+      }
+      paint(m.side, box[1] + m.drop, m.shown * m.there)
     }
   }
 
@@ -384,7 +364,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       pen.fillStyle = embers.length > 0 ? light(2, 0.95) : ink(trace.density >= 2 ? 0.6 : 0.36)
       const odds = link.amount < 0.995 ? `  ${Math.round(link.amount * 100)} %` : ''
       const left = embers.length > 0 ? (1 - Math.max(...embers.map((e) => e.t))) * link.beats : link.beats
-      write(`${embers.length > 0 ? '−' : ''}${left.toFixed(embers.length > 0 ? 2 : 0)} 拍${odds}`, p.x + 8, p.y - 6, 10)
+      note(`${embers.length > 0 ? '−' : ''}${left.toFixed(embers.length > 0 ? 2 : 0)} 拍${odds}`, p.x + 8, p.y - 6)
       return
     }
     if (trace.density < 2) return
@@ -397,7 +377,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     const what = { mouth: '熱', rim: 'ねじれ', body: '胴', foot: '回転' }[link.zone]
     inkFor(p.x, p.y - 38 - row * 14)
     pen.fillStyle = ink(0.6)
-    write(
+    note(
       link.kind === 'water' ? `水 ${flow > QUIET ? `${decibels(flow)} dB` : '—'}` : `風 → ${what} ${link.amount.toFixed(2)}`,
       p.x, p.y - 34 - row * 14, 10, 'center',
     )
@@ -452,6 +432,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       }
       if (row > 11) break
     }
+    taken.push([centre - half, 0, centre + half, y + 18 + row * 5], [0, 0, 130, 76], [width - 220, 0, width, y + 8])
 
     inkFor(70, y)
     pen.fillStyle = ink(0.75 * alpha)
@@ -503,13 +484,18 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
   }
 
   function listenForEchoes(frame: FrameState): void {
-    for (const scan of frame.scans)
-      for (const vessel of workshop.world.vessels) {
-        const reached = scan.radius - Math.hypot(vessel.x - scan.x, vessel.z - scan.z)
-        const fresh = reached >= 0 && reached < SCAN_SPEED * Math.max(0.05, frame.dt * 1.5)
-        if (fresh && !echoes.some((e) => e.vessel === vessel.id && frame.time - e.born < 0.3))
-          echoes.push({ vessel: vessel.id, born: frame.time - reached / SCAN_SPEED, reading: ear.survey(vessel.id, vessel.beats) })
+    for (const scan of frame.scans) {
+      const away = (v: Vessel): number => Math.hypot(v.x - scan.x, v.z - scan.z)
+      // A wave that starts under a vessel was meant for this one, and only this one reports; the others just hear it pass.
+      const meant = workshop.world.vessels.find((v) => away(v) < 0.3)
+      for (const vessel of meant ? [meant] : workshop.world.vessels) {
+        const reached = scan.radius - away(vessel)
+        const fresh = scan.radius > 0 && reached >= 0 && reached < SCAN_SPEED * Math.max(0.05, frame.dt * 1.5)
+        if (!fresh || echoes.some((e) => e.vessel === vessel.id && frame.time - e.born < 0.3)) continue
+        echoes.push({ vessel: vessel.id, born: frame.time - reached / SCAN_SPEED, rolled: meant !== undefined, reading: ear.survey(vessel.id, vessel.beats) })
+        if (meant) sheets.open(vessel.id, frame.time)
       }
+    }
     echoes = echoes.filter((e) => frame.time - e.born < READING && workshop.vessel(e.vessel))
   }
 
@@ -547,7 +533,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       inkFor(p.x + length, p.y)
       pen.strokeStyle = light(t.clay, alpha * (0.55 + 0.45 * flash))
       line(p.x, p.y, p.x + length, p.y)
-      if (labelled - p.y < 11) continue
+      if (echo.rolled || labelled - p.y < 11) continue
       labelled = p.y
       pen.fillStyle = light(t.clay, alpha * (0.6 + 0.4 * flash))
       write(`${noteName(t.hz)} ${t.peak.toFixed(2)}${t.marks > 1 ? ` ×${t.marks}` : ''}`, p.x + length + 5, p.y + 3, 9)

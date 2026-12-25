@@ -1,6 +1,8 @@
 import { CLAY_SPECS } from '../../core/contract.ts'
 import { PART } from '../mesh.ts'
 import { COMMON, LAMPS, TEETH_W, WALLS, vec3 } from './common.ts'
+import { LEVELS, WELLS } from './ground.ts'
+import { MATTER, STAR } from './matter.ts'
 import { SKY } from './sky.ts'
 
 /** How stored relief becomes glass. Shared by the wall itself and by the map of light it lets through. */
@@ -17,7 +19,12 @@ uniform sampler2DArray uFieldB; // clays 4, 5, gold, press
 vec4 bead(vec4 a) { return sqrt(clamp(1. + log(max(a, 1e-4)) * .4, 0., 1.)) * (DOME + (1. - DOME) * a); }
 vec4 beadSlope(vec4 a) {
   vec4 s = sqrt(clamp(1. + log(max(a, 1e-4)) * .4, 0., 1.));
-  return step(1e-3, s) * (.2 / (max(a, .05) * max(s, .22)) * (DOME + (1. - DOME) * a) + (1. - DOME) * s);
+  vec4 k = step(1e-3, s) * (.2 / (max(a, .05) * max(s, .22)) * (DOME + (1. - DOME) * a) + (1. - DOME) * s);
+#ifdef ROUND
+  // An ellipse is infinitely steep at its edge. Light thrown far by that edge lands as loose dots instead of a curve.
+  k = mix(k, vec4(1.25), ROUND);
+#endif
+  return k;
 }
 
 // Strokes start within two columns; at that steepness a droplet looks chipped, so its nose is rounded a little.
@@ -150,6 +157,10 @@ ${WALLS}
 ${LAMPS}
 ${SKY}
 ${SKIN}
+${STAR}
+${WELLS}
+${LEVELS}
+${MATTER}
 uniform int uIndex;
 uniform int uPlain;
 uniform sampler2D uTeeth;
@@ -159,7 +170,8 @@ out vec4 oColor;
 
 const vec3 SHELL[6] = vec3[6](${SHELL.map(vec3).join(', ')});
 const vec3 GLAZE[6] = vec3[6](${CLAY_SPECS.map((c) => vec3(c.glaze)).join(', ')});
-const vec3 LIGHT[6] = vec3[6](${CLAY_SPECS.map((c) => vec3(c.light)).join(', ')});
+// What the cut edge of a wall lets out of the light that runs inside it.
+const vec3 TRIM[6] = vec3[6](vec3(.86, .94, 1.), vec3(.30, 1., .66), vec3(1., .40, .14), vec3(.52, .28, 1.), vec3(.66, .80, 1.), vec3(.16, .36, 1.));
 const vec3 KEY = vec3(-.735, .655, .175); // raking from the side of the comb, so that relief reads as relief
 
 // The lamps of the room cool as they are turned down.
@@ -169,17 +181,17 @@ vec3 daylight(vec3 n, float key) {
   return (room * .47 + vec3(1., .985, .955) * key * .80) * mix(vec3(1), vec3(.62, .80, 1.12), uMood.x);
 }
 
-// The star through thin alumina, by the cosine between line of sight and star: white, gold, rose, violet.
-vec3 sunset(float c) {
-  return vec3(1., .985, .96) * 2.4 * pow(c, 420.) + vec3(1., .86, .67) * .46 * pow(c, 64.)
-    + vec3(1., .69, .55) * .115 * pow(c, 14.) + vec3(.58, .56, .82) * .052 * pow(c, 3.4);
-}
-
 // Interference in a film a few hundred nanometres thick.
 vec3 film(float c, float nm) {
   float path = 2. * 1.7 * nm * sqrt(1. - (1. - c * c) / 2.89);
   vec3 s = sin(TAU * .5 * path / vec3(640., 535., 455.));
   return s * s;
+}
+
+// A star behind glowing alumina: white to gold to rose, and what is scattered sideways comes out blue. c: how straight it is looked at.
+vec3 sunset(float c) {
+  return vec3(1., .985, .96) * 2.4 * pow(c, 420.) + vec3(1., .86, .67) * .46 * pow(c, 64.)
+    + vec3(1., .69, .55) * .115 * pow(c, 14.) + vec3(.58, .56, .82) * .052 * pow(c, 3.4);
 }
 
 // Multisampling smooths edges, not highlights: where the surface turns within one pixel its reflection has to be blurred,
@@ -274,6 +286,14 @@ void main() {
   float grain = cos(py * TAU) * .5 * seen;
 
   vec3 color;
+  // A place in the clay itself: what grew in the wall turns with it.
+  vec3 m = vec3(sin(u * TAU) * w.x, y, cos(u * TAU) * w.x) + layer * vec3(.37, .71, .19);
+  float seed = layer * .173 + .1, level = V2[i].w, night = uMood.x;
+  // White-hot, all materials are alike: what they were made of gives way to how hot they are.
+  float melt = smoothstep(.5, .75, heat);
+  vec3 star = starTint(i) * glow;
+  vec3 dozing = vec3(1., .16, .035) * (1. - glow) * breath(seed) * night;
+  float perColumn = pixel / (TAU * w.x / COLS);
 
   if (part != ${PART.outside}) {
     vec3 N;
@@ -285,8 +305,8 @@ void main() {
     } else if (part == ${PART.inside}) {
       N = -Nw;
       N = normalize(N + vec3(0., (fract(py) - .5) * .5 * seen, 0.));
-      float depth = H - y, m = wallAt(i, 1.).x;
-      open = m * m / (m * m + depth * depth * 1.4);
+      float depth = H - y, wide = wallAt(i, 1.).x;
+      open = wide * wide / (wide * wide + depth * depth * 1.4);
     } else if (part == ${PART.bottom}) {
       N = normalize(mix(vec3(0., 1., 0.), -Nw, smoothstep(.2, 1., vG.z)));
       open = .12;
@@ -295,31 +315,45 @@ void main() {
       open = .25;
     }
     float key = max(dot(N, KEY), 0.) * (part == ${PART.lip} ? 1. : open * open);
-    color = shell * daylight(N, key) * open * day;
-    float facing = max(dot(N, -fromCore), 0.);
-    if (part == ${PART.lip}) color += shell * lamp * facing * .10;
-    else if (part != ${PART.base}) {
-      // The inside is dark lustre: a white one turned into a flat bright disc from above. The light of the marks shows
-      // through it, so that the score can also be read by looking in.
-      float up = part == ${PART.inside} ? v : 0.;
-      vec3 h = normalize(V - fromCore);
-      color += vec3(.40, .60, 1.) * lamp * lamp * facing * .0032;
-      color += vec3(1., .95, .88) * lamp * (.030 * pow(max(dot(N, h), 0.), 18.) + .10 * pow(max(dot(N, h), 0.), 240.));
-      if (part == ${PART.inside}) color += textureLod(uLamp, vec3(u + .5 / COLS, up, layer), 3.).rgb * lamp * (.35 + .65 * flare) * .16;
-    }
-    float f = .05 + .95 * pow(1. - max(dot(N, V), 0.), 5.);
+    color = shell * daylight(N, key) * open * day * (bodyId == 0 ? .35 : 1.);
+    float facing = max(dot(N, -fromCore), 0.), keep = 0.;
     if (part == ${PART.lip}) {
-      color = mix(color, surroundings(vP, reflect(-V, N), max(.06, calm(N))), clamp(f * 1.6 + .05, 0., 1.));
+      vec3 R = reflect(-V, N);
+      float f = .05 + .95 * pow(1. - max(dot(N, V), 0.), 5.);
+      vec3 F = bodyId == 2 ? COPPER : vec3(clamp(f * 1.6 + .05, 0., 1.));
+      color += shell * lamp * facing * .10;
+      color = mix(color, surroundings(vP, R, max(.06, calm(N))) + strips(R, V, .12) * (1. - melt), F * (1. - .8 * melt));
       // light runs up inside the wall and leaves at its cut edge, as in a sheet of acrylic
-      color += vec3(.86, .94, 1.) * starTint(i) * glow * (.03 + .62 * pow(max(N.y, 0.), 9.));
+      color += TRIM[bodyId] * (star * (.03 + .62 * pow(max(N.y, 0.), 9.)) + (dozing * .08 + vec3(.05, .06, .08) * night) * pow(max(N.y, 0.), 3.)) * (1. - melt);
+      keep = bodyId == 4 ? .80 : bodyId == 0 ? .30 : 0.;
+      if (bodyId == 4) color *= .35;
+    } else if (part != ${PART.base}) {
+      float up = part == ${PART.inside} ? v : 0.;
+      vec3 h = normalize(V - fromCore), here = lamp * (.35 + .65 * facing) + dozing * .30 / (dw * dw + .05);
+      vec3 shine = vec3(1., .95, .88) * lamp * (.030 * pow(max(dot(N, h), 0.), 18.) + .10 * pow(max(dot(N, h), 0.), 240.));
+      float cover;
+      vec3 print = part == ${PART.inside} ? printFrom(vec2(u, up), layer, lamp * flare, glow, perColumn, cover) : vec3(0);
+      if (part == ${PART.bottom}) cover = 0.;
+      vec4 veins = texture(uGas, m * .42);
+      if (bodyId == 0) { color += print + shine + here * .010; keep = .84 * (1. - .85 * cover); }
+      else if (bodyId == 1) color += pow(vec3(.22, .86, .56), vec3(.6 + 1.5 * veins.r)) * here * .15 + shine + print * .5;
+      else if (bodyId == 2) color += COPPER * (here * .045 + shine * 3.) + print * .4;
+      else if (bodyId == 3) color += shine * 1.6 + vec3(.30, .10, .62) * here * .010 + print;
+      else if (bodyId == 4) { color += vec3(.52, .70, 1.) * here * .075 * (.4 + 1.2 * veins.r) + vec3(.012, .016, .024) * night + print; keep = .42; }
+      else { color += vec3(.03, .10, .85) * here * .085 + shine + print + (uPlain == 0 ? crawling(m, glow, level) : vec3(0)); keep = .40 * (1. - .85 * cover); }
     }
-    color += ember(heat) * scorch(heat) * (part == ${PART.lip} ? .5 : 1.2);
+    color *= 1. - .85 * melt;
+    vec3 burning = ember(heat) * scorch(heat) * (part == ${PART.lip} ? .5 : 1.2);
+    color += burning;
+    keep *= 1. - min(max3(burning), 1.);
     if (part == ${PART.lip} && V7[i].y > .003) {
       vec3 s = sheen(430. + 620. * vG.z + 260. * sin(TAU * turn * 2. - TIME * 1.6));
       float run = pow(.5 + .5 * cos(TAU * (turn - TIME * .22)), 24.);
       color = mix(color, color * (.25 + s) + (s * (.35 + glow * .5) + run * 1.6) * mix(.10, 1., uMood.x), V7[i].y);
+      keep *= 1. - V7[i].y;
     }
-    oColor = vec4(squash(color), 1.);
+    color = squash(max(color, 0.));
+    oColor = vec4(color, 1. - keep * (1. - max3(color)));
     return;
   }
 
@@ -354,35 +388,128 @@ void main() {
   float ao = mix(.72, 1., foot);
   vec3 E = daylight(N, key) * ao;
 
-  // ---- the bare ceramic
-  vec3 bare = shell * (1. + grain * .030) * E * day;
-  float straight = max(dot(-V, -fromCore), 0.);
-  // Thin alumina, like the tube of a sodium lamp, and as opalescent as a thin sky: around the star it is a sunset, white to
-  // gold to rose, and what is scattered sideways comes out blue. With warm tones alone the vessels looked like varnished wood.
-  // A bolder pattern in the wall (a printed lattice was tried) competed with the marks and read as folk pottery.
-  float reach = pow(.80 / dw, 3.) * (.25 + .75 * max(dot(Nw, fromCore), 0.));
-  vec3 bareGlow = mix(vec3(1.), shell / max3(shell), .5) * starTint(i) * glow * (1. + grain * .10) * (vec3(.24, .38, .80) * .017 * reach + sunset(straight));
-  if (bodyId == 3) bareGlow *= .34;
-
-  // ---- what is printed on it
+  // ---- what is printed on it: shares of the clays, and the tilt of its surface against the wall
   float sum = max(total, 1e-3);
   vec4 wa = s.a / sum;
   vec2 wb = s.b / sum;
   vec3 q = N - Nw * dot(N, Nw);
-  float rim = smoothstep(.12, .85, length(q));
+  float lean = length(q), rim = smoothstep(.12, .85, lean);
   float thick = clamp(s.h / RELIEF_CLAY, 0., 1.3);
+
+  // ---- the wall itself, and all that is seen through it
+  float nv0 = max(dot(Nw, V), 0.), out_ = sqrt(max(1. - nv0 * nv0, 0.)); // 0 in the middle, 1 on the silhouette
+  vec3 right = normalize(uRayX.xyz), up = normalize(uRayY.xyz);
+  float lens = (1.15 * wa.x + .8 * wa.w + .8 * wb.y + .3 * wa.y) * cover;
+  vec3 d = normalize(-V - q * lens - (Nw - V * nv0) * .20 * sq(out_));
+  vec3 toStar = core - vP;
+  float tc = dot(toStar, d);
+  vec3 miss = d * tc - toStar;
+  float off = max(length(miss), .035);
+  float toward = max(dot(d, normalize(toStar)), 0.);
+  vec3 beneath = vec3(0), bareF = vec3(.045 + .955 * pow(1. - nv, 5.));
+  float bareRough = .02, keep = 0.;
+  if (bodyId == 0 || bodyId == 4 || bodyId == 5) {
+    vec3 gone = across(i, vP, d);
+    float veil = 0., fog = (atan((gone.x - tc) / off) + atan(tc / off)) / off;
+    vec4 disc = tc > 0. ? starFace(vec2(dot(miss, right), dot(miss, up)) / STAR_R, glow, heat, seed, level) : vec4(0);
+    vec3 beyond = vec3(0);
+    float cut = 0.;
+    if (uPlain == 0 && gone.z > .5) {
+      vec3 P2 = vP + d * gone.x, from = P2 - core;
+      vec2 axis = axisAt(i, gone.y);
+      float turn2 = atan(P2.x - axis.x, P2.z - axis.y) / TAU, u2 = columnAt(turn2, gone.y, twist, phase);
+      beyond = printFrom(vec2(u2, gone.y), layer, star * 1.15 / (dot(from, from) + .02) * (.55 + 2.1 * struck(i, turn2)), glow, perColumn, cut);
+      if (bodyId == 5) {
+        float r2 = wallAt(i, gone.y).x;
+        beyond += crawling(vec3(sin(u2 * TAU) * r2, gone.y * H, cos(u2 * TAU) * r2) + layer * vec3(.37, .71, .19), glow, level) * .6;
+      }
+    }
+    float clear = (1. - .85 * cut) * (1. - disc.a);
+    // Towards the silhouette the wall turns into a lens and shows the room behind it upside down, split into colours.
+    vec2 radius = w.x / (away * uMisc.x) * uSize.zw;
+    vec2 bend = -(vec2(dot(Nw, right), dot(Nw, up)) * .95 * sq(smoothstep(.30, 1., out_)) + vec2(dot(q, right), dot(q, up)) * lens) * radius;
+    float bent = max(smoothstep(.42, .72, out_), cover * step(.05, lens));
+    vec3 room = vec3(0);
+    if (uPlain == 0 && bent > .003) {
+      vec2 at = gl_FragCoord.xy * uSize.zw;
+      room = vec3(unsquash(textureLod(uBehind, at + bend * .93, 0.).rgb).r, unsquash(textureLod(uBehind, at + bend, 0.).rgb).g, unsquash(textureLod(uBehind, at + bend * 1.07, 0.).rgb).b);
+    }
+    if (bodyId == 0) {
+      // Where the line of sight stays inside the wall it runs a long way through glass, along light that is caught in there.
+      float edge = smoothstep(.86, .94, out_) * smoothstep(1., .955, out_), line = exp(-sq((out_ - .885) / .022));
+      float caught = .15 + .85 * exp(-sq((v - CORE_V) * 2.4)) * (.4 + 1.2 * vnoise(vec2(v * 26., layer)));
+      vec3 tint = pow(vec3(.90, .975, .965), vec3(min(1. / max(nv0, .1), 7.))) * (1. - .55 * line);
+      beneath = tint * (disc.rgb + star * fog * .0042 + dozing * fog * .0016 + beyond * (1. - disc.a) + room * clear * bent);
+      beneath += (star * .17 * caught + dozing * .03 * caught + vec3(.014, .024, .042) * night) * edge;
+      beneath += shell * E * day * .10;
+      keep = luma(tint) * clear * (1. - bent);
+    } else if (bodyId == 4) {
+      // Frozen smoke has no surface. What one sees is how much of it the line of sight has crossed, so the outline dissolves.
+      float puff = texture(uGas, m * .50 + vec3(0., TIME * .006, 0.)).r * .66 + texture(uGas, m * 1.7 - vec3(0., TIME * .011, 0.)).r * .34;
+      float dense = .34 + 2.0 * smoothstep(.28, .78, puff);
+      veil = 1. - exp(-gone.x * dense);
+      vec3 blue = mix(vec3(.34, .55, 1.), vec3(1., .92, .82), exp(-off * 2.6));
+      beneath = disc.rgb * exp(-max(tc, 0.) * dense * .9) + blue * (star * fog * .024 + dozing * fog * .006) * (.30 + 1.0 * puff) * smoothstep(0., .55, veil);
+      beneath += beyond * (1. - veil * .8) + vec3(.020, .030, .050) * night * veil * (.5 + puff) + shell * E * day * veil;
+      beneath += room * (1. - veil) * bent * .8;
+      keep = (1. - veil) * clear * (1. - bent * .8);
+      bareF = vec3(0);
+      bareRough = .7;
+    } else {
+      vec3 tint = pow(vec3(.10, .26, .94), vec3(.50 / max(nv0, .16)));
+      beneath = tint * (disc.rgb * 1.3 + star * fog * .010 + dozing * fog * .004 + beyond * (1. - disc.a) * 1.3 + room * clear * bent * .8);
+      beneath += vec3(.012, .045, .55) * (star * (.05 + .20 * smoothstep(.80, .97, out_)) + vec3(.03) * night) + GLAZE[5] * E * day * .6;
+      if (uPlain == 0) beneath += crawling(m, glow, level);
+      keep = luma(tint) * clear * (1. - bent) * .8;
+      bareF *= 1.3;
+    }
+  } else if (bodyId == 1) {
+    // Nephrite lets light in a long way and never lets it out where it went in.
+    vec4 veins = texture(uGas, m * .36), fine = texture(uGas, m * 1.9);
+    float path = (.55 + 2.1 * smoothstep(.28, .78, veins.r * .68 + fine.r * .32)) / max(nv0, .26);
+    vec3 deep = pow(vec3(.12, .72, .52), vec3(path));
+    beneath = deep * (star * (.19 / (dw * dw + .10)) * (.35 + .65 * max(dot(Nw, fromCore), 0.)) * .5 + dozing * .04 / (dw * dw + .1));
+    beneath += sqrt(deep) * vec3(1., 1., .84) * (star * (pow(toward, 70.) * 1.2 + pow(toward, 10.) * .24) + dozing * vec3(.6, 1., 1.) * pow(toward, 26.) * .30);
+    beneath += (vec3(.005, .024, .018) * (.22 + 1.6 * pow(out_, 5.)) * night + GLAZE[1] * E * day * .85) * (.6 + .8 * veins.b);
+    bareRough = .13;
+    bareF *= 2.2;
+  } else if (bodyId == 2) {
+    // Cast and never polished: oxide in the hollows, bare metal where hands have been.
+    float dull = smoothstep(.36, .66, texture(uGas, m * .47).r * .6 + texture(uGas, m * 2.3).b * .4);
+    bareF = mix(COPPER, vec3(1.), pow(1. - nv, 5.)) * mix(1., .34, dull);
+    bareRough = mix(.10, .34, dull);
+    beneath = COPPER * E * day * .25 + COPPER * vec3(.010, .011, .014) * night;
+    float hot = sq(smoothstep(.78, 1., v)) + .6 * sq(smoothstep(.16, 0., v));
+    beneath += ember(.62) * hot * (glow * .20 + .9 * sq(heat)) * (1. - .5 * dull);
+  } else {
+    vec4 disc = tc > 0. ? starFace(vec2(dot(miss, right), dot(miss, up)) / STAR_R, glow, heat, seed, level) : vec4(0);
+    // A black mirror. Only where it is thin does it admit that it is glass, and a violet one.
+    float thin = sq(smoothstep(.72, 1., v)) + .35 * sq(smoothstep(.10, 0., v));
+    // The star stands in it as it does in the filter one watches an eclipse through.
+    beneath = vec3(.36, .12, .80) * (star * (.026 * pow(toward, 9.) + .10 * thin) + vec3(.020) * night * thin) + disc.rgb * vec3(.24, .13, .19);
+    bareF = vec3(.085 + .915 * pow(1. - nv, 5.));
+    bareRough = .006;
+  }
+
+  if (melt > .001) {
+    float reach = pow(.80 / dw, 3.) * (.25 + .75 * max(dot(Nw, fromCore), 0.));
+    vec3 lit = star * (vec3(.24, .38, .80) * .017 * reach + sunset(max(dot(-V, -fromCore), 0.)));
+    if (bodyId == 5 && uPlain == 0) lit += crawling(m, glow, level) * vec3(1., .80, .55) * .6;
+    beneath = mix(beneath, lit, melt);
+    bareF = mix(bareF, vec3(.045 + .70 * pow(1. - nv, 5.)), melt);
+    bareRough = mix(bareRough, .24, melt);
+    keep *= 1. - melt;
+  }
+
   // a convex drop gathers the light on the side away from the lamp and stays dark at its contact line
   float gather = mix(.72, 1.85, smoothstep(-.45, .7, -dot(q, KEY) * 1.5));
-  vec3 under = shell * daylight(Nw, clamp((keyMacro + .18) / 1.18, 0., 1.)) * ao * day;
-
-  vec3 glass = under * gather * pow(vec3(.60, .845, .875), vec3(thick * 1.2)) * mix(1., .42, smoothstep(.55, 1., rim));
   vec3 jade = GLAZE[1] * (.55 + .5 * key + .75 * gather * .5) * (.75 + .5 * thick) * day * ao
     * (.86 + .28 * vnoise(vec2(u * 900., v * 210.)));
   vec3 copper = GLAZE[2] * E * .35 * day;
   vec3 obsidian = GLAZE[3] * E * day;
-  vec3 smoke = mix(under, vec3(.60, .70, .82) * (.75 + .35 * key) * day * ao, .72);
+  vec3 smoke = vec3(.60, .70, .82) * (.75 + .35 * key) * day * ao * .72;
   vec3 volt = (GLAZE[5] * (.5 + .7 * gather) + vec3(.02, .10, .42) * (1. - rim) * .55) * day * ao;
-  vec3 body = glass * wa.x + jade * wa.y + copper * wa.z + obsidian * wa.w + smoke * wb.x + volt * wb.y;
+  vec3 body = jade * wa.y + copper * wa.z + obsidian * wa.w + smoke * wb.x + volt * wb.y;
 
   // Glass in the dark, as photographers light it: the body stays clear and shows the wall, the light that ran up inside
   // leaves along the steep edge, most of it on the side away from the star, and somewhere stands a small image of the star
@@ -392,7 +519,6 @@ void main() {
   float hit = struck(i, turn);
   vec3 side = fromCore - Nw * dot(fromCore, Nw) + Nw * dot(V, Nw) - V; // along the wall, away from star and eye
   side /= max(length(side), .12);
-  float lean = length(q);
   float far = clamp(dot(q, side) / max(lean, .05) * .5 + .5, 0., 1.);
   far *= far;
   // From afar a bright rim around a clear drop is only an outline, so there the light fills the whole drop like a pearl.
@@ -402,9 +528,9 @@ void main() {
   vec3 soft = vec3(smoothstep(.10, .95, lean) * mix(.12, 1., far));
   float aim = max(dot(normalize(-V - q * 1.35), -fromCore), 0.);
   float focus = pow(aim, 30.), spark = pow(aim, 900.);
-  float halo = pow(straight, 7.);
+  float halo = pow(max(dot(-V, -fromCore), 0.), 7.);
   float edge = rim * (1. - .6 * smoothstep(.75, 1., rim));
-  vec3 clear = bareGlow * (1.15 - .75 * smoothstep(.3, .8, lean));
+  vec3 clear = beneath * mix(1., gather, day) * pow(vec3(.74, .90, .92), vec3(thick)) * (1.15 - .75 * smoothstep(.3, .8, lean));
   float cloud = .45 + 1.1 * vnoise(vec2(u * 260., v * 60.)) * (.5 + .5 * vnoise(vec2(u * 900., v * 210.)));
 
   vec3 through = (clear + LIGHT[0] * lg * (small * (.035 + .05 * far) + .14 * focus + 7. * spark + .80 * seam + .30 * hit)) * wa.x;
@@ -414,9 +540,14 @@ void main() {
   through += mix(LIGHT[3], vec3(.30, .85, 1.), .5 * rim) * lg * mix(vec3(.85), 1.5 * iris, .5) * (.010 + .22 * edge * edge + 3. * spark + .55 * seam + .30 * hit) * wa.w;
   through += mix(LIGHT[4], vec3(1., .55, .22), clamp(thick * .9, 0., .8)) * lg * (.06 + .25 * focus) * wb.x;
   through += LIGHT[5] * lg * (.010 + .04 * soft + .09 * focus + 6. * spark + .95 * seam + .5 * hit) * wb.y;
+  // what shines out of the wall also has to come through the print
+  through += beneath * (vec3(.55, 1.25, .95) * wa.y + vec3(.75, .26, .10) * wa.z + vec3(.16, .10, .26) * wa.w + vec3(.72) * wb.x + vec3(.10, .24, .85) * wb.y);
   // copper never quite cools; the indigo crystal fluoresces on its own
   through += vec3(1., .085, .006) * wa.z * (.006 + .055 * molten * (1. - .6 * rim)) * mix(.55, 1.6, max(glow, heat));
   through += vec3(.02, .09, .9) * wb.y * .035;
+  // While the fire is out the clays give back the light they have stored, or a piece could not be read before it plays.
+  vec3 stored = LIGHT[0] * .62 * wa.x + LIGHT[1] * wa.y * .75 + LIGHT[2] * wa.z * .85 + LIGHT[3] * wa.w * .85 + LIGHT[4] * wb.x * .55 + LIGHT[5] * wb.y * 1.3;
+  through += stored * (.045 + .16 * soft + .24 * edge) * (.86 + .14 * sin(TIME * .8 + seed * 40. + v * 5.)) * (1. - glow) * night;
 
   float f5 = pow(1. - nv, 5.);
   vec3 F = (vec3(.055) + .95 * f5) * (wa.x + wa.y + wb.y)
@@ -425,31 +556,37 @@ void main() {
     + vec3(.012) * wb.x;
   float rough = .045 * wa.x + .10 * wa.y + .26 * wa.z + .015 * wa.w + .7 * wb.x + .05 * wb.y;
 
-  color = mix(bare, body, cover);
+  color = body * cover;
   // Light from inside is kept apart: metals reflect red, and taking that share off their own glow turned gold olive.
-  vec3 shining = mix(bareGlow, through, cover);
+  vec3 shining = mix(beneath, through, cover);
 
   // gold seam: a flat trace laid into the crack
   vec3 goldF = mix(vec3(1., .61, .22), vec3(1.), f5);
   color = mix(color, vec3(.30, .17, .045) * E * day, s.gold);
-  F = mix(F * cover + (vec3(.045) + .70 * f5) * (1. - cover), goldF * .8, s.gold);
-  rough = mix(mix(.24, rough, cover), .32, s.gold);
+  F = mix(mix(bareF, F, cover), goldF * .8, s.gold);
+  rough = mix(mix(bareRough, rough, cover), .32, s.gold);
   // the crack is where the star shines through the gold leaf
-  shining = mix(shining, vec3(1., .42, .095) * lg * (.035 + .22 * pow(vnoise(vec2(u * 150., v * 38.)), 3.)), s.gold);
+  float leaf = pow(vnoise(vec2(u * 150., v * 38.)), 3.);
+  shining = mix(shining, vec3(1., .42, .095) * (lg * (.035 + .22 * leaf) + (1. - glow) * night * (.03 + .10 * leaf)), s.gold);
+  keep *= (1. - cover) * (1. - s.gold) * (1. - clamp(max3(F), 0., 1.));
 
   rough = max(rough, calm(N));
 
   vec3 R = reflect(-V, N);
   if (dot(R, Nw) < 0.) R = normalize(R - Nw * dot(R, Nw) * 1.4);
-  vec3 seenIn = surroundings(vP, R, rough);
+  vec3 seenIn = surroundings(vP, R, rough) + strips(R, V, rough) * (1. - melt);
+  if (uPlain == 0 && rough < .3 && melt < 1.) seenIn += linesIn(vP, R, rough) * (1. - melt);
   color = color * (1. - clamp(F, 0., 1.)) + shining * (1. - .7 * f5) + seenIn * F * mix(1., ao, .5);
+
+  // how much of a light that falls on it the bare wall throws back to all sides
+  vec3 matt = bodyId == 0 ? vec3(.05) : bodyId == 1 ? GLAZE[1] * .8 : bodyId == 2 ? COPPER * .14 : bodyId == 3 ? vec3(.008) : bodyId == 4 ? vec3(.30, .36, .44) : GLAZE[5] * .4;
 
   // the far sun
   if (uMood.w > .2) {
     float s0 = 1.;
     for (int j = 0; j < COUNT; j++) if (j != i) s0 *= sunned(j, vP);
     float ns = max(dot(N, SUN), 0.) * smoothstep(-.05, .12, dot(Nw, SUN)) * s0;
-    vec3 skin = mix(shell, GLAZE[0] * .25 * wa.x + GLAZE[1] * wa.y * .8 + GLAZE[2] * wa.z * .2 + GLAZE[4] * wb.x + GLAZE[5] * wb.y, cover);
+    vec3 skin = mix(matt, GLAZE[0] * .25 * wa.x + GLAZE[1] * wa.y * .8 + GLAZE[2] * wa.z * .2 + GLAZE[4] * wb.x + GLAZE[5] * wb.y, cover);
     color += skin * vec3(1., .97, .92) * ns * .95 * SUNLIGHT;
   }
 
@@ -460,7 +597,7 @@ void main() {
     vec3 e = coreLight(j, vP, pixel, l, dist) / (.5 + dist * dist * .4);
     float nl = max(dot(N, l), 0.);
     vec3 half_ = normalize(l + V);
-    color += e * nl * mix(shell, body / max(day, .02) * .5 + .04, cover * step(.02, day)) * .55;
+    color += e * nl * mix(matt, body / max(day, .02) * .5 + .04, cover * step(.02, day)) * .8;
     color += e * F * pow(max(dot(N, half_), 0.), mix(260., 24., rough)) * 6. * step(0., nl);
   }
 
@@ -471,14 +608,16 @@ void main() {
     if (q > 6.) continue;
     l /= sqrt(q);
     vec3 c = EMBER_LIGHT * E0[k].w * (1. - q / 6.) / (q + .02);
-    color += c * (max(dot(N, l), 0.) * mix(shell, vec3(.10), cover) * .8 + F * pow(max(dot(N, normalize(l + V)), 0.), mix(260., 24., rough)) * 5.);
+    color += c * (max(dot(N, l), 0.) * mix(matt, vec3(.10), cover) + F * pow(max(dot(N, normalize(l + V)), 0.), mix(260., 24., rough)) * 5.);
   }
 
   // incandescence, strongest where the wall is closest to the star
   float near = exp(-sq((v - CORE_V) * 2.6));
   float veins = texture(uGas, vec3(u * 2., v * .55, layer * .13 + TIME * .002)).g;
   float burn = scorch(heat) * (.16 + .84 * near) * (.10 + .90 * pow(nv, 1.5)) * (.35 + 1.5 * pow(veins, 2.5));
-  color += ember(clamp(heat * (.72 + .36 * near) * (.75 + .25 * nv), 0., 1.)) * burn * (1. - cover * .8) * (1. + grain * .3);
+  vec3 burning = ember(clamp(heat * (.72 + .36 * near) * (.75 + .25 * nv), 0., 1.)) * burn * (1. - cover * .8) * (1. + grain * .3);
+  color += burning;
+  keep *= 1. - min(max3(burning) * 1.5, 1.);
 
   // ---- what a hand can do here
   if (uPlain == 0) {
@@ -508,6 +647,8 @@ void main() {
     color = color * ft + fl * mix(.10, 1., uMood.x);
   }
 
-  oColor = vec4(squash(max(color, 0.)), 1.);
+  color = squash(max(color, 0.));
+  // What shows through straight is left to the blending: only there can other transparent vessels be seen.
+  oColor = vec4(color, 1. - keep * (1. - max3(color)));
 }
 `

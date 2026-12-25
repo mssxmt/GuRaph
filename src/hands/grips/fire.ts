@@ -1,11 +1,13 @@
 import { UNITS_PER_BEAT } from '../../core/geometry.ts'
-import { clamp } from '../../core/math.ts'
+import { TAU, clamp } from '../../core/math.ts'
 import { fitPath } from '../../core/workshop.ts'
 import {
   type Bench, type Finger, type Grip, SLOP, type Shown, type VesselHit, contactOf, footprintOf, isBurning, openStep, setAlight, touching,
 } from '../grip.ts'
 import { PUT_OUT, wordsFor } from '../hints.ts'
+import { burning, tidy } from '../measure.ts'
 import { createMotion, isTap } from '../motion.ts'
+import type { Hit } from '../pick.ts'
 import { targetUnder } from './edges.ts'
 
 export function toggleFire(bench: Bench, id: number): void {
@@ -51,6 +53,51 @@ export function flaming(bench: Bench, hit: VesselHit, finger: Finger): Grip {
     end(f) {
       if (heating) bench.did('heat')
       else if (motion.reach <= SLOP + 2 && motion.age(f.t) < 0.9) toggleFire(bench, id)
+      commit()
+    },
+    cancel: commit,
+  }
+}
+
+/** Turns a fire may last, from one to for ever. */
+export const TURNS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20, 24, 32, 48, 64, 0]
+const PER_TURN = 0.13
+
+/** A flame held to the rim of the wheel: led outwards, the fire lasts for more turns before it moves on. */
+export function stoking(bench: Bench, hit: Extract<Hit, { kind: 'wheel' }>, finger: Finger): Grip {
+  const { workshop, sound } = bench
+  const { id } = hit
+  const commit = openStep(workshop)
+  const { x, z, burn } = workshop.vessel(id)!
+  const shown: Partial<Shown> = { over: { vessel: id, zone: 'wheel' }, words: wordsFor('burn'), figures: burning(burn) }
+  const [sin, cos] = [Math.sin(hit.angle * TAU), Math.cos(hit.angle * TAU)]
+  /** Along one line through the centre and out on the other side: a small wheel has no room for this between rim and foot. */
+  const outwards = (f: Finger): number | null => {
+    const floor = bench.lens.floor(f.x, f.y)
+    return floor && (floor[0] - x) * sin + (floor[1] - z) * cos
+  }
+  const from = outwards(finger) ?? hit.radius
+  const first = TURNS.reduce((best, t, i) => (t > 0 && Math.abs(t - burn) < Math.abs(TURNS[best]! - burn) ? i : best), 0)
+  const rung = burn === 0 ? TURNS.length - 1 : first
+  return {
+    shown,
+    vessel: id,
+    step(f) {
+      const now = workshop.vessel(id)
+      const at = outwards(f)
+      if (!now || at === null) return
+      const steps = Math.round((at - from) / PER_TURN)
+      const turns = steps === 0 ? burn : TURNS[clamp(rung + steps, 0, TURNS.length - 1)]!
+      if (turns !== now.burn) {
+        workshop.setBurn(id, turns)
+        sound.knock(id, 0.02, 0.12)
+      }
+      const beats = now.burn * now.beats
+      shown.words = now.burn ? `${now.burn} 周燃える` : '消すまで燃える'
+      shown.figures = now.burn ? `${tidy(beats)} 拍  ${((beats * 60) / workshop.world.bpm).toFixed(1)} 秒` : null
+    },
+    end() {
+      if (workshop.vessel(id)?.burn !== burn) bench.did('burn')
       commit()
     },
     cancel: commit,

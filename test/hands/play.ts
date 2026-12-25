@@ -263,7 +263,9 @@ scene('手 投げる', 'one', async (p, check) => {
   await p.by(4, -330, 0.13)
   await p.up()
   await p.wait(0.12)
+  const lip = await p.mouth(1)
   await p.picture('16-airborne')
+  check('宙にいる間も、縁まで画面に収まる', lip.y > 0, lip.y)
   await p.wait(1.4)
   await p.picture('17-mended')
   check('投げると割れて継がれる', (await p.app((a) => a.hands.uses.throw ?? 0)) === 1)
@@ -294,6 +296,41 @@ scene('手 写す', 'one', async (p, check) => {
   check('写しもすぐ鳴る', await p.app((a) => a.frame.runtime.vessels.get(2)!.burning))
   await p.key('z')
   check('一手で戻る', (await p.world((w) => w.vessels.length)) === 1)
+})
+
+scene('ろくろの輪', 'one', async (p, check) => {
+  await p.app((a) => {
+    for (let i = 0; i < 4; i++) a.workshop.lay(1, 3, { u: i / 4, v: 0.3 }, { u: i / 4, v: 0.3 }, { amount: 0.9 })
+  })
+  const rim = (turns: number, away = 0): Promise<Point> =>
+    p.see([Math.sin(turns * 6.2832) * (0.62 + 0.2 * 2 + away), 0, Math.cos(turns * 6.2832) * (0.62 + 0.2 * 2 + away)])
+  await p.tap(await p.mouth(1))
+  await p.key('1')
+  await p.down(await rim(0.02))
+  for (let i = 1; i <= 8; i++) await p.slide(await rim(0.02 + i * 0.016), 0.08)
+  await p.wait(0.3)
+  await p.picture('17c-late')
+  const told = await p.app((a) => a.hands.whisper.words)
+  await p.up()
+  check('輪に沿って引くと、頭が十六分ずつずれる', (await p.world((w) => w.vessels[0]!.offset)) === 0.875, await p.world((w) => w.vessels[0]!.offset))
+  check('ずれた分が読める', told.includes('遅れる'), told)
+  check('拍数は変わらない', (await p.world((w) => w.vessels[0]!.beats)) === 4)
+  await p.key('4')
+  await p.go(await rim(0.12))
+  await p.wait(0.6)
+  await p.picture('17d-over-the-ring-with-fire')
+  await p.down(await rim(0.12))
+  await p.slide(await rim(0.12, -0.5), 0.5)
+  await p.wait(0.2)
+  await p.picture('17e-stoking')
+  const turns = await p.world((w) => w.vessels[0]!.burn)
+  check('火で輪を内へ引くと、燃える周の数が決まる', turns > 0 && turns < 64, turns)
+  await p.slide(await rim(0.12, 1.4), 0.5)
+  await p.up()
+  check('外へ引ききると、消すまで燃える', (await p.world((w) => w.vessels[0]!.burn)) === 0)
+  await p.key('z')
+  await p.key('z')
+  check('二手で元に戻る', await p.world((w) => w.vessels[0]!.offset === 0 && w.vessels[0]!.burn === 0))
 })
 
 scene('手 重ねる', 'two', async (p, check) => {
@@ -520,6 +557,21 @@ scene('走査', 'two', async (p, check) => {
   await p.wait(0.6)
   await p.page.keyboard.up('p')
   check('P でも放てる', (await p.app((a) => a.hands.uses.scan ?? 0)) === 2)
+  await p.app((a) => {
+    for (let i = 0; i < 12; i++) a.workshop.lay(1, i % 3 ? 5 : 3, { u: i / 12, v: 0.25 + (i % 5) * 0.1 }, { u: i / 12 + 0.03, v: 0.25 + (i % 5) * 0.1 }, { amount: 0.9 })
+  })
+  await p.wait(3)
+  await p.go(await p.wall(1, 0.6))
+  await p.wait(0.2)
+  await p.key('p')
+  await p.wait(0.5)
+  await p.picture('31a-peeling')
+  await p.wait(1)
+  await p.picture('31b-rolled-out')
+  check('器の上で P を叩くと、波はその器の足元から出る', await p.app((a) => {
+    const v = a.workshop.vessel(1)!
+    return a.frame.scans.some((s) => Math.hypot(s.x - v.x, s.z - v.z) < 1e-6)
+  }))
 })
 
 scene('鍵盤', 'two', async (p, check) => {

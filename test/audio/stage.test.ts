@@ -107,6 +107,28 @@ describe('fire', () => {
     expect(count(5) / 400).toBeLessThan(0.38)
   })
 
+  test('given more turns while it burns, it burns that much longer; given fewer, it still ends on a downbeat', () => {
+    const burntOutAt = (change: (stage: Stage) => void): number => {
+      const stage = new Stage()
+      stage.bpm = 60
+      stage.set(1, spec({ burn: 4, kindled: true }))
+      stage.play()
+      while (stage.beat < 6) stage.advance(0.01)
+      change(stage)
+      while (stage.wheel(1)!.burning && stage.beat < 100) stage.advance(0.01)
+      return stage.beat
+    }
+    expect(burntOutAt(() => {})).toBeCloseTo(16, 1)
+    expect(burntOutAt((s) => s.set(1, spec({ burn: 6, kindled: true })))).toBeCloseTo(24, 1)
+    expect(burntOutAt((s) => s.set(1, spec({ burn: 3, kindled: true })))).toBeCloseTo(12, 1)
+    expect(burntOutAt((s) => s.set(1, spec({ burn: 1, kindled: true })))).toBeCloseTo(8, 1)
+    expect(burntOutAt((s) => s.set(1, spec({ burn: 0, kindled: true })))).toBeGreaterThan(99)
+    expect(burntOutAt((s) => {
+      s.set(1, spec({ burn: 0, kindled: true }))
+      s.set(1, spec({ burn: 2, kindled: true }))
+    })).toBeCloseTo(12, 1)
+  })
+
   test('does not burn out under a hand that holds it', () => {
     const stage = new Stage()
     stage.set(1, spec({ burn: 1, kindled: true }))

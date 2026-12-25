@@ -1,4 +1,4 @@
-import { COMB_ANGLE, type Link, type Zone } from '../core/contract.ts'
+import { COMB_ANGLE, type Link, type Vessel, type Zone } from '../core/contract.ts'
 import { HOVER, type Ray, columnAt, wheelRadius } from '../core/geometry.ts'
 import { TAU, type Vec3, clamp } from '../core/math.ts'
 import type { Lens, Spot } from './lens.ts'
@@ -445,6 +445,22 @@ function claimWheel(lens: Lens, s: Stance, x: number, y: number, claims: Claim[]
     hit: { kind: 'vessel', id: vessel.id, zone: 'foot', edge: 0, u: columnAt(angle, 0, s.twist, s.phase), v: 0, angle, point },
     depth: lens.spot(point).depth, miss: 0,
   })
+}
+
+/**
+ * On the picture, the way out over the rim of a wheel and the way along it, as unit vectors. Pixels and not metres decide
+ * what a finger meant: seen from low down, its slightest tremble towards the player is a long way over the floor.
+ */
+export function rimAxes(lens: Lens, { x, z, beats }: Pick<Vessel, 'x' | 'z' | 'beats'>, angle: number): Record<'out' | 'along', [number, number]> {
+  const [sin, cos] = [Math.sin(angle * TAU), Math.cos(angle * TAU)]
+  const r = wheelRadius(beats)
+  const from = lens.spot([x + sin * r, 0, z + cos * r])
+  const toward = (dx: number, dz: number): [number, number] => {
+    const to = lens.spot([x + sin * r + dx * 0.05, 0, z + cos * r + dz * 0.05])
+    const d = Math.hypot(to.x - from.x, to.y - from.y) || 1
+    return [(to.x - from.x) / d, (to.y - from.y) / d]
+  }
+  return { out: toward(sin, cos), along: toward(cos, -sin) }
 }
 
 function claimLink(lens: Lens, link: Link, stances: readonly Stance[], x: number, y: number, claims: Claim[]): void {

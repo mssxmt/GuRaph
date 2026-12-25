@@ -21,17 +21,25 @@
       ?hover=1,rim          where a hand is about to touch   ?mound=1.6,2,1.2,2  scooped up: x, z, height, clay
       ?embers=1,0.4;…  fires under way: link, share of the way (moves with play and warm)   ?streams=2,0.6;…  link, level
       ?draft=fire,1,x,z,x,z,…  or  water|wind,1,x,y,z[,target]   an edge that still hangs from the finger
+      ?piece=calm|tides|hail|glow   one of the examples, as the app shows it after opening   ?kindled=1,3  which of its fires burn
+      ?scan=x,z,radius[,strength]   ?say=text;text…   words on the floor: see the code
     -->
     <script type="module">
       import { COLS, COMB_ANGLE, LAYERS, ROWS } from '/src/core/contract.ts'
       import { fixtureWorld } from '/src/core/fixture.ts'
       import { columnAt, lurch } from '/src/core/geometry.ts'
+      import { wheelRadius } from '/src/core/geometry.ts'
+      import { createRig } from '/src/hands/rig.ts'
       import { createTray } from '/src/hands/tray.ts'
+      import { PIECES } from '/src/pieces/index.ts'
       import { createView } from '/src/view/view.ts'
 
       const query = new URLSearchParams(location.search)
       const num = (key, fallback) => (query.has(key) ? Number(query.get(key)) : fallback)
-      const world = fixtureWorld()
+      const piece = PIECES.find((p) => p.id === query.get('piece'))
+      const world = piece ? piece.make() : fixtureWorld()
+      const kindled = query.get('kindled')?.split(',').map(Number)
+      const burns = (v) => (kindled ? kindled.includes(v.id) : piece ? v.kindled : true)
       const only = query.get('vessels')?.split(',').map(Number)
       if (only) {
         world.vessels = only.length === 1 && only[0] <= 0 ? [] : world.vessels.filter((v) => only.includes(v.id))
@@ -77,7 +85,8 @@
           const phase = lurch(t, v.lean)
           const rate = ((lurch(t + 1e-4, v.lean) - phase) / 1e-4) * (v.speed / v.beats) * (world.bpm / 60)
           vessels.set(v.id, {
-            phase, rate: lit ? rate : 0, burning: lit > 0, glow: lit, turnsLeft: NaN, cooling: 0, ...hear(v, phase, dt),
+            phase: burns(v) ? phase : 0.3, rate: lit && burns(v) ? rate : 0, burning: lit > 0 && burns(v), glow: burns(v) ? lit : 0, turnsLeft: NaN, cooling: 0,
+            ...(burns(v) ? hear(v, phase, dt) : { level: 0, low: 0, mid: 0, high: 0 }),
             gust: { heat: 0, twist: 0, girth: 0, speed: 0 },
           })
         }
@@ -114,13 +123,26 @@
         ? { kind: 'fire', from: Number(draftFrom), to: [p.at(-2), 0, p.at(-1)], target: null, path: p }
         : { kind: draftKind, from: Number(draftFrom), to: p.slice(0, 3), target: p[3] ?? null, path: [] }
 
-      const look = (query.get('look') ?? '-0.15,0.86,0').split(',').map(Number)
+      const rig = createRig(innerHeight)
+      if (piece) {
+        rig.behold(world.vessels.map((v) => ({ x: v.x, z: v.z, radius: wheelRadius(v.beats), girth: Math.max(...v.profile), height: v.height })), innerWidth / innerHeight)
+        for (let i = 0; i < 90; i++) rig.step(1 / 30)
+      }
+      const overview = piece ? rig.camera : { target: [-0.15, 0.86, 0], yaw: 0.012, pitch: 0.034, distance: 8.6, fov: 0.094 }
+      const look = query.has('look') ? query.get('look').split(',').map(Number) : overview.target
+      const scans = list('scan').map(([x, z, radius, strength = 1]) => ({ x: Number(x), z: Number(z), radius: Number(radius), strength: Number(strength) }))
+      const engravings = (query.get('say') ?? '').split(';').filter(Boolean).map((s) => {
+        const [text, x = 0, z = 0, size = 0.085, align = 'left', yaw = 0, alpha = 1] = s.split('|')
+        return { text, x: Number(x), z: Number(z), size: Number(size), align, yaw: Number(yaw), alpha: Number(alpha) }
+      })
       function draw(dt) {
         view.resize(innerWidth, innerHeight, devicePixelRatio)
         view.render({
           time: seconds(beat) + 20, dt, dusk, runtime: runtime(dt),
-          camera: { target: look, yaw: num('yaw', 0.012), pitch: num('pitch', 0.034), distance: num('dist', 8.6), fov: num('fov', 0.094) },
-          contacts, hover, draft, mound, poses: new Map(), scans: [], tiles: trayAt(dt), engravings: [],
+          camera: {
+            target: look, yaw: num('yaw', overview.yaw), pitch: num('pitch', overview.pitch), distance: num('dist', overview.distance), fov: num('fov', overview.fov),
+          },
+          contacts, hover, draft, mound, poses: new Map(), scans, tiles: trayAt(dt), engravings,
         })
       }
 

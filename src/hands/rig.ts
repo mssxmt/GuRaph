@@ -27,6 +27,8 @@ export interface Rig {
   /** Turn around this point from now on, without changing the picture. */
   pivot(p: Vec3): void
   behold(things: readonly Bulk[], aspect: number): void
+  /** Something flies as high as this: the eye goes up with it, on top of everything else it does, and back down for null. */
+  heed(top: Vec3 | null): void
   glide(to: Partial<Camera>, seconds?: number): void
   wander(on: boolean): void
   resize(height: number): void
@@ -46,6 +48,11 @@ const TURNS_PER_PIXEL = 0.00052
 /** Shares of the picture the vessels may fill. Names stand to the right of them, the tray lies below, the sky answers above. */
 const ROOM = { left: 0.11, right: 0.85, top: 0.24, bottom: 0.82 } as const
 const CLOSEST = 5.2
+/** How far up in the picture, from its middle to its edge, something flying may get before the eye follows. */
+const CEILING = 0.84
+const RISE_RATE = 9
+/** Seconds by which the eye trails behind something flying. Whoever says where that is should say where it will be by then. */
+export const LATE = 2 / RISE_RATE
 
 export const HOME: Readonly<Camera> = { target: [0, 0.92, 0], yaw: -0.035, pitch: 0.052, distance: 7.4, fov: 0.095 }
 
@@ -53,7 +60,12 @@ const copy = (c: Readonly<Camera>): Camera => ({ ...c, target: [...c.target] })
 
 export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
   const camera = copy(start)
+  /** The camera without the rise that something flying asks for. */
+  const now = copy(start)
   const goal = copy(start)
+  let flying: Vec3 | null = null
+  let risen = 0
+  let rising = 0
   let viewport = height
   let coast = { yaw: 0, pitch: 0 }
   let turning = { yaw: 0, pitch: 0 }
@@ -77,9 +89,35 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
     if (eye < FLOOR_CLEARANCE) c.target[1] += FLOOR_CLEARANCE - eye
   }
 
+  function show(): void {
+    Object.assign(camera, copy(now))
+    camera.target[1] += risen
+  }
+
+  /** How much higher the eye has to be for this point to come down below the ceiling. Measured without the rise, or it would chase itself. */
+  function shortOf(p: Vec3): number {
+    const eye = eyeOf(now)
+    const forward = normalize(sub(now.target, eye))
+    const level = Math.hypot(forward[0], forward[2])
+    const d = sub(p, eye)
+    const open = CEILING * Math.tan((now.fov * TAU) / 2)
+    const above = d[1] * level - ((d[0] * forward[0] + d[2] * forward[2]) * forward[1]) / Math.max(level, 1e-6)
+    return clamp((above - open * dot(d, forward)) / (level - open * forward[1]), 0, 6)
+  }
+
+  /** Critically damped. Easing would set off at full speed, and the whole picture would jerk with every throw. */
+  function follow(to: number, dt: number): void {
+    const off = risen - to
+    const pull = (rising + RISE_RATE * off) * dt
+    const fade = Math.exp(-RISE_RATE * dt)
+    risen = to + (off + pull) * fade
+    rising = (rising - RISE_RATE * pull) * fade
+    if (to === 0 && Math.abs(risen) < 1e-4 && Math.abs(rising) < 1e-3) risen = rising = 0
+  }
+
   /** Any touch of the camera ends a glide where it is. */
   function takeOver(): void {
-    if (gliding) Object.assign(goal, copy(camera))
+    if (gliding) Object.assign(goal, copy(now))
     gliding = null
     coast = { yaw: 0, pitch: 0 }
   }
@@ -123,14 +161,15 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       held = false
     },
     pivot(p) {
-      const eye = eyeOf(camera)
-      const forward = normalize(sub(camera.target, eye))
+      const eye = eyeOf(now)
+      const forward = normalize(sub(now.target, eye))
       const distance = clamp(dot(sub(p, eye), forward), 0.3, DISTANCE_MAX)
       takeOver()
-      camera.target = add(eye, scale(forward, distance))
-      camera.distance = distance
-      Object.assign(goal, copy(camera))
+      now.target = add(eye, scale(forward, distance))
+      now.distance = distance
+      Object.assign(goal, copy(now))
       tidy(goal)
+      show()
     },
     behold(things, aspect) {
       if (!things.length) return rig.glide(HOME)
@@ -140,7 +179,7 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
         ),
       )
       const mean = (f: (t: Bulk) => number): number => things.reduce((sum, t) => sum + f(t), 0) / things.length
-      const to: Camera = { ...copy(goal), target: [mean((t) => t.x), 0.85, mean((t) => t.z)], pitch: clamp(camera.pitch, 0.055, 0.09), distance: 12 }
+      const to: Camera = { ...copy(goal), target: [mean((t) => t.x), 0.85, mean((t) => t.z)], pitch: clamp(now.pitch, 0.055, 0.09), distance: 12 }
       // A sphere around everything would leave most of the picture empty: vessels stand side by side on a floor seen
       // at a low angle. What counts is where they come to lie in the picture, and that has no closed form.
       for (let round = 0; round < 14; round++) {
@@ -163,11 +202,14 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       }
       rig.glide(to)
     },
+    heed(top) {
+      flying = top
+    },
     glide(to, seconds = 1.15) {
       const end = copy({ ...goal, ...to })
       tidy(end)
-      end.yaw = camera.yaw + turnDelta(camera.yaw, end.yaw)
-      gliding = { from: copy(camera), to: end, t: 0, seconds }
+      end.yaw = now.yaw + turnDelta(now.yaw, end.yaw)
+      gliding = { from: copy(now), to: end, t: 0, seconds }
       coast = { yaw: 0, pitch: 0 }
       base = { pitch: end.pitch, distance: end.distance }
     },
@@ -182,50 +224,56 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       viewport = Math.max(1, h)
     },
     step(dt) {
-      if (gliding) {
-        gliding.t = Math.min(1, gliding.t + dt / gliding.seconds)
-        const { from, to, t } = gliding
-        const k = t * t * t * (t * (t * 6 - 15) + 10)
-        if (t < 1) {
-          for (const i of [0, 1, 2] as const) camera.target[i] = lerp(from.target[i], to.target[i], k)
-          camera.yaw = lerp(from.yaw, to.yaw, k)
-          camera.pitch = lerp(from.pitch, to.pitch, k)
-          camera.fov = lerp(from.fov, to.fov, k)
-          camera.distance = from.distance * (to.distance / from.distance) ** k
-          return
-        }
-        Object.assign(camera, copy(to))
-        Object.assign(goal, copy(to))
-        gliding = null
-      }
-      if (held) {
-        // Speed of the hand, forgotten within a tenth of a second when it rests.
-        const k = Math.exp(-18 * dt)
-        const per = (1 - k) / Math.max(dt, 1e-3)
-        coast.yaw = coast.yaw * k + turning.yaw * per
-        coast.pitch = coast.pitch * k + turning.pitch * per
-        turning = { yaw: 0, pitch: 0 }
-      } else {
-        const k = Math.exp(-FRICTION * dt)
-        goal.yaw += (coast.yaw * (1 - k)) / FRICTION
-        goal.pitch += (coast.pitch * (1 - k)) / FRICTION
-        coast.yaw *= k
-        coast.pitch *= k
-      }
-      if (wandering) {
-        wandered += dt
-        const rise = 1 - Math.exp(-wandered / 3)
-        goal.yaw += 0.0055 * rise * dt
-        goal.pitch = base.pitch + 0.022 * rise * Math.sin(wandered * 0.11)
-        goal.distance = base.distance * (1 - 0.14 * rise * Math.sin(wandered * 0.073))
-      }
-      tidy(goal)
-      for (const i of [0, 1, 2] as const) camera.target[i] = ease(camera.target[i], goal.target[i], FOLLOW_RATE, dt)
-      camera.yaw = ease(camera.yaw, goal.yaw, FOLLOW_RATE, dt)
-      camera.pitch = ease(camera.pitch, goal.pitch, FOLLOW_RATE, dt)
-      camera.distance = ease(camera.distance, goal.distance, FOLLOW_RATE, dt)
-      camera.fov = goal.fov
+      move(dt)
+      follow(flying ? shortOf(flying) : 0, dt)
+      show()
     },
+  }
+
+  function move(dt: number): void {
+    if (gliding) {
+      gliding.t = Math.min(1, gliding.t + dt / gliding.seconds)
+      const { from, to, t } = gliding
+      const k = t * t * t * (t * (t * 6 - 15) + 10)
+      if (t < 1) {
+        for (const i of [0, 1, 2] as const) now.target[i] = lerp(from.target[i], to.target[i], k)
+        now.yaw = lerp(from.yaw, to.yaw, k)
+        now.pitch = lerp(from.pitch, to.pitch, k)
+        now.fov = lerp(from.fov, to.fov, k)
+        now.distance = from.distance * (to.distance / from.distance) ** k
+        return
+      }
+      Object.assign(now, copy(to))
+      Object.assign(goal, copy(to))
+      gliding = null
+    }
+    if (held) {
+      // Speed of the hand, forgotten within a tenth of a second when it rests.
+      const k = Math.exp(-18 * dt)
+      const per = (1 - k) / Math.max(dt, 1e-3)
+      coast.yaw = coast.yaw * k + turning.yaw * per
+      coast.pitch = coast.pitch * k + turning.pitch * per
+      turning = { yaw: 0, pitch: 0 }
+    } else {
+      const k = Math.exp(-FRICTION * dt)
+      goal.yaw += (coast.yaw * (1 - k)) / FRICTION
+      goal.pitch += (coast.pitch * (1 - k)) / FRICTION
+      coast.yaw *= k
+      coast.pitch *= k
+    }
+    if (wandering) {
+      wandered += dt
+      const rise = 1 - Math.exp(-wandered / 3)
+      goal.yaw += 0.0055 * rise * dt
+      goal.pitch = base.pitch + 0.022 * rise * Math.sin(wandered * 0.11)
+      goal.distance = base.distance * (1 - 0.14 * rise * Math.sin(wandered * 0.073))
+    }
+    tidy(goal)
+    for (const i of [0, 1, 2] as const) now.target[i] = ease(now.target[i], goal.target[i], FOLLOW_RATE, dt)
+    now.yaw = ease(now.yaw, goal.yaw, FOLLOW_RATE, dt)
+    now.pitch = ease(now.pitch, goal.pitch, FOLLOW_RATE, dt)
+    now.distance = ease(now.distance, goal.distance, FOLLOW_RATE, dt)
+    now.fov = goal.fov
   }
   return rig
 }

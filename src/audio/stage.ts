@@ -95,11 +95,11 @@ export class Stage {
       this.wheels.push(w)
       return w
     }
-    const left = (w.ends - this.beat) / w.beats
     const refuel = w.burning && (burn !== w.burn || beats !== w.beats)
-    const endless = w.burn === 0
+    // Whole turns still to come, counting the one under way. What was added to the fire is added to these.
+    const left = w.burn === 0 ? burn : Math.ceil((w.ends - this.beat) / w.beats - EPS) + burn - w.burn
     Object.assign(w, { beats, speed, offset, lean, twist, burn, kindled })
-    if (refuel) w.ends = burn === 0 ? Infinity : this.boundary(w) + (endless ? burn : Math.min(burn, Math.ceil(left - EPS))) * beats
+    if (refuel) w.ends = burn === 0 ? Infinity : this.boundary(w) + Math.max(1, left) * beats
     return w
   }
 

@@ -18,6 +18,8 @@ vec3 studio(vec3 p, vec3 d, float rough) {
   float run = slot(q.y + 16., 28., .1 + w);
   float tubes = (slot(q.x - 4.3, .11, w) + slot(q.x - 5.1, .035, w) + slot(q.x + 6.9, .13, w)) * run
     + slot(q.y - 6.4, .10, w) * slot(q.x, 9., .1 + w);
+  // the tubes go out first: over an open horizon they would only hang on every vessel as a pair of brackets
+  tubes *= smoothstep(.62, .30, uMood.w);
   return base + smoothstep(.015, .10, d.y) * (panel * vec3(2.1, 2.15, 2.2) + tubes * vec3(15., 15.5, 16.));
 }
 

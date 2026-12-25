@@ -167,6 +167,17 @@ float struck(int i, float angle) {
   return lit * smoothstep(.0, .03, rate);
 }
 
+// Thrown across the sky a texel of the map covers several pixels, and linear filtering would show it as a small square.
+// Four taps placed between texels give the cubic B-spline.
+vec3 lampMap(vec2 uv, float layer, float lod) {
+  if (lod > 0.) return textureLod(uLamp, vec3(uv, layer), lod).rgb;
+  vec2 size = vec2(textureSize(uLamp, 0).xy), x = uv * size - .5, i = floor(x), f = x - i, h = 1. - f;
+  vec2 w1 = (4. - 6. * f * f + 3. * f * f * f) / 6., w3 = f * f * f / 6., g0 = h * h * h / 6. + w1, g1 = 1. - g0;
+  vec2 a = (i - .5 + w1 / g0) / size, b = (i + 1.5 + w3 / g1) / size;
+  return g0.y * (g0.x * textureLod(uLamp, vec3(a.x, a.y, layer), 0.).rgb + g1.x * textureLod(uLamp, vec3(b.x, a.y, layer), 0.).rgb)
+    + g1.y * (g0.x * textureLod(uLamp, vec3(a.x, b.y, layer), 0.).rgb + g1.x * textureLod(uLamp, vec3(b.x, b.y, layer), 0.).rgb);
+}
+
 // Colour and strength of core i at p; l points back to the core. pixel = footprint at p in world units.
 vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist) {
   vec3 d = p - corePos(i);
@@ -179,7 +190,7 @@ vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist) {
   float texel = TAU * w.z / float(textureSize(uLamp, 0).x);
   float blur = CORE_R * max(dist - w.y, 0.) / dist;
   float lod = log2(max(max(pixel * w.y / dist, blur), 1e-5) / texel);
-  vec3 t = textureLod(uLamp, vec3(u, w.x, V3[i].y), max(lod, 0.)).rgb;
+  vec3 t = lampMap(vec2(u, w.x), V3[i].y, lod);
   t *= .55 + 2.1 * struck(i, angle);
   // straight out of the mouth: brightest along the lip, thinning towards the zenith
   t = mix(t, vec3(.17 * exp(-max(w.x - 1., 0.) * 7.)), smoothstep(.99, 1.16, w.x));
