@@ -33,28 +33,28 @@ export type ClayId = 0 | 1 | 2 | 3 | 4 | 5
 
 export interface ClaySpec {
   readonly id: ClayId
-  readonly key: 'hakuji' | 'seiji' | 'bengara' | 'tenmoku' | 'haigusuri' | 'ruri'
+  readonly key: 'glass' | 'jade' | 'copper' | 'obsidian' | 'smoke' | 'volt'
   readonly name: string
   /** What it sounds like, in the words shown to the player. */
   readonly voice: string
-  /** Glaze albedo in linear RGB. */
+  /** Colour of the material in white light, linear RGB. */
   readonly glaze: readonly [number, number, number]
-  /** Colour of lamp light that passes through this glaze at night, linear RGB. */
+  /** Colour of the core's light after passing through it, linear RGB. */
   readonly light: readonly [number, number, number]
 }
 
 export const CLAY_SPECS: readonly ClaySpec[] = [
-  { id: 0, key: 'hakuji', name: '白磁', voice: '硝子と鐘', glaze: [0.86, 0.9, 0.91], light: [1.0, 0.86, 0.62] },
-  { id: 1, key: 'seiji', name: '青磁', voice: '息と合唱', glaze: [0.3, 0.52, 0.42], light: [0.42, 1.0, 0.68] },
-  { id: 2, key: 'bengara', name: '弁柄', voice: '弓と低音', glaze: [0.42, 0.075, 0.035], light: [1.0, 0.27, 0.09] },
-  { id: 3, key: 'tenmoku', name: '天目', voice: '打つ', glaze: [0.012, 0.011, 0.014], light: [0.62, 0.36, 1.0] },
-  { id: 4, key: 'haigusuri', name: '灰釉', voice: '塵と風', glaze: [0.44, 0.4, 0.2], light: [0.95, 0.9, 0.45] },
-  { id: 5, key: 'ruri', name: '瑠璃', voice: '電気', glaze: [0.02, 0.055, 0.36], light: [0.16, 0.36, 1.0] },
+  { id: 0, key: 'glass', name: '硝子', voice: '鐘', glaze: [0.88, 0.93, 0.95], light: [0.96, 0.97, 1.0] },
+  { id: 1, key: 'jade', name: '翠晶', voice: '息と合唱', glaze: [0.2, 0.58, 0.47], light: [0.3, 1.0, 0.74] },
+  { id: 2, key: 'copper', name: '熔銅', voice: '弓と低音', glaze: [0.6, 0.16, 0.05], light: [1.0, 0.3, 0.07] },
+  { id: 3, key: 'obsidian', name: '黒曜', voice: '打つ', glaze: [0.012, 0.011, 0.016], light: [0.66, 0.42, 1.0] },
+  { id: 4, key: 'smoke', name: '凍煙', voice: '塵と風', glaze: [0.5, 0.57, 0.63], light: [0.62, 0.74, 0.86] },
+  { id: 5, key: 'volt', name: '電藍', voice: '電気', glaze: [0.015, 0.05, 0.5], light: [0.1, 0.3, 1.0] },
 ]
 
 /** The five elements plus the bare hand: everything the player can hold. */
 export type Element = 'hand' | 'earth' | 'water' | 'fire' | 'wind' | 'void'
-/** Ways of laying clay: a finger line, a comb of parallel lines, a rolled cord, a chattering blade. */
+/** Ways of laying clay: a finger line, parallel lines, a pattern rolled once around, a burst of nicks. */
 export type Mark = 'line' | 'comb' | 'rope' | 'chatter'
 
 export type ScaleId =
@@ -409,7 +409,7 @@ export type TileFace =
   | { kind: 'mark'; mark: Mark; clay: ClayId }
   | { kind: 'seal' }
 
-/** A small fired test tile lying in front of the camera. CSS pixels, origin top left. */
+/** A small sample chip of the material, floating in front of the camera. CSS pixels, origin top left. */
 export interface Tile {
   x: number
   y: number
@@ -423,7 +423,7 @@ export interface Tile {
   alpha: number
 }
 
-/** Text pressed into the ground. */
+/** Text etched into the floor. */
 export interface Engraving {
   text: string
   x: number

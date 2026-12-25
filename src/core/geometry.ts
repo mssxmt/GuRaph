@@ -5,6 +5,8 @@ import { TAU, type Vec3, add, clamp, cross, frac, normalize, scale, sub } from '
 export const RELIEF_CLAY = 0.055
 export const RELIEF_GOLD = 0.014
 export const RELIEF_PRESS = -0.05
+/** Gap between the floor and the foot: vessels levitate above their wheels. */
+export const HOVER = 0.08
 /** Radial offset of the whole vessel at lean = 1. */
 export const LEAN_OFFSET = 0.14
 /** Ground distance an ember covers in one beat. */
@@ -47,7 +49,7 @@ export function wallPoint(vessel: Vessel, angle: number, v: number, phase: numbe
   const [ox, oz] = leanOffset(vessel.lean, phase)
   return [
     vessel.x + ox + Math.sin(angle * TAU) * r,
-    v * vessel.height,
+    HOVER + v * vessel.height,
     vessel.z + oz + Math.cos(angle * TAU) * r,
   ]
 }
