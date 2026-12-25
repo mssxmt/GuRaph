@@ -1,13 +1,15 @@
 import { type Fitting, feel, fitComb, fittingKey } from '../audio/score.ts'
-import { type At, CLAYS, COLS, type ClayId, ROWS } from '../core/contract.ts'
+import { type At, CLAYS, COLS, type ClayId, ROWS, type SoundHost, type Workshop } from '../core/contract.ts'
 import { colsPerRow } from '../core/geometry.ts'
 import { clamp } from '../core/math.ts'
 import { MAX_TEETH } from '../core/pitch.ts'
-import type { Bench } from './grip.ts'
 
 const FINGERS = 5
 /** What stands out less than this is a scratch, not a mark. */
 const FAINT = 0.08
+
+/** Where a hand can be heard. */
+export type Voice = Pick<SoundHost, 'touch' | 'release'>
 
 export interface Palm {
   /** Lies on the wall here and feels this far, as a share of the wall's height; less towards the edge. */
@@ -19,7 +21,7 @@ export interface Palm {
  * A hand hears what it holds. Everything under it sounds at the height it has been brought to, read off the wall the
  * way the comb reads it, so that what is heard while kneading is what will be heard when the comb comes round.
  */
-export function createPalm({ workshop, sound }: Pick<Bench, 'workshop' | 'sound'>, id: number): Palm {
+export function createPalm({ workshop, sound }: { workshop: Workshop; sound: Voice }, id: number): Palm {
   let fitting: Fitting | null = null
   /** The mark under each finger, as layer · MAX_TEETH + tooth. */
   const held = new Array<number>(FINGERS).fill(-1)
