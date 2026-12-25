@@ -60,6 +60,8 @@ export interface App {
   onFrame(work: (dt: number, frame: FrameState) => void): () => void
   /** Runs when everything is on the screen, to draw something more over it. Returns how to stop it. */
   onPaint(work: () => void): () => void
+  /** Runs when another piece is about to take the place of this one, before this one is set aside: the last moment to put away what is not part of it. Returns how to stop it. */
+  onLeave(work: () => void): () => void
   /** Puts another piece on the floor. The one that was there is kept, and the menu can bring it back; if it cannot be kept, nothing happens. */
   open(world: World): Promise<void>
   /** Whether anybody has changed the piece since it was opened. Only such a piece is set aside for the next one. */
@@ -190,6 +192,7 @@ export async function createApp(parts: Parts): Promise<App> {
   const keys = new Map<string, () => void>()
   const work = new Set<(dt: number, frame: FrameState) => void>()
   const varnish = new Set<() => void>()
+  const leaving = new Set<() => void>()
   const frame: FrameState = {
     time: 0, dt: 0, camera: hands.rig.camera, dusk: dusk.value, runtime: sound.runtime(), contacts, hover: null, draft: null, mound: null,
     poses: hands.bodies.poses, scans: hands.scans.waves, tiles: [], engravings,
@@ -351,11 +354,16 @@ export async function createApp(parts: Parts): Promise<App> {
       varnish.add(coat)
       return () => void varnish.delete(coat)
     },
+    onLeave(last) {
+      leaving.add(last)
+      return () => void leaving.delete(last)
+    },
     open: (world) => replace(world, false),
   }
 
   /** `own` is somebody's work, wherever it comes from: a stray key may not replace it, and only what is safe makes room. */
   async function replace(world: World, own: boolean): Promise<void> {
+    for (const last of [...leaving]) last()
     // Leafing through pieces nobody has touched must not push somebody's own work off the shelf.
     if (worked && workshop.world.vessels.length > 0) await app.keep()
     hands.lose()

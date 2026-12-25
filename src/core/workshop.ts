@@ -201,7 +201,7 @@ export function createWorkshop(initial: World = emptyWorld()): Workshop {
       const vessel = find(id)
       if (!vessel || cols < 1 || data.length < CLAYS * ROWS * cols) return
       grabs.delete(id)
-      emit({ kind: 'field', id, dirty: expose(vessel.field, Math.floor(col), Math.floor(cols), data) })
+      emit({ kind: 'field', id, dirty: expose(vessel.field, Math.floor(col), Math.floor(cols), data), passing: true })
     },
 
     smooth(id, at, radius, amount) {

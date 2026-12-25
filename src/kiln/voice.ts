@@ -108,9 +108,11 @@ async function sing(app: App, floor: Floor, over: () => void): Promise<Singing> 
     desk.forget()
     end()
   })
+  const stay = app.onLeave(() => void end())
   const end = (): string => {
     leave()
     unsubscribe()
+    stay()
     deafen()
     track.stop()
     contacts.splice(contacts.indexOf(finger), 1)

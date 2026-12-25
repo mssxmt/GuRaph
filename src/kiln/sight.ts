@@ -97,6 +97,8 @@ async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLC
   try {
     Object.assign(video, { srcObject: stream, muted: true, playsInline: true })
     await Promise.all([video.play(), sounding])
+    // Pulled out in the meantime: nobody was listening yet when it said so.
+    if (track.readyState === 'ended') throw new Error('カメラが外れました')
   } catch (error) {
     close()
     throw error
@@ -205,11 +207,13 @@ async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLC
   const unsubscribe = workshop.subscribe(({ kind }) => {
     if (kind === 'reset') end()
   })
+  const stay = app.onLeave(() => void end())
   const end = (): string => {
     leave()
     document.removeEventListener('visibilitychange', ring)
     varnish()
     unsubscribe()
+    stay()
     helper.dismiss()
     close()
     scanned.delete(pot)

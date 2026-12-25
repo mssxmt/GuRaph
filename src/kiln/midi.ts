@@ -79,7 +79,7 @@ function bent(notes: readonly Note[]): Event[] {
     const [on, off] = span(n)
     let channel = 1
     for (let c = 2; c < 16; c++) if (free[c]! < free[channel]!) channel = c
-    // More at once than there are channels. The one that has the least left to say falls silent for it.
+    // More at once than there are channels. Cutting short one that still sounds would be heard, one more that is missing is not.
     if (free[channel]! > on) return []
     free[channel] = off
     const key = clamp(Math.round(keyOf(n.hz)), 0, 127)

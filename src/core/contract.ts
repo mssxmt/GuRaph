@@ -171,7 +171,8 @@ export type Change =
   | { kind: 'vessel-removed'; id: number }
   /** Any scalar or the profile changed. */
   | { kind: 'vessel'; id: number }
-  | { kind: 'field'; id: number; dirty: Dirty }
+  /** `passing`: by somebody who writes all the time and leaves no step of undo behind. */
+  | { kind: 'field'; id: number; dirty: Dirty; passing?: true }
   | { kind: 'shatter'; info: ShatterInfo }
   | { kind: 'link-added'; id: number }
   | { kind: 'link'; id: number }

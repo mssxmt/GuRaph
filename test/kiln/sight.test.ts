@@ -6,6 +6,7 @@ import type { Listener } from '../../src/kiln/microphone.ts'
 import { openRoom } from './room.ts'
 import { AH, RATE, sing } from './sounds.ts'
 
+let camera: { readyState: 'live' | 'ended' }
 /** What stands in front of the camera: a bar of light from one side to the other, or nothing at all. */
 let bar = false
 
@@ -48,7 +49,8 @@ beforeEach(() => {
   vi.useFakeTimers({ now: 0, toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   bar = false
   page = new Page()
-  const track = { label: 'desk', stop: () => {}, getSettings: () => ({}), addEventListener: () => {} }
+  const track = { label: 'desk', readyState: 'live' as const, stop: () => {}, getSettings: () => ({}), addEventListener: () => {} }
+  camera = track
   keyboard = { state: 'connected', name: '鍵盤', onmidimessage: null }
   vi.stubGlobal('navigator', {
     mediaDevices: { getUserMedia: async () => ({ getVideoTracks: () => [track] }) },
@@ -78,12 +80,36 @@ const isWritten = (v: Vessel): boolean => v.field.some((x) => x > 0)
 /** Seconds in which every wheel here has gone round. */
 const TURN = 9
 
+test('a camera that was pulled out while it was getting ready leaves no vessel behind', async () => {
+  camera.readyState = 'ended'
+  const { names, press, remarks } = openRoom()
+  await press('KeyC')
+  expect(names()).toEqual([])
+  expect(remarks).toEqual(['カメラが外れました'])
+})
+
 describe('while a camera writes a wall', () => {
   test('another piece may be opened, and all of it is there, although nothing had been seen yet', async () => {
     const { workshop, names, pass } = await scanning()
     workshop.load(pieceOf('波', '鼓', '底'))
     await pass(1)
     expect(names()).toEqual(['波', '鼓', '底'])
+  })
+
+  test('it is over before the piece is set aside for another one, and a wall on which nothing was seen does not go with it', async () => {
+    const blind = await scanning()
+    blind.leave()
+    expect(blind.names()).toEqual([])
+    await blind.pass(1)
+    expect(blind.names()).toEqual([])
+
+    bar = true
+    const { leave, names, pass, pot } = await scanning()
+    leave()
+    expect(names()).toEqual(['眼'])
+    const seen = pot.field.slice()
+    await pass(1)
+    expect(pot.field).toEqual(seen)
   })
 
   test('its vessel may be sunk, and what is raised in its place is left alone', async () => {

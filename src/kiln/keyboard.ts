@@ -32,7 +32,11 @@ interface Playing {
 export function plugKeyboard(app: App, floor: Floor): void {
   let playing: Playing | null = null
   let asking = false
-  const connect = async (): Promise<Playing> => (playing ??= play(app, floor, await navigator.requestMIDIAccess(), () => (playing = null)))
+  const connect = async (): Promise<Playing> => {
+    const access = await navigator.requestMIDIAccess()
+    // Looked at only now: the page may have asked for itself while somebody clicked, and every key would sound twice.
+    return (playing ??= play(app, floor, access, () => (playing = null)))
+  }
   const toggle = async (): Promise<string | void> => {
     if (playing) return playing.end()
     if (asking) return

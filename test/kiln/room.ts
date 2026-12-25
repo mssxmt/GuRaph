@@ -11,6 +11,7 @@ export function openRoom() {
   const wheels = new Map<number, VesselRuntime>()
   const frame = { time: 0, runtime: { vessels: wheels } } as unknown as FrameState
   const work = new Set<(dt: number, frame: FrameState) => void>()
+  const leaving = new Set<() => void>()
   const keys = new Map<string, () => void>()
   const lines = new Map<string, MenuLine>()
   const remarks: string[] = []
@@ -43,6 +44,10 @@ export function openRoom() {
       return () => void work.delete(each)
     },
     onPaint: () => () => {},
+    onLeave(last: () => void) {
+      leaving.add(last)
+      return () => void leaving.delete(last)
+    },
     get touching() {
       return at.touching
     },
@@ -70,5 +75,7 @@ export function openRoom() {
     const text = await lines.get(label)!.run(() => {})
     if (text) remarks.push(text)
   }
-  return { app, workshop, remarks, at, pass, press, choose, names: () => workshop.world.vessels.map((v) => v.name) }
+  /** Another piece is about to take the place of this one. */
+  const leave = (): void => [...leaving].forEach((last) => last())
+  return { app, workshop, remarks, at, pass, press, choose, leave, names: () => workshop.world.vessels.map((v) => v.name) }
 }
