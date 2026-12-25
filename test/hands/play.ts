@@ -516,12 +516,16 @@ scene('鍵盤', 'two', async (p, check) => {
 })
 
 scene('目次と保存', 'first', async (p, check) => {
-  await p.page.getByRole('button', { name: 'GuRaph', exact: true }).click()
+  const title = p.page.getByRole('button', { name: 'GuRaph', exact: true })
+  await title.click()
   await p.wait(0.8)
   await p.picture('33-contents')
   await p.page.getByRole('button', { name: '白紙' }).click()
   await p.wait(0.5)
   check('白紙になる', (await p.world((w) => w.vessels.length)) === 0)
+  check('選ぶと目次は閉じる', (await title.getAttribute('aria-expanded')) === 'false')
+  await title.click()
+  await p.wait(0.5)
   check('前の作品が残る', (await p.page.getByRole('button', { name: 'ひとつ前の作品' }).count()) === 1)
   await p.page.getByRole('button', { name: 'ひとつ前の作品' }).click()
   await p.wait(0.6)
