@@ -1,0 +1,189 @@
+export type GL = WebGL2RenderingContext
+
+/** Names the shader and quotes the offending lines: a bare "0:173" is useless when sources are glued together. */
+function explain(name: string, source: string, log: string): Error {
+  const lines = source.split('\n')
+  const quoted = new Set<number>()
+  for (const m of log.matchAll(/ERROR: \d+:(\d+)/g)) quoted.add(Number(m[1]))
+  const excerpt = [...quoted].slice(0, 6).map((n) =>
+    lines.slice(Math.max(0, n - 3), n + 1).map((l, i) => `${String(Math.max(1, n - 2) + i).padStart(5)} | ${l}`).join('\n'))
+  return new Error(`shader "${name}"\n${log.trim()}\n${excerpt.join('\n  ···\n')}`)
+}
+
+export interface Program {
+  readonly handle: WebGLProgram
+  use(): void
+  i(name: string, value: number): void
+  f(name: string, ...values: number[]): void
+}
+
+export function createProgram(gl: GL, name: string, vertex: string, fragment: string): Program {
+  const make = (type: number, body: string): WebGLShader => {
+    const source = `#version 300 es\n${body}`
+    const shader = gl.createShader(type)!
+    gl.shaderSource(shader, source)
+    gl.compileShader(shader)
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost())
+      throw explain(`${name}.${type === gl.VERTEX_SHADER ? 'vert' : 'frag'}`, source, gl.getShaderInfoLog(shader) ?? '')
+    return shader
+  }
+  const handle = gl.createProgram()
+  const vs = make(gl.VERTEX_SHADER, vertex)
+  const fs = make(gl.FRAGMENT_SHADER, fragment)
+  gl.attachShader(handle, vs)
+  gl.attachShader(handle, fs)
+  gl.linkProgram(handle)
+  if (!gl.getProgramParameter(handle, gl.LINK_STATUS) && !gl.isContextLost())
+    throw new Error(`program "${name}": ${gl.getProgramInfoLog(handle)}`)
+  gl.deleteShader(vs)
+  gl.deleteShader(fs)
+  const block = gl.getUniformBlockIndex(handle, 'Scene')
+  if (block !== gl.INVALID_INDEX) gl.uniformBlockBinding(handle, block, 0)
+  const cache = new Map<string, WebGLUniformLocation | null>()
+  const at = (key: string): WebGLUniformLocation | null => {
+    let loc = cache.get(key)
+    if (loc === undefined) cache.set(key, (loc = gl.getUniformLocation(handle, key)))
+    return loc
+  }
+  return {
+    handle,
+    use: () => gl.useProgram(handle),
+    i: (key, value) => gl.uniform1i(at(key), value),
+    f: (key, ...v) => {
+      const loc = at(key)
+      if (v.length === 1) gl.uniform1f(loc, v[0]!)
+      else if (v.length === 2) gl.uniform2f(loc, v[0]!, v[1]!)
+      else if (v.length === 3) gl.uniform3f(loc, v[0]!, v[1]!, v[2]!)
+      else gl.uniform4f(loc, v[0]!, v[1]!, v[2]!, v[3]!)
+    },
+  }
+}
+
+export interface TextureOptions {
+  width: number
+  height: number
+  depth?: number
+  levels?: number
+  format: number
+  target?: number
+  filter?: number
+  mip?: number
+  wrapS?: number
+  wrapT?: number
+  wrapR?: number
+}
+
+export function createTexture(gl: GL, o: TextureOptions): WebGLTexture {
+  const target = o.target ?? gl.TEXTURE_2D
+  const texture = gl.createTexture()
+  gl.bindTexture(target, texture)
+  if (o.depth) gl.texStorage3D(target, o.levels ?? 1, o.format, o.width, o.height, o.depth)
+  else gl.texStorage2D(target, o.levels ?? 1, o.format, o.width, o.height)
+  gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, o.filter ?? gl.LINEAR)
+  gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, o.mip ?? o.filter ?? gl.LINEAR)
+  gl.texParameteri(target, gl.TEXTURE_WRAP_S, o.wrapS ?? gl.CLAMP_TO_EDGE)
+  gl.texParameteri(target, gl.TEXTURE_WRAP_T, o.wrapT ?? gl.CLAMP_TO_EDGE)
+  if (o.depth) gl.texParameteri(target, gl.TEXTURE_WRAP_R, o.wrapR ?? gl.CLAMP_TO_EDGE)
+  return texture
+}
+
+export interface Target {
+  width: number
+  height: number
+  framebuffer: WebGLFramebuffer
+  color: WebGLTexture | null
+  depth: WebGLTexture | null
+  dispose(): void
+}
+
+export interface TargetOptions {
+  width: number
+  height: number
+  format: number
+  levels?: number
+  samples?: number
+  depth?: 'texture' | 'buffer'
+  filter?: number
+}
+
+export function createTarget(gl: GL, o: TargetOptions): Target {
+  const framebuffer = gl.createFramebuffer()
+  const buffers: WebGLRenderbuffer[] = []
+  let color: WebGLTexture | null = null
+  let depth: WebGLTexture | null = null
+  if (!o.samples) {
+    color = createTexture(gl, {
+      width: o.width, height: o.height, format: o.format, levels: o.levels ?? 1,
+      filter: o.filter ?? gl.LINEAR, mip: (o.levels ?? 1) > 1 ? gl.LINEAR_MIPMAP_LINEAR : (o.filter ?? gl.LINEAR),
+    })
+    if (o.depth === 'texture')
+      depth = createTexture(gl, { width: o.width, height: o.height, format: gl.DEPTH_COMPONENT24, filter: gl.NEAREST })
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)
+  const buffer = (attachment: number, format: number): void => {
+    const rb = gl.createRenderbuffer()
+    buffers.push(rb)
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb)
+    if (o.samples) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, o.samples, format, o.width, o.height)
+    else gl.renderbufferStorage(gl.RENDERBUFFER, format, o.width, o.height)
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, rb)
+  }
+  if (color) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0)
+  else buffer(gl.COLOR_ATTACHMENT0, o.format)
+  if (depth) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0)
+  else if (o.depth) buffer(gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24)
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER)
+  if (status !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) throw new Error(`framebuffer incomplete: 0x${status.toString(16)}`)
+  return {
+    width: o.width, height: o.height, framebuffer, color, depth,
+    dispose() {
+      gl.deleteFramebuffer(framebuffer)
+      if (color) gl.deleteTexture(color)
+      if (depth) gl.deleteTexture(depth)
+      for (const rb of buffers) gl.deleteRenderbuffer(rb)
+    },
+  }
+}
+
+/** Results arrive a few frames late; querying synchronously would stall the pipeline it is supposed to measure. */
+export class GpuTimer {
+  private readonly gl: GL
+  private readonly ext: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null
+  private readonly pending: { query: WebGLQuery; name: string }[] = []
+  private open = false
+  readonly ms: Record<string, number> = {}
+  enabled = false
+
+  constructor(gl: GL) {
+    this.gl = gl
+    this.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2')
+  }
+
+  begin(name: string): void {
+    this.end()
+    if (!this.enabled || !this.ext || this.pending.length > 64) return
+    const query = this.gl.createQuery()!
+    this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, query)
+    this.pending.push({ query, name })
+    this.open = true
+  }
+
+  end(): void {
+    if (!this.open || !this.ext) return
+    this.gl.endQuery(this.ext.TIME_ELAPSED_EXT)
+    this.open = false
+  }
+
+  poll(): void {
+    const { gl, ext } = this
+    if (!ext) return
+    while (this.pending.length) {
+      const { query, name } = this.pending[0]!
+      if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) break
+      const ms = (gl.getQueryParameter(query, gl.QUERY_RESULT) as number) / 1e6
+      if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) this.ms[name] = this.ms[name] === undefined ? ms : this.ms[name]! * 0.8 + ms * 0.2
+      gl.deleteQuery(query)
+      this.pending.shift()
+    }
+  }
+}
