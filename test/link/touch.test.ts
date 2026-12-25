@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import { CLAYS, ROWS } from '../../src/core/contract.ts'
 import { UNITS_PER_BEAT } from '../../src/core/geometry.ts'
 import { fixtureWorld } from '../../src/core/fixture.ts'
 import { teethOf } from '../../src/core/pitch.ts'
@@ -179,6 +180,24 @@ describe('undo by the machine', () => {
     await call('world', { bpm: world.bpm })
     await expect(call('undo')).rejects.toThrow(/人の手/)
     expect(world.vessels[0]!.name).toBe('人の名')
+  })
+
+  test('is not stopped by a camera, which writes all the time and leaves no step, but by the player\'s hand on the same wall', async () => {
+    const { call, workshop, world } = bench()
+    const { id } = workshop.raise(0, 0, 0)!
+    const look = (): void => workshop.expose(id, 0, 2, new Float32Array(CLAYS * ROWS * 2).fill(0.5))
+    await call('world', { bpm: 60 })
+    look()
+    await call('world', { bpm: 40 })
+    look()
+    expect(await call('undo')).toMatch(/1 手戻しました/)
+    expect(world.bpm).toBeCloseTo(60)
+
+    look()
+    workshop.lay(id, 0, { u: 0.5, v: 0.5 }, { u: 0.6, v: 0.5 })
+    look()
+    await expect(call('undo')).rejects.toThrow(/人の手/)
+    expect(world.bpm).toBeCloseTo(60)
   })
 })
 

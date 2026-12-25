@@ -49,8 +49,20 @@ export function createTouch(room: Room, ghost: Ghost): Touch {
   /** Steps of undo that are the machine's own, since anybody else last changed anything. */
   let mine = 0
   let undoing = false
+  // A camera writes for as long as it looks and leaves no step behind. A change does not say that it is one of those, and
+  // to guess it from its shape would one day take back what the player has done.
+  let exposing = false
+  const { expose } = workshop
+  workshop.expose = (...columns) => {
+    exposing = true
+    try {
+      expose(...columns)
+    } finally {
+      exposing = false
+    }
+  }
   workshop.subscribe(() => {
-    if (!ghost.acting && !undoing) mine = 0
+    if (!ghost.acting && !undoing && !exposing) mine = 0
   })
 
   function find(key: unknown): Vessel {
