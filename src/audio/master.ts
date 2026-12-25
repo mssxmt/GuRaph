@@ -6,13 +6,15 @@ const CEILING = 0.855
 const PART = 16
 const AHEAD = 6
 /** Loudness the piece is drawn towards, and by how much of the difference: quiet pieces stay quieter. */
-const AIM = 0.135
+const AIM = 0.085
 const PULL = 0.55
 
 /** The last thing before the ears. Leans on the volume slowly, catches peaks early, and never clicks. */
 export class Master {
   volume = 1
   level = 0
+  /** Off for measuring: the levels of single voices would otherwise all come out alike. */
+  leaning = true
   private readonly rate: number
   private readonly delayL = new Float32Array(PART * AHEAD + BLOCK)
   private readonly delayR = new Float32Array(PART * AHEAD + BLOCK)
@@ -52,9 +54,9 @@ export class Master {
       sum += hl * hl + hr * hr
     }
     const now = sum / (2 * BLOCK)
-    if (!(now < 1e6)) this.reset()
+    if (!(now < 1e6)) this.reset(L, R)
     else if (now > 1e-6) this.power += (now - this.power) * (1 - Math.exp(-BLOCK / (this.rate * (now > this.power ? 0.9 : 3.5))))
-    const aim = this.power > 1e-7 ? clamp((AIM / Math.sqrt(this.power)) ** PULL, 0.3, 2) : 1
+    const aim = this.leaning && this.power > 1e-7 ? clamp((AIM / Math.sqrt(this.power)) ** PULL, 0.3, 2) : 1
     const lean = this.lean + (aim - this.lean) * (1 - Math.exp(-BLOCK / (this.rate * 1.2)))
     const target = this.volume * lean
     const step = (target - this.gain) / BLOCK
@@ -95,7 +97,10 @@ export class Master {
     this.level = Math.max(loudest, this.level * Math.exp(-BLOCK / (this.rate * 0.18)))
   }
 
-  private reset(): void {
+  /** Should never happen; if it does, one block of silence is better than a dead performance. */
+  private reset(L: Float32Array, R: Float32Array): void {
+    L.fill(0)
+    R.fill(0)
     this.power = 0
     this.dcL = this.dcR = this.pdL = this.pdR = this.lowL = this.lowR = 0
   }

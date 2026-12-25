@@ -43,7 +43,7 @@ export class CopperVoice implements Voice {
     this.strings = 0.72 - 0.25 * this.sub
     this.width = clamp((hz - 80) / 200, 0, 0.75)
     this.attack = clamp(0.006 + (hz - 60) / 14000, 0.006, 0.045)
-    this.loud = 0.46 * clamp((160 / hz) ** 0.36, 0.3, 1.1)
+    this.loud = 0.5 * clamp((170 / hz) ** 0.26, 0.42, 1.05)
   }
 
   render(env: Float32Array, top: number, hits: Hits, mood: Mood, L: Float32Array, R: Float32Array): void {

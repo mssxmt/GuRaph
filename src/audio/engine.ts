@@ -32,7 +32,7 @@ export class Engine {
   readonly stage = new Stage()
   private readonly air: Air
   private readonly reverb: Reverb
-  private readonly master: Master
+  readonly master: Master
   private readonly pots: Pot[] = []
   private readonly env = new Float32Array(BLOCK)
   private readonly zero = new Float32Array(BLOCK)

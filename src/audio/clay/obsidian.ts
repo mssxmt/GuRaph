@@ -92,7 +92,7 @@ export class ObsidianVoice implements Voice {
     if (this.low > 0.01) this.kick(from, to, hiss, mood.heat)
     if (this.mid > 0.01) this.shell(from, to, hiss)
     if (this.high > 0.01) this.splinter(from, to, hiss)
-    const loud = 0.62 * this.force * this.tilt
+    const loud = 0.54 * this.force * this.tilt
     const ghostRate = Math.exp(-1 / (this.air.rate * 0.0009))
     const gl = Math.min(1, 1 - this.pan)
     const gr = Math.min(1, 1 + this.pan)

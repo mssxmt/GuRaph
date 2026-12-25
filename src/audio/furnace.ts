@@ -26,7 +26,7 @@ export class Furnace {
     const folding = smoothstep(0.5, 0.95, h)
     const burnt = clamp((h - 0.76) / 0.24, 0, 1)
     // Louder by a little, as hot things are, but never by what the drive alone would add.
-    const level = (1.05 + 0.25 * h) / drive ** 0.62
+    const level = (1.02 + 0.55 * h * h) / drive ** 0.56
     const bias = 0.22 * h
     const edge = 0.75 * h
     const from = this.drive

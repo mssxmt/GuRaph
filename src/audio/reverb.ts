@@ -7,6 +7,7 @@ const LENGTHS = [1433, 1627, 1831, 2053, 2281, 2473, 2689, 2917, 3137, 3373, 360
 const DIFFUSE_L = [142, 379, 107, 277]
 const DIFFUSE_R = [151, 353, 113, 293]
 const HUSH = 1e-20
+const GRAINS = 4
 
 /** The room, from a dry workshop to a flooded cathedral: a feedback network of sixteen slowly drifting delays. */
 export class Reverb {
@@ -16,7 +17,6 @@ export class Reverb {
   private readonly lines: Float32Array
   private readonly lengths = new Float64Array(LINES)
   private readonly damp = new Float64Array(LINES)
-  private readonly thin = new Float64Array(LINES)
   private readonly gains = new Float64Array(LINES)
   private readonly sway = new Float64Array(LINES)
   private readonly taps: Float32Array[] = []
@@ -28,7 +28,7 @@ export class Reverb {
   private at = 0
   private preAt = 0
   private haloAt = 0
-  private haloPhase = 0
+  private dice = 7
   private haloLow = 0
   private haloHigh = 0
   private cutL = 0
@@ -74,7 +74,6 @@ export class Reverb {
       // The top of the sound dies four times as fast as the middle, as air and stone would have it.
       const top = 10 ** ((-3 * t) / (this.seconds * 0.26 + 0.05))
       this.damp[l] = clamp(1 - top / this.gains[l]!, 0, 0.9) * 0.62
-      this.thin[l] = 0.0035
     }
   }
 
@@ -87,8 +86,6 @@ export class Reverb {
 
     this.time += BLOCK / this.rate
     const { lines, mask, size, wetL, wetR } = this
-    const inL = this.taps[0]!
-    void inL
     this.prepare(sendL, sendR)
 
     for (let l = 0; l < LINES; l++) {
@@ -159,7 +156,6 @@ export class Reverb {
     }
     this.shine(outL, outR)
     this.at = (this.at + BLOCK) & mask
-    // The write position wraps on a power of two, so read positions stay valid without being reset.
   }
 
   private readonly low = new Float64Array(LINES)
@@ -167,6 +163,8 @@ export class Reverb {
   private readonly sumL = new Float32Array(BLOCK)
   private readonly sumR = new Float32Array(BLOCK)
   private readonly glow = new Float32Array(BLOCK)
+  private readonly grains = Float64Array.from({ length: GRAINS }, (_, n) => n / GRAINS)
+  private readonly late = new Float64Array(GRAINS)
 
   /** Pre-delay, a low cut and four all-passes per side, so that even a click enters the tank as a cloud. */
   private prepare(sendL: Float32Array, sendR: Float32Array): void {
@@ -204,32 +202,39 @@ export class Reverb {
 
   /** In deep rooms the tail climbs an octave and enters again: light on the upper walls. */
   private shine(l: Float32Array, r: Float32Array): void {
-    const { halo, glow } = this
+    const { halo, glow, grains, late } = this
+    const g = this.glimmer * 0.14
     const mask = halo.length - 1
-    const span = Math.round(0.092 * this.rate)
-    const step = 1 / span
-    const top = 1 - Math.exp((-TAU * 4200) / this.rate)
-    const cut = 1 - Math.exp((-TAU * 420) / this.rate)
-    const g = this.glimmer * 0.12
-    for (let i = 0; i < BLOCK; i++) {
-      const w = (this.haloAt + i) & mask
-      halo[w] = l[i]! - r[i]! * 0.4
-      const p = this.haloPhase
-      const q = p < 0.5 ? p + 0.5 : p - 0.5
-      const da = (1 - p) * span + 2
-      const db = (1 - q) * span + 2
-      const fa = Math.sin(Math.PI * p)
-      const read = (d: number): number => {
-        const x = w - d + mask + 1
-        const j = x | 0
-        const a = halo[j & mask]!
-        return a + (halo[(j + 1) & mask]! - a) * (x - j)
+    for (let i = 0; i < BLOCK; i++) halo[(this.haloAt + i) & mask] = l[i]! - r[i]! * 0.4
+    if (g === 0) glow.fill(0)
+    else {
+      const span = 0.115 * this.rate
+      const step = 1 / span
+      const top = 1 - Math.exp((-TAU * 4200) / this.rate)
+      const cut = 1 - Math.exp((-TAU * 420) / this.rate)
+      glow.fill(0)
+      for (let n = 0; n < GRAINS; n++) {
+        let p = grains[n]!
+        for (let i = 0; i < BLOCK; i++) {
+          if ((p += step) >= 1) {
+            p -= 1
+            // Grains that always began at the same distance would pull every tone to a multiple of their own rate.
+            this.dice = (Math.imul(this.dice, 1664525) + 1013904223) >>> 0
+            late[n] = (this.dice / 4294967296) * 0.045 * this.rate
+          }
+          const x = this.haloAt + i - (1 - p) * span - late[n]! - 2 + halo.length
+          const j = Math.floor(x)
+          const a = halo[j & mask]!
+          const w = Math.sin(Math.PI * p)
+          glow[i]! += (a + (halo[(j + 1) & mask]! - a) * (x - j)) * w * w
+        }
+        grains[n] = p
       }
-      const x = g > 0 ? read(da) * fa * fa + read(db) * (1 - fa * fa) : 0
-      this.haloLow += (x - this.haloLow) * top
-      this.haloHigh += (this.haloLow - this.haloHigh) * cut
-      glow[i] = (this.haloLow - this.haloHigh) * g
-      this.haloPhase = p + step >= 1 ? p + step - 1 : p + step
+      for (let i = 0; i < BLOCK; i++) {
+        this.haloLow += (glow[i]! - this.haloLow) * top
+        this.haloHigh += (this.haloLow - this.haloHigh) * cut
+        glow[i] = (this.haloLow - this.haloHigh) * g
+      }
     }
     this.haloAt = (this.haloAt + BLOCK) & mask
   }
