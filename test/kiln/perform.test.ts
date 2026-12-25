@@ -31,13 +31,21 @@ const whole = (p: Performer, piece: number): { left: Float32Array; right: Float3
 }
 
 describe('a performance without a sound card', () => {
-  test('sounds exactly like the offline rendering until the music is over', () => {
+  test('is the same music as the offline rendering, at the same moments and equally loud', () => {
     const world = fixtureWorld()
-    const length = lengthOf(world)
-    const { left, right } = whole(new Performer(world, length), 48000)
-    const plain = renderWorld(world, 3)
-    expect(left.subarray(0, 3 * RATE)).toEqual(plain.left)
-    expect(right.subarray(0, 3 * RATE)).toEqual(plain.right)
+    const { left } = new Performer(world, lengthOf(world)).play(6 * RATE)
+    const plain = renderWorld(world, 6).left
+    const loud = (x: Float32Array, i: number): number => Math.sqrt(x.subarray(i, i + 4800).reduce((sum, v) => sum + v * v, 0) / 4800)
+    // The master of the plain one starts at another level and needs a moment.
+    for (let i = RATE; i < 6 * RATE; i += 4800) expect(Math.abs(20 * Math.log10(loud(left, i) / loud(plain, i)))).toBeLessThan(1.5)
+  })
+
+  test('begins with silence or with music, but not with a thud', () => {
+    const world = clicks()
+    world.vessels[0]!.heat = 0.6
+    world.vessels[0]!.offset = 0.1
+    const { left } = new Performer(world, lengthOf(world)).play(2000)
+    expect(Math.max(...left.map(Math.abs))).toBeLessThan(1e-4)
   })
 
   test('does not depend on how it is cut into pieces', () => {

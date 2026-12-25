@@ -6,6 +6,11 @@ import { type Length, RATE } from './length.ts'
 
 /** Seconds over which whatever still rings at the very end is let go. */
 const FADE = 1.2
+/**
+ * Seconds the engine runs before the first beat. Everything in it starts at zero and first has to find its level;
+ * heard, that is a thud at the head of every file and a first stroke that has lost its edge.
+ */
+const WARM_UP = 0.4
 
 export interface Passage {
   left: Float32Array<ArrayBuffer>
@@ -35,12 +40,16 @@ export class Performer {
   private before: Float64Array | null = null
   private made = 0
 
-  /** Without a frame rate there is only sound. */
-  constructor(world: World, length: Length, fps = 0) {
+  /** Without a frame rate there is only sound. `arrange` may change the engine before the first beat. */
+  constructor(world: World, length: Length, fps = 0, arrange?: (engine: Engine) => void) {
     this.samples = Math.round(length.seconds * RATE)
     this.curfew = length.ending === 'out' ? Infinity : length.beats
     this.fps = fps
     for (const m of mirror(world)) this.engine.post(m)
+    arrange?.(this.engine)
+    const { bufferL, bufferR } = this
+    for (let t = 0; t < WARM_UP; t += BLOCK / RATE) this.engine.process(bufferL, bufferR)
+    this.engine.drain()
     this.engine.post({ kind: 'play' })
     for (let skipped = 0; skipped < ENGINE_LATENCY; skipped++) this.next()
   }
@@ -82,13 +91,14 @@ export class Performer {
     if (!fps) return
     // Position of the next picture, in steps. Half a frame in, so that it is never off by more than half a frame.
     const wanted = (): number => (((this.frames + 0.5) / fps) * RATE) / BLOCK
+    const now = (): Float64Array => engine.snapshot((this.steps * BLOCK) / RATE)
     while (wanted() <= this.steps && this.frames < Math.round((this.samples / RATE) * fps)) {
-      const after = engine.snapshot()
+      const after = now()
       const t = this.before ? wanted() - (this.steps - 1) : 1
       this.shots.push(this.freeze(this.before ?? after, after, t))
       this.frames++
     }
-    this.before = wanted() <= this.steps + 1 ? engine.snapshot() : null
+    this.before = wanted() <= this.steps + 1 ? now() : null
   }
 
   private freeze(a: Float64Array, b: Float64Array, t: number): Float64Array<ArrayBuffer> {
