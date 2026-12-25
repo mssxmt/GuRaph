@@ -98,12 +98,13 @@ export class Throat {
     }
     const { hz, sure } = this.ear.hear(past, 0, this.hz)
     this.hz = sure > (this.hz > 0 ? STAY : BEGIN) ? hz : 0
-    return { hz: this.hz, tone, hisses: this.hz === 0 && tone > HISS.tone && sure < HISS.sure, loud: loud / this.top }
+    // Only what has a pitch counts. A click beside the microphone would make the voice look small for a minute.
+    this.top = Math.max(SPEAKING, this.hz > 0 ? loud : 0, this.top * 0.5 ** (chunk.length / rate / FORGET))
+    return { hz: this.hz, tone, hisses: this.hz === 0 && tone > HISS.tone && sure < HISS.sure, loud: Math.min(1, loud / this.top) }
   }
 
-  /** How loud the room is by itself, and how loud this voice gets. */
+  /** How loud the room is by itself. False as long as that is not known. */
   private knows(loud: number, seconds: number): boolean {
-    this.top = Math.max(SPEAKING, loud, this.top * 0.5 ** (seconds / FORGET))
     if (this.room > 0) {
       this.room = clamp(loud, 0.2 * HUSH / ABOVE, this.room * 2 ** (seconds / SETTLE))
       return true

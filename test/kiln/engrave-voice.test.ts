@@ -115,6 +115,13 @@ describe('a voice on the wall', () => {
     expect(soft).toBeGreaterThan(0.75 * strong)
   })
 
+  it('is not made small by something that fell over beside the microphone', () => {
+    const fell = Float32Array.from({ length: 400 }, (_, i) => 0.9 * Math.sin(i * i) * (1 - i / 400))
+    const alone = put(silence(TURN), held(220, 1, 0.3), 2)
+    const [quiet, disturbed] = [alone, put(alone.slice(), fell, 1)].map((x) => most(sungInto(x).pot, JADE)) as [number, number]
+    expect(disturbed).toBeGreaterThan(0.95 * quiet)
+  })
+
   it('stays on the teeth of the comb while the voice trembles', () => {
     const { pot } = sungInto(put(silence(TURN), sing(2, (t) => 246.94 * 2 ** ((0.45 * Math.sin(35 * t)) / 12), () => EE, () => 0.6), 1))
     for (const r of passing(pot, JADE).rows) expect(Math.abs(r - rowOf(246.94))).toBeLessThan(1.6)
