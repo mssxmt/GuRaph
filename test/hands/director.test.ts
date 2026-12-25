@@ -27,14 +27,14 @@ interface Moment {
 }
 
 /** Performs a piece without a sound and films it. */
-function* film(world: World, seconds: number, aspect = WIDE, fps = 30): Generator<Moment> {
+function* film(world: World, seconds: number, aspect = WIDE, fps = 30, touched?: () => number | null): Generator<Moment> {
   const stage = new Stage()
   stage.bpm = world.bpm
   stage.seed = world.seed
   for (const v of world.vessels) stage.set(v.id, v)
   for (const l of world.links) stage.link(l)
   stage.play()
-  const director = createDirector({ world, aspect: () => aspect, start: HOME })
+  const director = createDirector({ world, aspect: () => aspect, start: HOME, touched })
   const runtime = stillRuntime()
   const rest = { rate: 0, glow: 0, turnsLeft: NaN, cooling: 0, low: 0, mid: 0, high: 0, gust: { heat: 0, twist: 0, girth: 0, speed: 0 } }
   let shot: Shot | null = null
@@ -202,6 +202,35 @@ describe('the director', () => {
     }
     expect(lit).toBeGreaterThan(8)
     expect(shown / lit).toBeGreaterThan(0.6)
+  })
+
+  test('goes to whoever somebody has their hands on, burning or not, and stays with them longer than it would', () => {
+    for (const [make, patience] of [[hail, 3], [calm, 20]] as const) {
+      const world = make()
+      const { id } = world.vessels.find((v) => !v.kindled) ?? world.vessels.at(-1)!
+      const share = (handled: boolean): number => {
+        let hand: number | null = null
+        let there = NaN
+        let seen = 0
+        for (const { time, shot } of film(world, 100, WIDE, 15, () => hand)) {
+          hand = handled && time > 20 ? id : null
+          if (time <= 20 || shot.focus !== id) continue
+          seen += 1 / 15 / 80
+          if (Number.isNaN(there)) there = time - 20
+        }
+        if (handled) expect(there).toBeLessThan(patience)
+        return seen
+      }
+      const with_ = share(true)
+      expect(with_).toBeGreaterThan(0.35)
+      expect(with_).toBeGreaterThan(2 * share(false))
+    }
+  })
+
+  test('is not made restless by a hand that only passes', () => {
+    const shots = (touched?: () => number | null): number => new Set([...film(calm(), 60, WIDE, 15, touched)].map((m) => m.shot)).size
+    let k = 0
+    expect(shots(() => (k++ % 15 < 5 ? 1 + (Math.floor(k / 15) % 5) : null))).toBeLessThanOrEqual(shots() + 1)
   })
 
   test('takes no two pictures of the same kind in a row, and uses them all in time', () => {

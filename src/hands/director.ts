@@ -30,6 +30,8 @@ export interface Shoot {
   screen?: number
   /** Seconds in which it steps back from there until the whole room is seen. */
   opening?: number
+  /** The vessel somebody has their hands on. */
+  touched?(): number | null
 }
 
 interface Body {
@@ -66,6 +68,8 @@ interface Scene {
 const HARD_CLAYS = [3, 5]
 /** Above this pace pictures are cut, below it the camera glides from one to the next. */
 const CUT = 0.45
+/** Seconds a hand has to stay before it is worth turning to: many only pass. */
+const BUSY = 0.9
 /** Metres a gliding camera covers in a second, on average. */
 const STROLL = 2.2
 /** Moments of a picture at which its place is judged. Hidden at all of them is worse than no picture. */
@@ -285,7 +289,7 @@ const RECIPES: Record<Kind, (scene: Scene) => Recipe> = {
  * comes next, so the same one serves a player who only wants to watch and a film that is worked out frame by frame.
  * A list of prepared camera moves was not an option: no two rooms are alike, and vessels stand in each other's way.
  */
-export function createDirector({ world, aspect, start, screen = aspect(), opening = 4.5 }: Shoot): Director {
+export function createDirector({ world, aspect, start, screen = aspect(), opening = 4.5, touched = () => null }: Shoot): Director {
   const rng = createRng(world.seed * 53 + 19)
   let time = 0
   let beat = 0
@@ -297,6 +301,8 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
   let recent: Kind[] = ['whole']
   let lastFocus: number | null = null
   let lastYaw = start.yaw
+  /** Who is being worked on, for how long, and whether that has been answered with a picture. */
+  let hand = { on: null as number | null, seconds: 0, seen: false }
   /** A handful of pictures in quick succession. */
   let burst = { left: 0, beats: 1, rest: 3 }
   let bodies = world.vessels.map(bodyOf)
@@ -338,9 +344,9 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
   }
 
   function chooseFocus(alight: readonly Body[], fresh: readonly number[], runtime: Runtime): Body {
-    const pool = alight.length > 0 ? alight : bodies
-    const wish = pool.map((b) =>
-      (0.12 + (runtime.vessels.get(b.id)?.level ?? 0)) * (fresh.includes(b.id) ? 12 : 1) * (b.id === lastFocus && pool.length > 1 ? 0.25 : 1))
+    const pool = alight.length > 0 ? bodies.filter((b) => alight.includes(b) || b.id === hand.on) : bodies
+    const wish = pool.map((b) => (b.id === hand.on ? 12
+      : (0.12 + (runtime.vessels.get(b.id)?.level ?? 0)) * (fresh.includes(b.id) ? 12 : 1) * (b.id === lastFocus && pool.length > 1 ? 0.25 : 1)))
     let left = rng() * wish.reduce((a, b) => a + b, 0)
     return pool.find((_, i) => (left -= wish[i]!) <= 0) ?? pool.at(-1)!
   }
@@ -348,9 +354,9 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
   function wanted(kind: Kind, alight: readonly Body[], fresh: boolean, pace: number): number {
     if (kind === recent[0]) return 0
     const isRoom = ROOM.includes(kind)
-    if (alight.length === 0) return kind === 'whole' || kind === 'above' || kind === 'far' ? 1 : 0
+    if (alight.length === 0 && hand.on === null) return kind === 'whole' || kind === 'above' || kind === 'far' ? 1 : 0
     if ((fresh || burst.left > 0) && isRoom) return 0
-    let w = TASTE[kind][0]
+    let w = TASTE[kind][0] * (isRoom && hand.on !== null ? 0.4 : 1)
     if (recent.slice(1, 4).includes(kind)) w *= 0.3
     // Never long away from the room, and never long in it.
     if (recent.length > 1 && ROOM.includes(recent[0]!) === isRoom && ROOM.includes(recent[1]!) === isRoom) w *= 0.25
@@ -431,9 +437,10 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
     const base = lerp(8.5, 4.5, clamp(pace / CUT, 0, 1))
     let found: { kind: Kind; focus: Body; view: Path; bridge: ReturnType<typeof bridge>; seconds: number } | null = null
     const refused = new Set<Kind>()
+    const called = bodies.find((b) => b.id === hand.on && fresh.includes(b.id))
     for (let tries = 0; tries < 9 && !found; tries++) {
-      const focus = chooseFocus(alight, fresh, runtime)
-      const kinds = (Object.keys(RECIPES) as Kind[]).map((kind) => [kind, refused.has(kind) ? 0 : wanted(kind, alight, fresh.length > 0 && tries < 5, pace)] as const)
+      const focus = (tries < 6 && called) || chooseFocus(alight, fresh, runtime)
+      const kinds = (Object.keys(RECIPES) as Kind[]).map((kind) => [kind, refused.has(kind) ? 0 : wanted(kind, alight, fresh.length > 0 && tries < 6, pace)] as const)
       let left = rng() * kinds.reduce((sum, [, w]) => sum + w, 0)
       const kind = kinds.find(([, w]) => (left -= w) < 0)?.[0]
       if (!kind) continue
@@ -473,6 +480,11 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
       bodies = world.vessels.map(bodyOf)
       if (bodies.length === 0) return path(time)
 
+      const on = touched()
+      if (on !== hand.on) hand = { on, seconds: 0, seen: false }
+      hand.seconds += dt
+      if (on !== null && on === shot.focus) hand.seen = true
+
       const now = new Set(bodies.filter((b) => runtime.vessels.get(b.id)?.burning).map((b) => b.id))
       const fresh = [...now].filter((id) => !burning.has(id))
       const begins = burning.size === 0 && time < 1
@@ -482,8 +494,10 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
       const isLost = shot.focus !== null && !bodies.some((b) => b.id === shot.focus)
       const isStuck = bodies.some((b) => gapTo(b, eyeOf(path(time))) < 0.02)
       // What burns when the piece begins is part of the first picture.
-      const isNews = fresh.length > 0 && !begins && age > (cuts ? 0.6 : Math.max(6, shot.glide))
-      if (isNews || isLost || isStuck || beat >= until - 1e-6) change(isNews ? fresh : [], runtime)
+      const isWork = on !== null && !hand.seen && hand.seconds > BUSY && bodies.some((b) => b.id === on)
+      const isNews = (isWork || (fresh.length > 0 && !begins && on === null)) && age > (cuts ? 0.6 : Math.max(6, shot.glide))
+      if (isNews && isWork) hand.seen = true
+      if (isNews || isLost || isStuck || beat >= until - 1e-6) change(isNews ? (isWork ? [on] : fresh) : [], runtime)
       return path(time)
     },
   }
