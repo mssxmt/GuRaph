@@ -688,6 +688,23 @@ describe('火', () => {
     expect(Math.min(...path.filter((_, i) => i % 2))).toBeLessThan(-1.9)
   })
 
+  test('床の輪から引いても、隣の器に届けば火の道になり、燃える長さは元に戻る', () => {
+    const w = pair()
+    w.vessels[0]!.burn = 3
+    const s = createStage(w)
+    s.hold('fire')
+    s.press(s.floor(-1.7 + wheelRadius(4), 0))
+    s.slide(s.floor(0.4, 0.3), 0.4)
+    expect(s.workshop.vessel(1)!.burn).toBeGreaterThan(3)
+    s.slide(s.wall(2, 0, 0.5), 0.3)
+    expect(s.hands.draft).toMatchObject({ kind: 'fire', from: 1, target: 2 })
+    s.lift()
+    expect(s.workshop.world.links).toMatchObject([{ kind: 'fire', from: 1, to: 2 }])
+    expect(s.workshop.world.links[0]!.beats).toBeLessThanOrEqual(5)
+    expect(s.workshop.vessel(1)!.burn).toBe(3)
+    expect(s.open()).toBe(0)
+  })
+
   test('燃えている器から火の道を引くと、受け手は消えて、火が届くまで待つ', () => {
     const s = createStage(world(jar(1, -1.5, 0), jar(2, 1.5, 0)))
     s.hold('fire')

@@ -7,7 +7,7 @@ import {
 import { PUT_OUT, wordsFor } from '../hints.ts'
 import { burning, tidy } from '../measure.ts'
 import { createMotion, isTap } from '../motion.ts'
-import { type Hit, lowest, trackWall } from '../pick.ts'
+import { type Hit, lowest, pick, trackWall } from '../pick.ts'
 import { targetUnder } from './edges.ts'
 
 export function toggleFire(bench: Bench, id: number): void {
@@ -44,7 +44,7 @@ export function flaming(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       const led = Math.abs(dx) > Math.abs(dy) && at.over > 24
       if (!heating || led) {
         workshop.heat(id, heat)
-        return tracing(bench, hit, finger, commit)
+        return tracing(bench, id, hit.point[1], finger, commit)
       }
       workshop.heat(id, clamp(heat - dy / 280, 0, 1))
       shown.words = wordsFor('heat')
@@ -85,7 +85,14 @@ export function stoking(bench: Bench, hit: Extract<Hit, { kind: 'wheel' }>, fing
     step(f) {
       const now = workshop.vessel(id)
       const at = outwards(f)
-      if (!now || at === null) return
+      if (!now) return
+      const under = pick(bench.lens, bench.scene, f.x, f.y)
+      // Whoever arrives at another one was looking for the way there, not for a longer fire here.
+      if (under.kind === 'vessel' && under.id !== id) {
+        workshop.setBurn(id, burn)
+        return tracing(bench, id, 0, finger, commit)
+      }
+      if (at === null) return
       const steps = Math.round((at - from) / PER_TURN)
       const turns = steps === 0 ? burn : TURNS[clamp(rung + steps, 0, TURNS.length - 1)]!
       if (turns !== now.burn) {
@@ -163,8 +170,8 @@ function shadow({ origin: [x, y, z], dir: [dx, dy, dz] }: Ray, most: number, a: 
   return [x + dx * t, z + dz * t]
 }
 
-/** Fire led from vessel to vessel. The way it takes is the groove, and its length is the wait. */
-export function tracing(bench: Bench, { id: from, point: [, lifted] }: VesselHit, finger: Finger, commit = openStep(bench.workshop)): Grip {
+/** Fire taken from so high up on a vessel and led to another one. The way it takes is the groove, and its length is the wait. */
+function tracing(bench: Bench, from: number, lifted: number, finger: Finger, commit: () => void): Grip {
   const { workshop } = bench
   const source = workshop.vessel(from)!
   const home = footprintOf(source).radius
