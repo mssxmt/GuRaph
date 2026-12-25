@@ -149,6 +149,8 @@
 
       const step = 1 / 30
       const frames = Math.round(num('warm', 3) / step)
+      // Compilers report back only between two tasks.
+      while (!view.complete) { draw(0); await new Promise((done) => setTimeout(done, 4)) }
       beat -= (frames * step * world.bpm) / 60
       for (let i = 0; i <= frames; i++) {
         draw(step)

@@ -98,10 +98,13 @@ export interface GuraphView extends View {
   /** GPU milliseconds of each pass since `measure` was last switched on. */
   readonly timing: Readonly<Record<string, number>>
   measure: boolean
+  /** False for the first moments, while the programs that a first picture can do without are still being compiled. */
+  readonly complete: boolean
 }
 
-/** longSide: a film has time enough to work out every pixel of a larger picture; while somebody is playing nobody has. */
-export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSide = LONG_SIDE): GuraphView {
+/** film: the long side of the picture. A film has time enough to work out every pixel of it; while somebody is playing nobody has. */
+export function createView(canvas: HTMLCanvasElement, workshop: Workshop, film?: number): GuraphView {
+  const longSide = film ?? LONG_SIDE
   const gl = canvas.getContext('webgl2', {
     alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance',
   })!
@@ -121,7 +124,6 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
 
   const programs = {
     vessel: program('vessel', VESSEL_VERT, VESSEL_FRAG),
-    within: program('within', VESSEL_VERT, WITHIN_FRAG),
     swell: program('swell', SCREEN_VERT, SWELL_FRAG),
     ground: program('ground', SCREEN_VERT, GROUND_FRAG),
     sky: program('sky', SCREEN_VERT, `#define MIRROR\n${GROUND_FRAG}`),
@@ -690,7 +692,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
       if (a.slot.presence < 0.002) continue
       const size = a.at.girth / (pixel * Math.max(away(a, eye), 0.1))
       const mesh = pixel ? meshes.find((m) => size < m.upTo)!.mesh : mirrorMesh
-      const within = pixel ? insideOf(a.at, eye) : 0
+      const within = pixel && late?.within.ready ? insideOf(a.at, eye) : 0
       gl.bindVertexArray(mesh.vao)
       const part = (p: Program, from: number, to: number): void => {
         p.use()
@@ -700,9 +702,43 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
         p.f('uWithin', within)
         gl.drawElements(gl.TRIANGLES, to - from, gl.UNSIGNED_INT, from * 4)
       }
-      if (!pixel || !isUnderLip(a.at, eye)) part(programs.vessel, 0, within ? mesh.inner : mesh.count)
-      if (within) part(programs.within, mesh.inner, mesh.count)
+      if (within < 1 || !isUnderLip(a.at, eye)) part(programs.vessel, 0, within ? mesh.inner : mesh.count)
+      if (within) part(late!.within.program, mesh.inner, mesh.count)
     }
+  }
+
+  /**
+   * What nobody needs before climbing into a vessel. Compiled with the rest it held the first picture back by half a second
+   * on the first day, so it follows once that picture stands. Until it is there the program for the outside draws the inner
+   * side too, as it does for those who only look in.
+   */
+  interface Late { program: Program; practise: (() => void)[]; ready: boolean }
+  let late: { within: Late } | null = null
+  let pictures = 0
+  function fetch(t: NonNullable<typeof targets>): void {
+    if (!late) {
+      if (!film && ++pictures < 3) return
+      late = { within: lately(program('within', VESSEL_VERT, WITHIN_FRAG), () => gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_INT, 0), mirrorMesh.vao) }
+    }
+    // One step a frame, as each of them stops the picture for a moment on the first day. A film waits: it has no second first frame.
+    for (;;) {
+      const next = Object.values(late).find((l) => !l.ready && (film || l.program.ready))
+      if (!next) return
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
+      next.practise.shift()!()
+      next.ready = next.practise.length === 0
+      if (!film) return
+    }
+  }
+  function lately(p: Program, draw: () => void, vao: WebGLVertexArrayObject): Late {
+    const once = (blend: boolean) => (): void => {
+      if (blend) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA) }
+      p.use()
+      gl.bindVertexArray(vao)
+      draw()
+      gl.disable(gl.BLEND)
+    }
+    return { program: p, practise: [once(false), once(true)], ready: false }
   }
 
   /**
@@ -725,11 +761,11 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.mirror.framebuffer)
     triangle(programs.vessel, mirrorMesh.vao)
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
-    for (const p of [programs.vessel, programs.within]) triangle(p, mirrorMesh.vao)
+    triangle(programs.vessel, mirrorMesh.vao)
     strip(programs.post, postVao)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-    for (const p of [programs.vessel, programs.within]) triangle(p, mirrorMesh.vao)
+    triangle(programs.vessel, mirrorMesh.vao)
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.image.framebuffer)
     strip(programs.line, lineVao)
     strip(programs.glow, glowVao)
@@ -750,6 +786,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     allocate()
     const t = targets!
     if (!rehearsed) rehearse(t)
+    fetch(t)
     timer.poll()
     const actors = gather(frame)
     remember(actors, frame.dt)
@@ -951,6 +988,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
 
   const view: GuraphView = {
     get timing() { return timer.ms },
+    get complete() { return late !== null && Object.values(late).every((l) => l.ready) },
     get measure() { return timer.enabled },
     set measure(on) { if (on && !timer.enabled) timer.clear(); timer.enabled = on },
     get quality() { return quality },
