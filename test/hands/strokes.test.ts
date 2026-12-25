@@ -237,6 +237,22 @@ describe('手', () => {
     expect(s.workshop.vessel(1)!.beats).toBe(0.5)
   })
 
+  test('ろくろの外周を回る向きに沿って引くと、ループの頭が十六分ずつずれ、跡は指についてくる', () => {
+    const w = world(jar())
+    const s = createStage(w)
+    s.hold('hand')
+    const r = wheelRadius(4)
+    const at = (turns: number) => s.floor(Math.sin(turns * Math.PI * 2) * r, Math.cos(turns * Math.PI * 2) * r)
+    s.press(at(0.02))
+    for (let i = 1; i <= 8; i++) s.slide(at(0.02 + i * 0.016), 0.06)
+    s.lift()
+    expect(s.workshop.vessel(1)!.beats).toBe(4)
+    // Pulled an eighth of a turn against the wheel, everything on the wall comes half a beat later.
+    expect(turnDelta(0, s.workshop.vessel(1)!.offset)).toBeCloseTo(-0.125, 6)
+    s.workshop.undo()
+    expect(s.workshop.vessel(1)!.offset).toBe(0)
+  })
+
   test('シフトを押しながら足を引くと、芯がずれる', () => {
     const s = createStage()
     s.hold('hand')
@@ -490,6 +506,25 @@ describe('水', () => {
 })
 
 describe('火', () => {
+  test('ろくろの外周を外へ引くと燃える周の数が増え、引ききると消すまで燃える', () => {
+    const s = createStage()
+    s.workshop.setBurn(1, 4)
+    s.hold('fire')
+    const a = 0.12 * Math.PI * 2
+    const edge = (away: number) => s.floor(Math.sin(a) * (wheelRadius(4) + away), Math.cos(a) * (wheelRadius(4) + away))
+    s.press(edge(0))
+    s.slide(edge(0.5), 0.4)
+    const more = s.workshop.vessel(1)!.burn
+    expect(more).toBeGreaterThan(4)
+    s.slide(edge(6), 0.4)
+    expect(s.workshop.vessel(1)!.burn).toBe(0)
+    s.slide(edge(-0.9), 0.4)
+    s.lift()
+    expect(s.workshop.vessel(1)!.burn).toBe(1)
+    expect(s.workshop.vessel(1)!.beats).toBe(4)
+    expect(s.open()).toBe(0)
+  })
+
   test('口に触れると火が入り、もう一度触れると消える。何を持っていても同じ', () => {
     for (const element of ['hand', 'earth', 'water', 'fire', 'wind', 'void'] as const) {
       const s = createStage()

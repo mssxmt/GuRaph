@@ -7,10 +7,10 @@ import {
   standing, touching,
 } from '../grip.ts'
 import { wordsFor } from '../hints.ts'
-import { gain, signed, tidy } from '../measure.ts'
+import { gain, lateness, signed, tidy } from '../measure.ts'
 import { noteName } from '../../trace/units.ts'
 import { createMotion, createShaker, isTap } from '../motion.ts'
-import type { Hit, WallPoint } from '../pick.ts'
+import { type Hit, type WallPoint, rimAxes } from '../pick.ts'
 import { axisOf, radiusOf, swellAt } from '../stance.ts'
 
 const GRAB_PX = 54
@@ -424,36 +424,73 @@ export const BEATS: readonly number[] = [0.25, 0.5, ...Array.from({ length: 32 }
 export const beatsFor = (radius: number): number =>
   BEATS.reduce((best, b) => (Math.abs(wheelRadius(b) - radius) < Math.abs(wheelRadius(best) - radius) ? b : best))
 
-/** The edge of the wheel follows the finger; a wider wheel takes more beats to go round. */
-export function widening(bench: Bench, hit: Extract<Hit, { kind: 'wheel' }>, finger: Finger): Grip {
+/** Loops of a beat and more slip by quarters of a beat, stutters by sixteenths of themselves. */
+const slip = (offset: number, beats: number): number => {
+  const grid = beats < 1 ? 16 : 4 * beats
+  return Math.round(offset * grid) / grid
+}
+
+/**
+ * The rim of the wheel. Away from the vessel it widens, and a wider wheel takes more beats to go round. Along the turn
+ * it slips against the beat, and everything on the wall comes in earlier or later. The first pixels decide which.
+ */
+export function wheeling(bench: Bench, hit: Extract<Hit, { kind: 'wheel' }>, finger: Finger): Grip {
   const { workshop, sound } = bench
   const { id } = hit
   const commit = openStep(workshop)
+  const motion = createMotion(finger.x, finger.y, finger.t)
   const shown: Partial<Shown> = { over: { vessel: id, zone: 'wheel' }, words: wordsFor('beats') }
   const vessel = workshop.vessel(id)!
-  const distance = (f: Finger): number | null => {
+  const { beats: first, offset } = vessel
+  const polar = (f: Finger): { r: number; a: number } | null => {
     const floor = bench.lens.floor(f.x, f.y)
-    return floor && Math.hypot(floor[0] - vessel.x, floor[1] - vessel.z)
+    if (!floor) return null
+    const [x, z] = [floor[0] - vessel.x, floor[1] - vessel.z]
+    return { r: Math.hypot(x, z), a: Math.atan2(x, z) / TAU }
   }
-  const slack = wheelRadius(vessel.beats) - (distance(finger) ?? hit.radius)
-  const first = vessel.beats
+  const slack = wheelRadius(first) - (polar(finger)?.r ?? hit.radius)
+  let way: 'beats' | 'late' | null = null
+  let last = polar(finger)
+  let turned = 0
   return {
     shown,
     vessel: id,
     step(f) {
+      motion.add(f.x, f.y, f.t)
       const now = workshop.vessel(id)
-      const r = distance(f)
-      if (!now || r === null) return
-      const beats = beatsFor(r + slack)
-      if (beats !== now.beats) {
-        workshop.setBeats(id, beats)
-        sound.knock(id, 0.02, 0.14)
+      const at = polar(f)
+      if (!now || !at) return
+      if (!way) {
+        if (motion.reach <= SLOP) return
+        const { out, along } = rimAxes(bench.lens, vessel, hit.angle)
+        const [dx, dy] = [f.x - finger.x, f.y - finger.y]
+        way = Math.abs(dx * out[0] + dy * out[1]) >= Math.abs(dx * along[0] + dy * along[1]) ? 'beats' : 'late'
       }
-      shown.words = `${tidy(now.beats)} 拍`
-      shown.figures = `${((now.beats * 60) / workshop.world.bpm).toFixed(2)} 秒/回`
+      if (way === 'beats') {
+        const beats = beatsFor(at.r + slack)
+        if (beats !== now.beats) {
+          workshop.setBeats(id, beats)
+          sound.knock(id, 0.02, 0.14)
+        }
+        shown.words = `${tidy(now.beats)} 拍`
+        shown.figures = `${((now.beats * 60) / workshop.world.bpm).toFixed(2)} 秒/回`
+        return
+      }
+      turned += last ? turnDelta(last.a, at.a) : 0
+      last = at
+      // The wall moves against the angle, so what is pulled along with the turn arrives at the comb later.
+      const to = f.alt ? offset - turned : slip(offset - turned, now.beats)
+      if (Math.abs(turnDelta(now.offset, to)) > 1e-6) {
+        workshop.setOffset(id, to)
+        if (!f.alt) sound.knock(id, 0.02, 0.1)
+      }
+      const late = lateness(now)
+      shown.words = late ? `頭が ${tidy(Math.abs(late))} 拍 ${late > 0 ? '遅れる' : '早まる'}` : '頭がそろう'
+      shown.figures = `${((Math.abs(late) * 60) / workshop.world.bpm).toFixed(2)} 秒`
     },
     end() {
-      if (workshop.vessel(id)?.beats !== first) bench.did('beats')
+      const now = workshop.vessel(id)
+      if (way && now && (now.beats !== first || now.offset !== offset)) bench.did(way)
       commit()
     },
     cancel: commit,

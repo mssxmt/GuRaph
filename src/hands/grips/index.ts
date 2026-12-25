@@ -2,8 +2,8 @@ import type { Bench, Finger, Grip, VesselHit } from '../grip.ts'
 import type { Hit } from '../pick.ts'
 import { chattering, laying, rolling, scooping } from './earth.ts'
 import { linking, thickening } from './edges.ts'
-import { dimming, flaming, toggleFire } from './fire.ts'
-import { carrying, copying, kneading, leaning, shaping, sliding, widening, wringing } from './hand.ts'
+import { dimming, flaming, stoking, toggleFire } from './fire.ts'
+import { carrying, copying, kneading, leaning, shaping, sliding, wheeling, wringing } from './hand.ts'
 import { looking, resting, tapping } from './look.ts'
 import { severing, scraping, sinking } from './void.ts'
 import { smoothing, wetting } from './water.ts'
@@ -16,7 +16,8 @@ export function gripFor(bench: Bench, hit: Hit, finger: Finger): Grip {
     case 'comb':
       return sliding(bench, hit, finger)
     case 'wheel':
-      return element === 'wind' ? spinning(bench, hit.id, finger, true) : widening(bench, hit, finger)
+      if (element === 'fire') return stoking(bench, hit, finger)
+      return element === 'wind' ? spinning(bench, hit.id, finger, true) : wheeling(bench, hit, finger)
     case 'link':
       return element === 'void' ? severing(bench, hit.id) : thickening(bench, hit, finger)
     case 'sky':

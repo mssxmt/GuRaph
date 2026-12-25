@@ -1,5 +1,5 @@
 import type { Link, Runtime, Vessel, World } from '../core/contract.ts'
-import { frac } from '../core/math.ts'
+import { frac, turnDelta } from '../core/math.ts'
 import { girthGainAt, hzAt, nearestTooth, octaves, scaleSpec, teethOf } from '../core/pitch.ts'
 import { beats, decibels, hertz, noteName } from '../trace/units.ts'
 import type { Lens } from './lens.ts'
@@ -23,6 +23,14 @@ export function pitchAt(vessel: Vessel, world: World, v: number): number {
   return teeth.n ? teeth.hz[nearestTooth(teeth, v)]! : hzAt(v, vessel.height, vessel.shift)
 }
 
+export const burning = (turns: number): string => (turns ? `燃 ${turns} 周` : '燃 消すまで')
+
+/** Beats by which the loop comes in after the beat of the world; negative when it comes in before. Never more than half a turn. */
+export function lateness({ offset, beats: of }: Pick<Vessel, 'offset' | 'beats'>): number {
+  const late = -turnDelta(0, offset) * of
+  return Math.abs(late) < 1e-6 ? 0 : late
+}
+
 export const beatAt = (u: number, of: number): string => `${beats(frac(u) * of)} / ${tidy(of)} 拍`
 
 /** Slow wheels in seconds per turn, fast ones in turns per second: whichever a person can picture. */
@@ -43,7 +51,10 @@ export function figuresAt(hit: Hit, held: Held, world: World, runtime: Runtime, 
     }
     case 'wheel': {
       const vessel = world.vessels.find((v) => v.id === hit.id)
-      return vessel ? `${tidy(vessel.beats)} 拍${GAP}${turning(Math.abs(runtime.vessels.get(hit.id)?.rate ?? 0))}` : ''
+      if (!vessel) return ''
+      if (held.element === 'fire') return burning(vessel.burn)
+      const late = lateness(vessel)
+      return `${tidy(vessel.beats)} 拍${late ? `${GAP}頭 ${signed(late, 2)}` : ''}${GAP}${turning(Math.abs(runtime.vessels.get(hit.id)?.rate ?? 0))}`
     }
     case 'link': {
       const link = world.links.find((l) => l.id === hit.id)
