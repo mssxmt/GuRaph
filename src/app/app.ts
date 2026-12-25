@@ -282,6 +282,7 @@ export async function createApp(parts: Parts): Promise<App> {
     trace.size = letterScale(width, height)
     words.style.setProperty('--size', trace.size.toFixed(4))
     view.resize(width, height, dpr)
+    governor.moved()
     hands.resize(width, height)
   }
   addEventListener('resize', fit)

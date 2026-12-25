@@ -72,6 +72,7 @@ function show(app: App, { createView, createTrace }: Means, seat: Window, left: 
     ;[width, height, dpr] = [Math.max(1, seat.innerWidth), Math.max(1, seat.innerHeight), seat.devicePixelRatio]
     trace.size = letterScale(width, height)
     view.resize(width, height, dpr)
+    governor.moved()
   }
   fit()
   const direct = (): Director => createDirector({
