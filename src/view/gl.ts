@@ -17,28 +17,37 @@ export interface Program {
   f(name: string, ...values: number[]): void
 }
 
-export function createProgram(gl: GL, name: string, vertex: string, fragment: string): Program {
-  const make = (type: number, body: string): WebGLShader => {
+/**
+ * Compiles a program in the background and points its samplers at fixed units. Whether that went well is only asked at its
+ * first use: the question makes the browser finish this program before it starts on the next, and all of them in a row
+ * kept the picture black for three seconds on the first day.
+ */
+export function createProgram(gl: GL, name: string, vertex: string, fragment: string, samplers: Readonly<Record<string, number>> = {}): Program {
+  const make = (type: number, body: string): { shader: WebGLShader; source: string } => {
     const source = `#version 300 es\n${body}`
     const shader = gl.createShader(type)!
     gl.shaderSource(shader, source)
     gl.compileShader(shader)
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost())
-      throw explain(`${name}.${type === gl.VERTEX_SHADER ? 'vert' : 'frag'}`, source, gl.getShaderInfoLog(shader) ?? '')
-    return shader
+    return { shader, source }
   }
   const handle = gl.createProgram()
-  const vs = make(gl.VERTEX_SHADER, vertex)
-  const fs = make(gl.FRAGMENT_SHADER, fragment)
-  gl.attachShader(handle, vs)
-  gl.attachShader(handle, fs)
+  const parts = { vert: make(gl.VERTEX_SHADER, vertex), frag: make(gl.FRAGMENT_SHADER, fragment) }
+  for (const { shader } of Object.values(parts)) gl.attachShader(handle, shader)
   gl.linkProgram(handle)
-  if (!gl.getProgramParameter(handle, gl.LINK_STATUS) && !gl.isContextLost())
-    throw new Error(`program "${name}": ${gl.getProgramInfoLog(handle)}`)
-  gl.deleteShader(vs)
-  gl.deleteShader(fs)
-  const block = gl.getUniformBlockIndex(handle, 'Scene')
-  if (block !== gl.INVALID_INDEX) gl.uniformBlockBinding(handle, block, 0)
+  let settled = false
+  const settle = (): void => {
+    settled = true
+    if (!gl.getProgramParameter(handle, gl.LINK_STATUS) && !gl.isContextLost()) {
+      for (const [kind, { shader, source }] of Object.entries(parts))
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw explain(`${name}.${kind}`, source, gl.getShaderInfoLog(shader) ?? '')
+      throw new Error(`program "${name}": ${gl.getProgramInfoLog(handle)}`)
+    }
+    for (const { shader } of Object.values(parts)) gl.deleteShader(shader)
+    const block = gl.getUniformBlockIndex(handle, 'Scene')
+    if (block !== gl.INVALID_INDEX) gl.uniformBlockBinding(handle, block, 0)
+    gl.useProgram(handle)
+    for (const [key, unit] of Object.entries(samplers)) gl.uniform1i(at(key), unit)
+  }
   const cache = new Map<string, WebGLUniformLocation | null>()
   const at = (key: string): WebGLUniformLocation | null => {
     let loc = cache.get(key)
@@ -47,7 +56,7 @@ export function createProgram(gl: GL, name: string, vertex: string, fragment: st
   }
   return {
     handle,
-    use: () => gl.useProgram(handle),
+    use: () => (settled ? gl.useProgram(handle) : settle()),
     i: (key, value) => gl.uniform1i(at(key), value),
     f: (key, ...v) => {
       const loc = at(key)
@@ -58,6 +67,21 @@ export function createProgram(gl: GL, name: string, vertex: string, fragment: st
     },
   }
 }
+
+/**
+ * Writes into a texture by way of a buffer; write is called with the offset to hand over instead of the pixels.
+ * Pixels that are handed over themselves are copied by the CPU, and ANGLE on Metal first waits until the GPU has finished
+ * every frame that reads that texture. One small upload per frame was enough to make each frame wait for the one before.
+ */
+export function post(gl: GL, pixels: ArrayBufferView, write: (offset: number) => void): void {
+  const buffer = parcels.get(gl) ?? gl.createBuffer()
+  parcels.set(gl, buffer)
+  gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, buffer)
+  gl.bufferData(gl.PIXEL_UNPACK_BUFFER, pixels, gl.STREAM_DRAW)
+  write(0)
+  gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null)
+}
+const parcels = new WeakMap<GL, WebGLBuffer>()
 
 export interface TextureOptions {
   width: number
@@ -170,6 +194,11 @@ export class Batch {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
     gl.bufferData(gl.ARRAY_BUFFER, this.data.subarray(0, this.count * this.stride), gl.DYNAMIC_DRAW)
   }
+  /** Room for one instance of nothing, for a draw that only has to happen. */
+  blank(gl: GL): void {
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
+    gl.bufferData(gl.ARRAY_BUFFER, this.stride * 4, gl.DYNAMIC_DRAW)
+  }
 }
 
 /** A vertex array whose attributes advance once per instance. */
@@ -193,17 +222,52 @@ export class GpuTimer {
   private readonly ext: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null
   private readonly pending: { query: WebGLQuery; name: string }[] = []
   private open = false
-  readonly ms: Record<string, number> = {}
+  private readonly drain: () => void
+  private readonly samples = new Map<string, number[]>()
   enabled = false
 
   constructor(gl: GL) {
     this.gl = gl
     this.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2')
+    const dot = gl.createFramebuffer()
+    const texture = gl.createTexture()
+    const pixel = new Uint8Array(4)
+    let ready = false
+    // Passes overlap on a tiled GPU: the vertices of one are worked on during the pixels of another, and the time of each
+    // would reach back to the start of the frame. Only an idle GPU between two passes keeps them apart.
+    this.drain = () => {
+      const [draw, read] = [gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), gl.getParameter(gl.READ_FRAMEBUFFER_BINDING)]
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dot)
+      if (!ready) {
+        const [unit, bound] = [gl.getParameter(gl.ACTIVE_TEXTURE), gl.getParameter(gl.TEXTURE_BINDING_2D)]
+        gl.bindTexture(gl.TEXTURE_2D, texture)
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1)
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
+        gl.activeTexture(unit)
+        gl.bindTexture(gl.TEXTURE_2D, bound)
+        ready = true
+      }
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read)
+    }
   }
 
+  clear(): void {
+    this.samples.clear()
+  }
+
+  /** Milliseconds of everything timed since `clear`. The lower quartile: other programs on the same GPU only ever add to it. */
+  get ms(): Record<string, number> {
+    return Object.fromEntries([...this.samples].map(([name, all]) => [name, [...all].sort((a, b) => a - b)[all.length >> 2]!]))
+  }
+
+  /** Ends what was timed before: two of these queries cannot be open at once. */
   begin(name: string): void {
     this.end()
-    if (!this.enabled || !this.ext || this.pending.length > 64) return
+    if (!this.enabled || !this.ext || this.pending.length > 4096) return
+    this.drain()
     const query = this.gl.createQuery()!
     this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, query)
     this.pending.push({ query, name })
@@ -212,8 +276,10 @@ export class GpuTimer {
 
   end(): void {
     if (!this.open || !this.ext) return
+    this.gl.flush()
     this.gl.endQuery(this.ext.TIME_ELAPSED_EXT)
     this.open = false
+    this.drain()
   }
 
   poll(): void {
@@ -223,7 +289,11 @@ export class GpuTimer {
       const { query, name } = this.pending[0]!
       if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) break
       const ms = (gl.getQueryParameter(query, gl.QUERY_RESULT) as number) / 1e6
-      if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) this.ms[name] = this.ms[name] === undefined ? ms : this.ms[name]! * 0.8 + ms * 0.2
+      if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) {
+        const all = this.samples.get(name)
+        if (all) all.push(ms)
+        else this.samples.set(name, [ms])
+      }
       gl.deleteQuery(query)
       this.pending.shift()
     }

@@ -1,8 +1,9 @@
 import { CLAY_SPECS } from '../../core/contract.ts'
-import { PART } from '../mesh.ts'
-import { COMMON, LAMPS, TEETH_W, WALLS, vec3 } from './common.ts'
+import { BLOCK, PART } from '../mesh.ts'
+import { COMMON, LAMPS, WALLS, vec3 } from './common.ts'
 import { LEVELS, WELLS } from './ground.ts'
 import { MATTER, STAR } from './matter.ts'
+import { PROBE, PULSE } from './probe.ts'
 import { SKY } from './sky.ts'
 
 /** How stored relief becomes glass. Shared by the wall itself and by the map of light it lets through. */
@@ -102,24 +103,47 @@ ${WALLS}
 ${SKIN}
 layout(location = 0) in vec4 aGrid;
 uniform int uIndex;
-uniform int uPlain; // 1 in the reflection: skip what a blurred mirror cannot show
+uniform int uRows; // of the outside; 0 in the reflection, where no outline is close enough to need more than the bare wall
 out vec3 vP;
 out vec4 vG;
+// How squarely the bare wall faces the eye: 1 in the middle, 0 on the outline, less than that behind it.
+float squarely(int i, vec3 er, float v) {
+  vec2 w = wallAt(i, v), a = axisAt(i, v);
+  vec3 n = normalize(er * V0[i].z - vec3(0., w.y, 0.));
+  return dot(n, normalize(uEye.xyz - vec3(a.x + er.x * w.x, V3[i].z + v * V0[i].z, a.y + er.z * w.x)));
+}
 void main() {
   int i = uIndex;
-  float u = aGrid.x, v = aGrid.y, k = aGrid.z;
+  float v = aGrid.y, k = aGrid.z, H = V0[i].z;
   int part = int(aGrid.w + .5);
-  float H = V0[i].z;
+  // Columns stand closer together towards the outline: only there does relief show in the shape.
+  vec2 eyeward = uEye.xz - axisAt(i, .5) + 1e-5;
+  float s = aGrid.x - .5, turn = atan(eyeward.x, eyeward.y) / TAU + s + .4 / (2. * TAU) * sin(2. * TAU * s), a = turn * TAU;
+  vec3 er = vec3(sin(a), 0., cos(a));
+  float bulk = 0.;
+  if (part == ${PART.outside} && uRows > 0) {
+    // For the same reason rows are folded together where the wall faces the eye. Whole blocks at a time, so that no row
+    // overtakes its neighbour; the surface stays closed, as the vertices are still shared.
+    float rows = float(uRows), row = floor(v * rows + .5), block = floor(row / ${BLOCK}.) * ${BLOCK}.;
+    float f = squarely(i, er, min((block + ${BLOCK / 2}.) / rows, 1.));
+    float fold = f > .80 || f < -.40 ? ${BLOCK}. : f > .66 ? 4. : f > .50 ? 2. : 1.;
+    v = min((block + floor((row - block) / fold + .5) * fold) / rows, 1.);
+    f = squarely(i, er, v);
+    bulk = smoothstep(.80, .56, f) * smoothstep(-.40, -.30, f);
+  }
+  float u = turn - COMB_ANGLE - V0[i].w * (v - .5) + V1[i].x;
   float r = wallAt(i, v).x, y = v * H;
-  if (part == ${PART.outside} && uPlain == 0) {
-    // The grid cannot follow the edge of a bead: it would come out serrated. It carries the bulk, the edge is drawn per pixel.
-    Skin s = skinAt(vec2(u, v), V3[i].y, SOFT);
-    r += RELIEF_CLAY * smoothstep(.0, .8, s.mass) + RELIEF_GOLD * s.gold * .5 + RELIEF_PRESS * s.press;
-  } else if (part == ${PART.outside}) {
+  if (part == ${PART.outside}) {
+    // The grid cannot follow the edge of a bead: it would come out serrated. It carries the bulk, the edge is drawn per
+    // pixel. Seen squarely the bulk is left out as well, since rows that far apart would make the marks wobble as they pass.
+    if (bulk > 0.) {
+      Skin s = skinAt(vec2(u, v), V3[i].y, SOFT);
+      r += (RELIEF_CLAY * smoothstep(.0, .8, s.mass) + RELIEF_GOLD * s.gold * .5 + RELIEF_PRESS * s.press) * bulk;
+    }
   } else if (part == ${PART.lip}) {
-    float a = k * TAU * .5;
-    r += -WALL * .5 + cos(a) * WALL * .5;
-    y += sin(a) * WALL * .5;
+    float b = k * TAU * .5;
+    r += -WALL * .5 + cos(b) * WALL * .5;
+    y += sin(b) * WALL * .5;
   } else if (part == ${PART.inside}) {
     r = max(r - WALL, .02);
     y = mix(WALL, H, v);
@@ -130,13 +154,12 @@ void main() {
     y = k < .9 ? .014 : 0.;
     r *= k;
   }
-  float turn = angleOf(u, v, V0[i].w, V1[i].x), a = turn * TAU;
   if (FINGERS > 0 && part >= ${PART.outside} && part <= ${PART.inside}) { vec2 g; r += pressed(i, turn, v, r, g); }
   // a lip that a hand is about to take flares towards it
   if (part >= ${PART.outside} && part <= ${PART.inside}) r += .016 * V7[i].y * smoothstep(.86, 1., v) + .010 * V7[i].w * smoothstep(.12, .0, v);
   vec2 axis = axisAt(i, v);
-  vP = vec3(axis.x + sin(a) * r, V3[i].z + y, axis.y + cos(a) * r);
-  vG = aGrid;
+  vP = vec3(axis.x + er.x * r, V3[i].z + y, axis.y + er.z * r);
+  vG = vec4(u, v, k, aGrid.w);
   gl_Position = uViewProj * vec4(vP, 1.);
 }
 `
@@ -161,9 +184,10 @@ ${STAR}
 ${WELLS}
 ${LEVELS}
 ${MATTER}
+${PULSE}
+${PROBE}
 uniform int uIndex;
 uniform int uPlain;
-uniform sampler2D uTeeth;
 in vec3 vP;
 in vec4 vG;
 out vec4 oColor;
@@ -249,7 +273,7 @@ float thicknessAt(vec2 uv, float layer) {
 void main() {
   int i = uIndex;
   int part = int(vG.w + .5);
-  float u = vG.x, v = vG.y, H = V0[i].z, layer = V3[i].y;
+  float u = fract(vG.x), v = vG.y, H = V0[i].z, layer = V3[i].y;
   float twist = V0[i].w, phase = V1[i].x, glow = V1[i].z, heat = V1[i].w;
   int bodyId = int(V3[i].x + .5);
   vec3 shell = SHELL[bodyId];
@@ -352,6 +376,15 @@ void main() {
       color = mix(color, color * (.25 + s) + (s * (.35 + glow * .5) + run * 1.6) * mix(.10, 1., uMood.x), V7[i].y);
       keep *= 1. - V7[i].y;
     }
+    if (PROBED(i)) {
+      // Behind an open wall there is no clay either. The far side is drawn by the wall in front of it, and here only where one looks in over the lip.
+      float height = part == ${PART.lip} ? 1. : part == ${PART.inside} ? v : 0., ray = opened(i, height);
+      vec3 drawn = part == ${PART.lip} ? PULSE * .7 * (hair(vG.z * WALL * 1.57, pixel * 1.4) + hair((1. - vG.z) * WALL * 1.57, pixel * 1.4)) : vec3(0);
+      if (part == ${PART.inside}) drawn = drafted(i, vec2(u, v), inkAt(vec2(u, v), layer), pixel / max(abs(dot(Nw, V)), .16), passed(i, v), 0.) * .34;
+      float a = min(max3(drawn), 1.) * day;
+      color = mix(color, mix(drawn * night, vec3(.045, .085, .13) * a, day), ray) + PULSE * climbing(i, height, pixel) * .5 * night;
+      keep = mix(keep, 1. - a, ray);
+    }
     color = squash(max(color, 0.));
     oColor = vec4(color, 1. - keep * (1. - max3(color)));
     return;
@@ -432,7 +465,9 @@ void main() {
     vec3 room = vec3(0);
     if (uPlain == 0 && bent > .003) {
       vec2 at = gl_FragCoord.xy * uSize.zw;
-      room = vec3(unsquash(textureLod(uBehind, at + bend * .93, 0.).rgb).r, unsquash(textureLod(uBehind, at + bend, 0.).rgb).g, unsquash(textureLod(uBehind, at + bend * 1.07, 0.).rgb).b);
+      // The colours part by a few pixels at most: a lens this strong would tear a line up close into three bare ones.
+      float split = min(.07, .0011 * uSize.y / max(length(bend * uSize.xy), 1e-3));
+      room = vec3(unsquash(textureLod(uBehind, at + bend * (1. - split), 0.).rgb).r, unsquash(textureLod(uBehind, at + bend, 0.).rgb).g, unsquash(textureLod(uBehind, at + bend * (1. + split), 0.).rgb).b);
     }
     if (bodyId == 0) {
       // Where the line of sight stays inside the wall it runs a long way through glass, along light that is caught in there.
@@ -623,7 +658,7 @@ void main() {
   if (uPlain == 0) {
     // The teeth of the comb, ruled into the wall as hairlines. Always drawn they would turn the vessel into a gauge, so
     // they only come up where the comb reads and where a hand is.
-    vec3 tooth = texelFetch(uTeeth, ivec2(clamp(v, 0., .9999) * ${TEETH_W}., int(layer + .5)), 0).rgb;
+    vec3 tooth = toothAt(v, layer);
     float up = length(Xv), hair = max(pixel * .62, .0013);
     float rule = exp(-sq((v - tooth.r) * up / hair)) * min(1., .0022 / hair) * mix(.5, 1., tooth.g) * smoothstep(2.5, 6., tooth.b * up / pixel);
     float asked = .05 + .42 * exp(-sq((fract(turn - COMB_ANGLE + .5) - .5) / .035)) + .55 * V7[i].z * (.25 + .75 * smoothstep(.25, .9, nv));
@@ -645,6 +680,17 @@ void main() {
       color = mix(color, color * (.30 + 1.0 * s) + s * uMood.x * (.05 + .22 * glow), edge_);
     }
     color = color * ft + fl * mix(.10, 1., uMood.x);
+  }
+
+  if (PROBED(i)) {
+    float ray = opened(i, v), through_ = 0., line_ = climbing(i, v, pixel);
+    vec3 drawn = probed(i, vP, V, Nw, vec2(u, v), vec4(mix(stored * cover, GILT, s.gold), max(s.h, RELIEF_CLAY * .5 * s.gold)), pixel, through_);
+    // By night the drawing is made of light, by day of ink.
+    float a = min(max3(drawn), 1.) * day;
+    color = mix(color, mix(drawn * night, vec3(.045, .085, .13) * a, day), ray);
+    keep = mix(keep, through_ * (1. - a), ray);
+    color = mix(color, vec3(.045, .085, .13), min(line_ * .5, .9) * day) + PULSE * line_ * night;
+    keep *= 1. - min(line_, 1.);
   }
 
   color = squash(max(color, 0.));

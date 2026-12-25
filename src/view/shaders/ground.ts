@@ -1,5 +1,6 @@
 import { COMMON, HISTORY, HISTORY_RATE, LAMPS, WALLS, WAVE_SPEED, float } from './common.ts'
 import { SKIRT, TIP } from '../layout.ts'
+import { PULSE } from './probe.ts'
 import { SKY } from './sky.ts'
 
 export const SCREEN_VERT = /* glsl */ `
@@ -27,12 +28,48 @@ float wellAt(int i, float r) {
 // A membrane pulled up by a fingertip: a round top, then a skirt that runs out into the floor.
 const float TIP = ${float(TIP)}, SKIRT = ${float(SKIRT)};
 float moundAt(float r) { return uMound.z * exp(-max(r - TIP * .8, 0.) / SKIRT); }
+// only the skirt: the steep part is a mesh of its own (mound.ts)
+float skirtAt(float r) { return .10 * (1. - exp(-moundAt(r) / .10)); }
 float floorAt(vec2 p) {
   float y = 0.;
   for (int i = 0; i < COUNT; i++) y -= wellAt(i, length(p - V5[i].xy));
-  // only the skirt: the steep part is a mesh of its own (mound.ts)
-  if (uMound.z > 0.) y += .10 * (1. - exp(-moundAt(length(p - uMound.xy)) / .10));
+  if (uMound.z > 0.) y += skirtAt(length(p - uMound.xy));
   return y;
+}
+`
+
+/** Half the width of the square the shape of the floor is worked out over once per frame, and its texels: one for every sample of the waves. */
+const SPAN = 15.6
+export const SWELL_SIZE = 768
+export const SWELL_FRAG = /* glsl */ `
+${COMMON}
+${WELLS}
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  const float e = .02;
+  vec2 p = (vUv - .5) * ${float(2 * SPAN)}, slope = vec2(0);
+  float y = 0.;
+  for (int i = 0; i < COUNT; i++) {
+    vec2 d = p - V5[i].xy;
+    float r = max(length(d), 1e-3), deep = wellAt(i, r);
+    y -= deep;
+    slope -= (wellAt(i, r + e) - deep) / e * d / r;
+  }
+  if (uMound.z > 0.) {
+    vec2 d = p - uMound.xy;
+    float r = max(length(d), 1e-3), high = skirtAt(r);
+    y += high;
+    slope += (skirtAt(r + e) - high) / e * d / r;
+  }
+  // A scan lifts the floor as it runs along under it.
+  for (int k = 0; k < SCANS; k++) {
+    vec2 d = p - S0[k].xy;
+    float r = max(length(d), 1e-3), x = (r - S0[k].z) / .15, high = .042 * S0[k].w * exp(-x * x) * smoothstep(0., .5, S0[k].z);
+    y += high;
+    slope -= 2. * x / .15 * high * d / r;
+  }
+  oColor = vec4(y, slope, 1.);
 }
 `
 
@@ -82,9 +119,13 @@ ${LAMPS}
 ${SKY}
 ${WELLS}
 ${LEVELS}
+${PULSE}
 uniform sampler2D uMirrorImage;
+uniform sampler2D uSwell;
 in vec2 vUv;
 out vec4 oColor;
+// Height of the floor and its slopes.
+vec3 swellAt(vec2 p) { return textureLod(uSwell, p / ${float(2 * SPAN)} + .5, 0.).xyz; }
 const vec3 KEY = vec3(-.735, .655, .175); // raking from the side of the comb, so that relief reads as relief
 
 float vesselSdf(int i, vec3 p) {
@@ -144,17 +185,39 @@ vec3 hearth(vec3 p, vec3 n) {
   return sum;
 }
 
+// Light of the scans: a sharp edge with a graduation behind it, and every cut it has just crossed still holds some of it.
+float probing(vec2 p, vec2 look, float pixel, float grazing, float cut) {
+  float sum = 0.;
+  for (int k = 0; k < SCANS; k++) {
+    vec2 e = p - S0[k].xy;
+    float r = max(length(e), 1e-3), turn = atan(e.x, e.y) / TAU + .5, power = S0[k].w;
+    vec2 dir = e / r;
+    float along = abs(dot(dir, look)), across = abs(dir.x * look.y - dir.y * look.x);
+    float fr = pixel * (along / grazing + across), ft = pixel * (across / grazing + along);
+    if (S0[k].z <= 0.) {
+      // being wound up: an arc closes around the finger, or around the foot of the vessel it is on
+      float R = max(.17, -S0[k].z) - .05 * power;
+      sum += scratch(r - R, .0035, fr) * (.22 + 2.4 * step(turn, power)) + scratch(r - R * .45, .002, fr) * .5 * power + scratch(r, .007, fr) * 2.;
+      continue;
+    }
+    float behind = S0[k].z - r;
+    if (behind < -.1 || behind > 5.) continue;
+    float a = turn * 72., tick = scratch((fract(a + .5) - .5) / 72. * TAU * r, .0022, ft), deep = mix(.045, .11, step(abs(fract(a / 6. + .5) - .5) * 6., .5));
+    float tail = behind > 0. ? exp(-behind / .85) : 0.;
+    sum += power * (scratch(behind, .0055, fr) * 3. + tick * step(0., behind) * step(behind, deep) * .9 * smoothstep(.25, .9, r) + tail * (cut * 1.5 + .010));
+  }
+  return sum;
+}
+
 vec3 ground(vec3 ro, vec3 rd) {
   float t = -ro.y / rd.y;
-  if (t < 60.) for (int k = 0; k < 4; k++) t = mix(t, (floorAt(ro.xz + rd.xz * t) - ro.y) / rd.y, .8);
+  for (int k = 0; k < 4; k++) t = mix(t, (swellAt(ro.xz + rd.xz * t).x - ro.y) / rd.y, .8);
   vec3 P = ro + rd * t;
   vec3 V = -rd;
   float pixel = uMisc.x * t;
   float day = uMood.y, black = uMood.z, wet = uRoom.x;
 
-  const float e = .02;
-  float y0 = floorAt(P.xz);
-  vec2 dip = vec2(floorAt(P.xz + vec2(e, 0.)) - y0, floorAt(P.xz + vec2(0., e)) - y0) / e;
+  vec2 dip = swellAt(P.xz).yz;
 
   float d; vec2 g;
   contour(P.xz, d, g);
@@ -216,10 +279,10 @@ vec3 ground(vec3 ro, vec3 rd) {
   for (int i = 0; i < COUNT; i++) {
     if (V1[i].z < .004) continue;
     vec3 l; float dist;
-    vec3 c = coreLight(i, P, pixel / sqrt(max(-rd.y, .05)), l, dist);
-    if (max3(c) < 1e-4) continue;
-    c *= shaded(i, P) / (.42 + dist * dist * .24);
+    vec3 c = coreLight(i, P, pixel / sqrt(max(-rd.y, .05)), l, dist) / (.42 + dist * dist * .24);
     // the faint veils belong to the gas; on the floor they would only lie as grey fog over the sharp light
+    if (max3(c) < mix(1e-4, .02, step(.999, black))) continue;
+    c *= shaded(i, P);
     c *= mix(1., smoothstep(.02, .50, max3(c)), black);
     lit += c * max(dot(N, l), 0.);
     vec3 h = normalize(l + V);
@@ -241,6 +304,10 @@ vec3 ground(vec3 ro, vec3 rd) {
   float albedo = mix(.74, .16, black);
   color += lit * (albedo * 1.35 + cut * mix(-.15, .55, black)) + streak * mix(.25, 1.25, black);
   color += hearth(P, N) * (albedo + cut * .5 * black);
+  if (SCANS > 0) {
+    float w = probing(P.xz, look, pixel, max(-rd.y, .03), cut);
+    color = mix(color, vec3(.045, .085, .13), min(w * .45, .85) * day) + PULSE * w * .55 * uMood.x;
+  }
   // the level lines of the wells never go quite dark
   color += vec3(.024, .035, .054) * cut * black * (.35 + .9 * exp(-max(d, 0.) * .42));
 
@@ -276,8 +343,10 @@ vec3 ground(vec3 ro, vec3 rd) {
   vec3 Q = ro + rd * tr;
   for (int i = 0; i < COUNT; i++) {
     vec2 q = Q.xz - V5[i].xy;
-    float r = length(q), W = V2[i].x, inner = wallAt(i, 0.).x + .10;
-    if (r > W + .16 || r < inner - .05) continue;
+    float r = length(q), W = V2[i].x;
+    if (r > W + .16) continue;
+    float inner = wallAt(i, 0.).x + .10;
+    if (r < inner - .05) continue;
     float px = uMisc.x * tr / sqrt(max(-rd.y, .05));
     float a = atan(q.x, q.y) / TAU;
     float u = columnAt(a, .5, 0., V1[i].x), beats = V2[i].y;

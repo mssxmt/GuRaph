@@ -158,19 +158,34 @@
       window.world = world
       // Mean milliseconds per frame with the GPU kept busy. A timer query on an idle machine reads a throttled clock.
       // kneading: also pretend that a hand changes one vessel in every frame.
-      window.bench = (frames = 90, kneading = 0) => {
-        const gl = canvas.getContext('webgl2')
-        const wait = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
-        const run = (n) => { for (let i = 0; i < n; i++) { 
+      const gl = canvas.getContext('webgl2')
+      const wait = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+      const whole = { layers: 255, col0: 0, cols: COLS, row0: 0, rows: ROWS }
+      const run = (n, kneading) => {
+        for (let i = 0; i < n; i++) {
           beat += world.bpm / 3600
-          const dirty = { layer0: 0, layer1: 2, col0: 0, col1: COLS, row0: 0, row1: ROWS }
-          if (kneading) for (const f of listeners) f({ kind: 'field', id: kneading, dirty })
+          if (kneading) for (const f of listeners) f({ kind: 'field', id: kneading, dirty: whole })
           draw(1 / 60)
-        } wait() }
-        run(20)
+        }
+      }
+      window.once = (kneading = 0) => run(1, kneading)
+      window.bench = (frames = 90, kneading = 0) => {
+        run(20, kneading)
+        wait()
         const start = performance.now()
-        run(frames)
+        run(frames, kneading)
+        wait()
         return (performance.now() - start) / frames
+      }
+      // Mean milliseconds of every pass. The results of the queries arrive only between two tasks.
+      window.passes = async (rounds = 20, kneading = 0) => {
+        const breathe = () => new Promise((done) => { const c = new MessageChannel(); c.port1.onmessage = done; c.port2.postMessage(0) })
+        run(20, kneading)
+        view.measure = true
+        for (let i = 0; i < rounds; i++) { run(5, kneading); await breathe() }
+        view.measure = false
+        for (let i = 0; i < 20; i++) { wait(); run(1); await breathe() }
+        return { ...view.timing }
       }
       let last = performance.now()
       function loop(now) {
