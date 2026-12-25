@@ -1,7 +1,8 @@
 import type { App } from '../app/app.ts'
-import type { Contact, Engraving } from '../core/contract.ts'
+import type { Engraving } from '../core/contract.ts'
 import { wheelRadius } from '../core/geometry.ts'
 import { clamp } from '../core/math.ts'
+import { lendFinger } from './finger.ts'
 import { createGhost } from './ghost.ts'
 import { createTouch } from './touch.ts'
 
@@ -40,16 +41,8 @@ export function connectHands(app: Page, overlay: HTMLCanvasElement | null = null
     },
   }, ghost)
 
-  let finger: Contact | null = null
-  app.onFrame((dt, frame) => {
-    ghost.step(dt)
-    const next = ghost.contact(frame.runtime)
-    if (finger && !next) app.contacts.splice(app.contacts.indexOf(finger), 1)
-    else if (next && !finger) app.contacts.push(next)
-    else if (next && finger) app.contacts[app.contacts.indexOf(finger)] = next
-    finger = next
-    if (next) next.by = 'AI'
-
+  lendFinger(app, ghost, 'AI')
+  app.onFrame((dt) => {
     for (const s of [...spoken]) {
       s.age += dt
       s.line.alpha = 0.9 * clamp(s.age / 0.8, 0, 1) * clamp((SPOKEN - s.age) / 2, 0, 1)
@@ -61,23 +54,6 @@ export function connectHands(app: Page, overlay: HTMLCanvasElement | null = null
     // next frame has been drawn and before that happens.
     if (wanted.length > 0) requestAnimationFrame(() => void photograph(app.canvas, overlay).then((p) => wanted.splice(0).forEach((take) => take(p))))
   })
-
-  // In the capture phase, so that the machine has let go before the player's own hand takes hold.
-  const held = new Set<number>()
-  addEventListener('pointerdown', (e) => {
-    held.add(e.pointerId)
-    ghost.yield()
-  }, true)
-  const release = (e: PointerEvent): void => {
-    held.delete(e.pointerId)
-    if (held.size === 0) ghost.resume()
-  }
-  addEventListener('pointerup', release, true)
-  addEventListener('pointercancel', release, true)
-  addEventListener('keydown', () => {
-    ghost.yield()
-    if (held.size === 0) ghost.resume()
-  }, true)
 
   let pause = SOONEST
   function dial(): void {

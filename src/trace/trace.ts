@@ -458,7 +458,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     write(`${world.bpm.toFixed(1)}  ${ROOTS[world.root]} ${scaleSpec(world.scale).name}`, 24, y, 10, 'left')
     inkFor(width - 90, y)
     pen.fillStyle = ink(0.75 * alpha)
-    write(`${beats(runtime.beat)}   ${clock(runtime.time)}   ${runtime.level > QUIET ? decibels(runtime.level) : '  —'} dB`, width - 24, y, 10, 'right')
+    write(`${beats(runtime.beat)}   ${clock((runtime.beat * 60) / world.bpm)}   ${runtime.level > QUIET ? decibels(runtime.level) : '  —'} dB`, width - 24, y, 10, 'right')
   }
 
   // -- touch and scan ----------------------------------------------------------------------------------------------

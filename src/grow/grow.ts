@@ -190,6 +190,10 @@ export function grow(seed: number, mood: number): World {
   }
 }
 
+/** The chords everybody in this room draws on, whoever writes on a wall and whenever. */
+export const harmonyOf = ({ seed, scale, root }: Pick<World, 'seed' | 'scale' | 'root'>): Harmony =>
+  new Harmony(new Dice(seed), scale, root, 4, ['seventh', 'ninth', 'held', 'fourths'])
+
 /** What a wall of this clay is good for, at this roughness and in this count. */
 function partFor(clay: ClayId, air: Air): Part {
   const { dice, mood, harmony } = air
@@ -210,14 +214,10 @@ function partFor(clay: ClayId, air: Air): Part {
   }
 }
 
-/**
- * Writes one wall anew and leaves everything else about the vessel as it is: its shape, its count, its fire.
- * All vessels of a world draw on the same chords, whenever they are sown.
- */
+/** Writes one wall anew and leaves everything else about the vessel as it is: its shape, its count, its fire. */
 export function sow(shop: Workshop, vessel: Vessel, seed: number, mood: number): void {
   const { world } = shop
-  const harmony = new Harmony(new Dice(world.seed), world.scale, world.root, 4, ['seventh', 'ninth', 'held', 'fourths'])
-  const air: Air = { dice: new Dice(seed), mood: clamp(mood, 0, 1), bpm: world.bpm, harmony, beats: vessel.beats }
+  const air: Air = { dice: new Dice(seed), mood: clamp(mood, 0, 1), bpm: world.bpm, harmony: harmonyOf(world), beats: vessel.beats }
   const blank = { data: new Float32Array(1), cols: 1, rows: 1, mode: 'replace' as const }
   shop.begin()
   try {

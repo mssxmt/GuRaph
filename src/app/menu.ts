@@ -9,8 +9,8 @@ export type Chapter = 'grow' | 'pieces' | 'open' | 'bake'
 
 export interface MenuLine {
   label: string
-  /** A few words in small type behind it: a length, a format. */
-  note?: string
+  /** A few words in small type behind it: a length, a format, or how things stand whenever the menu opens. */
+  note?: string | (() => string)
   /** May take a while; the line shows that it is busy, and what it returns when it is done. */
   run(progress: (note: string) => void): void | string | Promise<void | string>
 }
@@ -98,8 +98,10 @@ export function createMenu(root: HTMLElement): Menu {
 
   let isOpen = false
   let forget = 0
+  const lively: (() => void)[] = []
   const set = (open: boolean): void => {
     isOpen = open
+    if (open) for (const tell of lively) tell()
     nav.classList.toggle('open', open)
     title.setAttribute('aria-expanded', String(open))
     contents.inert = !open
@@ -188,7 +190,9 @@ export function createMenu(root: HTMLElement): Menu {
       const label = document.createElement('span')
       label.textContent = line.label
       const note = document.createElement('small')
-      note.textContent = line.note ?? ''
+      const tell = (): void => void (note.textContent = typeof line.note === 'function' ? line.note() : (line.note ?? ''))
+      tell()
+      if (typeof line.note === 'function') lively.push(tell)
       button.append(label, note)
       item.append(button)
       list.append(item)
@@ -209,7 +213,7 @@ export function createMenu(root: HTMLElement): Menu {
         } finally {
           busy = false
           button.removeAttribute('aria-busy')
-          note.textContent = line.note ?? ''
+          tell()
         }
       })
       return () => {

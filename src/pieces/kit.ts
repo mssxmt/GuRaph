@@ -73,6 +73,11 @@ export class Kit {
     return nearestTooth(teeth, (cents / 1200 - v.shift / 12) / octaves(v.height))
   }
 
+  /** Where that tooth stands on the wall. */
+  height(v: Vessel, tooth: number): number {
+    return teethOf(v, this.world).v[tooth] ?? 0.5
+  }
+
   /** One turn per line, in the notation the AI reads and writes as well. */
   lines(v: Vessel, clay: ClayName, rows: Record<string, string>, options: LayOptions = {}): void {
     const teeth = teethOf(v, this.world)

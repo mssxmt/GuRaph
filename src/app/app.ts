@@ -59,8 +59,10 @@ export interface App {
   onFrame(work: (dt: number, frame: FrameState) => void): () => void
   /** Puts another piece on the floor. The one that was there is kept, and the menu can bring it back. */
   open(world: World): Promise<void>
-  /** Whether anybody has changed the piece since it was opened. */
-  readonly worked: boolean
+  /** Whether anybody has changed the piece since it was opened. Only such a piece is set aside for the next one. */
+  worked: boolean
+  /** Sets the piece aside as it is now, for the menu to bring back. */
+  keep(): Promise<void>
 }
 
 const PIECE = 'piece'
@@ -226,7 +228,7 @@ export async function createApp(parts: Parts): Promise<App> {
 
   let worked = notes.read('worked', true)
   workshop.subscribe(({ kind }) => {
-    if (kind !== 'reset' && !worked) notes.write('worked', (worked = true))
+    if (kind !== 'reset') app.worked = true
   })
 
   const app: App = {
@@ -237,19 +239,21 @@ export async function createApp(parts: Parts): Promise<App> {
     get worked() {
       return worked
     },
+    set worked(now) {
+      if (now !== worked) notes.write('worked', (worked = now))
+    },
+    keep: async () => shelf.write(PREVIOUS, await packWorld(workshop.world)).then(offerPrevious, () => {}),
     onFrame(each) {
       work.add(each)
       return () => void work.delete(each)
     },
     async open(world) {
       // Leafing through pieces nobody has touched must not push somebody's own work off the shelf.
-      if (worked && workshop.world.vessels.length > 0) {
-        await shelf.write(PREVIOUS, await packWorld(workshop.world)).then(offerPrevious, () => {})
-      }
+      if (worked && workshop.world.vessels.length > 0) await app.keep()
       hands.lose()
+      app.worked = false
       workshop.load(world)
       hands.beholdAll()
-      notes.write('worked', (worked = false))
     },
   }
 
