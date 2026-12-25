@@ -116,21 +116,27 @@ export function createFinder(app: App, overlay: HTMLCanvasElement, video: HTMLVi
       const needle = x + at * w
       const teeth = teethOf(pot, app.workshop.world)
       const crossings = crossingsOf(pot.field, Math.floor(at * COLS)).slice(0, 12)
-      crossings.forEach(({ clay, v, high }, i) => {
+      const named: number[] = []
+      for (const { clay, v, high } of crossings) {
         const cy = y + ((heightOf(0) - v) / (heightOf(0) - heightOf(1))) * h
         pen.strokeStyle = light(clay, 0.25 + 0.5 * high)
         line(needle, cy, x + w, cy)
         const tooth = on(v)
         if (seen) line(x + w, cy, tooth.x, tooth.y)
-        if (i >= NAMED) return
         const r = 4 + 5 * high
         pen.strokeStyle = light(clay, 0.95)
-        pen.strokeRect(needle - r, cy - r, 2 * r, 2 * r)
+        if (named.length < NAMED) pen.strokeRect(needle - r, cy - r, 2 * r, 2 * r)
+        if (named.length >= NAMED || named.some((other) => Math.abs(other - cy) < 14)) continue
+        named.push(cy)
         const name = teeth.n > 0 ? noteName(teeth.hz[nearestTooth(teeth, v)]!) : ''
+        const label = `${name} ${high < 0.995 ? high.toFixed(2).slice(1) : '1.0'}`
         const right = needle < x + 0.72 * w
+        const [from, broad] = [needle + (right ? r + 5 : -r - 5), 5.8 * label.length]
+        pen.fillStyle = 'rgb(5 9 18 / .72)'
+        pen.fillRect((right ? from : from - broad) - 3, cy - 14, broad + 6, 13)
         pen.fillStyle = light(clay, 1)
-        write(`${name} ${high.toFixed(2).slice(1)}`, needle + (right ? r + 5 : -r - 5), cy - 4, 9.5, right ? 'left' : 'right')
-      })
+        write(label, from, cy - 4, 9.5, right ? 'left' : 'right')
+      }
       pen.strokeStyle = 'rgb(214 238 255 / .95)'
       line(needle, y - 7, needle, y + h + 7)
 
