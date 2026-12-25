@@ -51,12 +51,16 @@ export interface App {
   /** Words of others on the floor. */
   readonly engravings: Engraving[]
   readonly receivers: Receiver[]
+  /** What a key does that the hands have no use for, by its code. */
+  readonly keys: Map<string, () => void>
   /** The vessel in the player's hand; others leave it alone until it is let go. */
   readonly touching: number | null
   /** Runs before every frame, and a few times a second while the page is hidden. Returns how to stop it. */
   onFrame(work: (dt: number, frame: FrameState) => void): () => void
   /** Puts another piece on the floor. The one that was there is kept, and the menu can bring it back. */
   open(world: World): Promise<void>
+  /** Whether anybody has changed the piece since it was opened. */
+  readonly worked: boolean
 }
 
 const PIECE = 'piece'
@@ -120,6 +124,7 @@ export async function createApp(parts: Parts): Promise<App> {
   const contacts: Contact[] = []
   const engravings: Engraving[] = []
   const receivers: Receiver[] = []
+  const keys = new Map<string, () => void>()
   const work = new Set<(dt: number, frame: FrameState) => void>()
   const frame: FrameState = {
     time: 0, dt: 0, camera: hands.rig.camera, dusk: dusk.value, runtime: sound.runtime(), contacts, hover: null, draft: null, mound: null,
@@ -219,22 +224,32 @@ export async function createApp(parts: Parts): Promise<App> {
   addEventListener('resize', fit)
   fit()
 
+  let worked = notes.read('worked', true)
+  workshop.subscribe(({ kind }) => {
+    if (kind !== 'reset' && !worked) notes.write('worked', (worked = true))
+  })
+
   const app: App = {
-    workshop, sound, view, trace, hands, camera: hands.rig.camera, menu, canvas: stage, frame, contacts, engravings, receivers,
+    workshop, sound, view, trace, hands, camera: hands.rig.camera, menu, canvas: stage, frame, contacts, engravings, receivers, keys,
     get touching() {
       return hands.touching
+    },
+    get worked() {
+      return worked
     },
     onFrame(each) {
       work.add(each)
       return () => void work.delete(each)
     },
     async open(world) {
-      if (workshop.world.vessels.length > 0) {
+      // Leafing through pieces nobody has touched must not push somebody's own work off the shelf.
+      if (worked && workshop.world.vessels.length > 0) {
         await shelf.write(PREVIOUS, await packWorld(workshop.world)).then(offerPrevious, () => {})
       }
       hands.lose()
       workshop.load(world)
       hands.beholdAll()
+      notes.write('worked', (worked = false))
     },
   }
 
@@ -288,11 +303,14 @@ export async function createApp(parts: Parts): Promise<App> {
     }
   })
 
-  listen(stage, hands, (code) => {
-    if (code !== 'KeyI') return false
+  keys.set('KeyI', () => {
     trace.density = (trace.density + 1) % 3
     notes.write('density', trace.density)
-    return true
+  })
+  listen(stage, hands, (code) => {
+    const work = keys.get(code)
+    work?.()
+    return work !== undefined
   })
 
   let unseen = 0

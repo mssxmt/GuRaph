@@ -25,6 +25,7 @@ describe('one instruction', () => {
       ['chatter', { vessel: 3, clay: 'volt', pitch: 'E4', at: 1, count: 12, beats: 1, climb: 12 }],
       ['draw', { vessel: 1, clay: 'smoke', rows: ['..9..', '.9.9.', '9...9'], low: 'E4', high: 'E6' }],
       ['shape', { vessel: 1, twist: 0.4, heat: 0.7, profile: [0.4, 0.9, 0.4], beats: 5, speed: 2 }],
+      ['grow', { vessel: 3, mood: 0.4, seed: 12 }],
       ['knead', { vessel: 1, how: 'push', at: 2, pitch: 'D3', by_beats: 0.5, by_semitones: 5 }],
       ['knead', { vessel: 2, how: 'shatter', amount: 0.8 }],
       ['knead', { vessel: 2, how: 'scrape', at: 1, beats: 1 }],
@@ -44,6 +45,16 @@ describe('one instruction', () => {
       expect(look(), tool).toBe(before)
       workshop.redo()
     }
+  })
+
+  test('can fill the whole room with a piece out of nothing, and the player\'s own is not reached by undo', async () => {
+    const { call, world } = bench(fixtureWorld())
+    const first = await call('grow', { mood: 0.7, seed: 5 })
+    expect(first).toContain(`「${world.title}」`)
+    expect(world.vessels.length).toBeGreaterThan(4)
+    await call('grow', { mood: 0.1 })
+    expect(await call('grow', { mood: 0.7, seed: 5 })).toBe(first)
+    await expect(call('undo')).rejects.toThrow('戻せる手がありません')
   })
 
   test('takes a moment, during which its finger can be seen where the clay changes', async () => {

@@ -1,8 +1,11 @@
+import { clamp } from '../core/math.ts'
+import { createRng } from '../core/rng.ts'
+
 /**
  * The title in the corner and the short table of contents behind it. This file only knows how to show lines and
  * run them; what the lines do is plugged in by whoever knows how (examples, baking, engraving).
  */
-export type Chapter = 'pieces' | 'open' | 'bake'
+export type Chapter = 'grow' | 'pieces' | 'open' | 'bake'
 
 export interface MenuLine {
   label: string
@@ -12,9 +15,20 @@ export interface MenuLine {
   run(progress: (note: string) => void): void | string | Promise<void | string>
 }
 
+/** Something with more in it than a list could hold: one points at the place between two ends. */
+export interface MenuScale {
+  label: string
+  /** What the places are called, from one end to the other. */
+  words: readonly string[]
+  /** 0..1 */
+  at: number
+  run(at: number): void | Promise<void>
+}
+
 export interface Menu {
   /** Adds a line at the end of a chapter. Returns how to take it out again. */
   add(chapter: Chapter, line: MenuLine): () => void
+  scale(chapter: Chapter, scale: MenuScale): void
   open(): void
   close(): void
   readonly isOpen: boolean
@@ -23,10 +37,35 @@ export interface Menu {
 }
 
 const CHAPTERS: readonly { id: Chapter; label: string }[] = [
+  { id: 'grow', label: '生やす' },
   { id: 'pieces', label: '例の曲' },
   { id: 'open', label: '始める' },
   { id: 'bake', label: '書き出す' },
 ]
+
+const SVG = 'http://www.w3.org/2000/svg'
+const SCALE_WIDTH = 216
+const SCALE_HEIGHT = 34
+
+/** A line that begins as a slow swell and ends as noise. It says what is being chosen better than a word at either end. */
+function unrest(): SVGSVGElement {
+  const rng = createRng(5)
+  let d = ''
+  for (let x = 0; x <= SCALE_WIDTH; x += 0.75) {
+    const t = x / SCALE_WIDTH
+    const swell = Math.sin(x * 0.075) * 3.2 * (1 - t) ** 0.6
+    const beat = Math.sin(x * (0.3 + 0.5 * t)) * 5 * Math.sin(Math.PI * Math.min(1, t * 1.25)) ** 2 * (t < 0.8 ? 1 : 0)
+    const crack = t > 0.42 ? (rng() - 0.5) * 24 * ((t - 0.42) / 0.58) ** 1.5 : 0
+    d += `${d ? 'L' : 'M'}${x.toFixed(2)} ${(SCALE_HEIGHT / 2 + swell + beat + crack).toFixed(2)}`
+  }
+  const svg = document.createElementNS(SVG, 'svg')
+  svg.setAttribute('viewBox', `0 0 ${SCALE_WIDTH} ${SCALE_HEIGHT}`)
+  svg.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS(SVG, 'path')
+  path.setAttribute('d', d)
+  svg.append(path)
+  return svg
+}
 
 export function createMenu(root: HTMLElement): Menu {
   const nav = document.createElement('nav')
@@ -89,6 +128,57 @@ export function createMenu(root: HTMLElement): Menu {
       said.classList.add('on')
       clearTimeout(forget)
       forget = window.setTimeout(() => said.classList.remove('on'), 4200)
+    },
+    scale(chapter, { label, words, at, run }) {
+      const { section, list } = lists.get(chapter)!
+      const item = document.createElement('li')
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'scale'
+      button.setAttribute('role', 'slider')
+      button.setAttribute('aria-label', label)
+      button.setAttribute('aria-valuemin', '0')
+      button.setAttribute('aria-valuemax', '100')
+      const word = document.createElement('span')
+      button.append(unrest(), word)
+      item.append(button)
+      list.append(item)
+      section.hidden = false
+      let place = at
+      const point = (to: number): void => {
+        place = clamp(to, 0, 1)
+        const name = words[Math.min(words.length - 1, Math.floor(place * words.length))]!
+        button.style.setProperty('--at', String(place))
+        button.setAttribute('aria-valuenow', String(Math.round(place * 100)))
+        button.setAttribute('aria-valuetext', name)
+        word.textContent = name
+      }
+      point(at)
+      const under = (event: PointerEvent | MouseEvent): number => {
+        const { left, width } = button.getBoundingClientRect()
+        return (event.clientX - left) / width
+      }
+      button.addEventListener('pointermove', (event) => point(under(event)))
+      button.addEventListener('pointerleave', () => point(at))
+      button.addEventListener('keydown', (event) => {
+        const by = { ArrowRight: 0.05, ArrowUp: 0.05, ArrowLeft: -0.05, ArrowDown: -0.05 }[event.key]
+        if (!by) return
+        event.preventDefault()
+        event.stopPropagation()
+        point((at = clamp(place + by, 0, 1)))
+      })
+      button.addEventListener('click', async (event) => {
+        // A click from the keyboard comes from nowhere: the place is where the arrows left it.
+        if (event.detail > 0) point(under(event))
+        at = place
+        try {
+          await run(place)
+          set(false)
+        } catch (error) {
+          console.error(error)
+          menu.remark(error instanceof Error ? error.message : 'うまくいきませんでした')
+        }
+      })
     },
     add(chapter, line) {
       const { section, list } = lists.get(chapter)!

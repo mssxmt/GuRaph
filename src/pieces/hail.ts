@@ -10,7 +10,7 @@ const DRY = { width: 0.012 }
  * but rhythm.
  */
 export function hail(): World {
-  const k = new Kit({ title: '電霰', bpm: 148, scale: 'dorian', root: 4, space: 0.4, seed: 7 })
+  const k = Kit.fresh({ title: '電霰', bpm: 148, scale: 'dorian', root: 4, space: 0.4, seed: 7 })
 
   const chime = k.vessel({
     name: '硝', at: [0.3, 3], body: 'glass', beats: 5, height: 1.8, outline: [0.34, 0.5, 0.58, 0.58, 0.54, 0.7], wet: 0.36, heat: 0.05, burn: 3, lit: true,

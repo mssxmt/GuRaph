@@ -1,5 +1,5 @@
 import { CLAY_SPECS, type ClayId, type LayOptions, type ScaleId, type Vessel, type Workshop, type World, type Zone } from '../core/contract.ts'
-import { octaves, teethOf } from '../core/pitch.ts'
+import { nearestTooth, octaves, teethOf } from '../core/pitch.ts'
 import { createWorkshop, emptyWorld } from '../core/workshop.ts'
 import { type Note, parseLine, spotOf } from '../link/notation.ts'
 import { grooveOf } from '../link/paths.ts'
@@ -8,7 +8,8 @@ export type ClayName = 'glass' | 'jade' | 'copper' | 'obsidian' | 'smoke' | 'vol
 export const clayId = (name: ClayName): ClayId => CLAY_SPECS.find((c) => c.key === name)!.id
 
 export interface Shape {
-  name: string
+  /** Left out, it keeps the title it was raised with. */
+  name?: string
   at: readonly [number, number]
   body: ClayName
   beats: number
@@ -34,8 +35,14 @@ const STRUCK: readonly ClayName[] = ['glass', 'obsidian']
 /** A few words for writing pieces by hand. Everything goes through the workshop, as it would under a finger. */
 export class Kit {
   readonly shop: Workshop
-  constructor(world: { title: string; bpm: number; scale: ScaleId; root: number; space: number; seed: number; dusk?: number }) {
-    this.shop = createWorkshop({ ...emptyWorld(world.seed), dusk: null, ...world })
+  constructor(shop: Workshop) {
+    this.shop = shop
+  }
+  static fresh(world: { title: string; bpm: number; scale: ScaleId; root: number; space: number; seed: number }): Kit {
+    const kit = new Kit(createWorkshop({ ...emptyWorld(world.seed), ...world }))
+    // Left open on purpose: nobody will undo anything here, and a snapshot per stroke would double the time it takes.
+    kit.shop.begin()
+    return kit
   }
 
   get world(): World {
@@ -45,7 +52,7 @@ export class Kit {
   vessel(s: Shape): Vessel {
     const { shop } = this
     const v = shop.raise(s.at[0], s.at[1], clayId(s.body), s.height ?? 2)!
-    shop.rename(v.id, s.name)
+    if (s.name) shop.rename(v.id, s.name)
     if (s.outline) shop.setProfile(v.id, s.outline)
     shop.setBeats(v.id, s.beats)
     shop.dampen(v.id, s.wet ?? 0.3)
@@ -58,6 +65,12 @@ export class Kit {
     shop.setBurn(v.id, s.burn ?? 0)
     shop.kindle(v.id, s.lit ?? false)
     return v
+  }
+
+  /** The tooth nearest to a pitch given in cents above C1, for those who reckon in intervals instead of names. */
+  tooth(v: Vessel, cents: number): number {
+    const teeth = teethOf(v, this.world)
+    return nearestTooth(teeth, (cents / 1200 - v.shift / 12) / octaves(v.height))
   }
 
   /** One turn per line, in the notation the AI reads and writes as well. */

@@ -11,7 +11,7 @@ const heave = (peak: number, crest: number) => (t: number): number =>
  * the glaze cracking, and one quiet chord that was there all along.
  */
 export function glow(): World {
-  const k = new Kit({ title: '白熱', bpm: 66, scale: 'harmonic', root: 0, space: 0.7, seed: 99 })
+  const k = Kit.fresh({ title: '白熱', bpm: 66, scale: 'harmonic', root: 0, space: 0.7, seed: 99 })
 
   const eye = k.vessel({
     name: '眼', at: [0.2, -3.4], body: 'jade', beats: 32, height: 1.8, outline: [0.4, 0.62, 0.7, 0.62, 0.5, 0.56], wet: 0.8, heat: 0.05, lit: true,

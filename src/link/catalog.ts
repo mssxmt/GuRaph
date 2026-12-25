@@ -170,6 +170,15 @@ export const TOOLS: readonly ToolSpec[] = [
     },
   },
   {
+    name: 'grow', title: '生やす', changes: true,
+    about: '種から音を生やす。vessel を書くと、その器の壁だけを、部屋の音階と和音に合わせて新しく書く（形・拍・火はそのまま。undo で戻せる）。vessel を省くと、部屋ぜんぶが新しい曲に入れ替わる。今の作品は人の目次に「ひとつ前の作品」として残るが undo では戻せないので、人に頼まれたときだけにする。',
+    params: {
+      mood: { type: 'number', min: 0, max: 1, about: '荒さ。0 はほとんど動かない環境音、0.4 は律動、0.7 は割れた拍、1 は雑音の嵐' },
+      seed: { type: 'number', min: 0, max: 2 ** 31, whole: true, optional: true, about: '種。同じ数からは同じ曲が生える。省くと毎回違う' },
+      vessel: maybe(vessel, '一つの器だけを書き直すとき、その番号か銘'),
+    },
+  },
+  {
     name: 'fire', title: '火', changes: true,
     about: '器に火を入れる・消す。鳴るのは燃えている器だけ。burn を決めると、その周回だけ歌って燃え尽き、火の道があれば次の器へ移る。',
     params: {

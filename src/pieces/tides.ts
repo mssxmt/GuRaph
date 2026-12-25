@@ -8,7 +8,7 @@ const ROUND = { width: 0.05 }
  * the hats run around it in threes, the bells in twelves, the low string in eights, so the same bar never comes back.
  */
 export function tides(): World {
-  const k = new Kit({ title: '潮汐', bpm: 116, scale: 'dorian', root: 9, space: 0.74, seed: 41 })
+  const k = Kit.fresh({ title: '潮汐', bpm: 116, scale: 'dorian', root: 9, space: 0.74, seed: 41 })
 
   const chord = k.vessel({
     name: '波', at: [-3.9, 0.5], body: 'jade', beats: 8, height: 2.2, outline: [0.4, 0.7, 0.96, 0.92, 0.72, 0.6], wet: 0.92, heat: 0.22, twist: 0.012, lit: true,

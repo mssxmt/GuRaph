@@ -11,7 +11,7 @@ const PICTURE_WIDTH = 1280
 const SPOKEN = 16
 const [SOONEST, LATEST] = [2_000, 60_000]
 
-type Page = Pick<App, 'workshop' | 'sound' | 'hands' | 'contacts' | 'engravings' | 'onFrame' | 'canvas' | 'frame' | 'touching'>
+type Page = Pick<App, 'open' | 'workshop' | 'sound' | 'hands' | 'contacts' | 'engravings' | 'onFrame' | 'canvas' | 'frame' | 'touching'>
 
 /** Lets an AI reach into the room through the server this page came from. Without one, nothing happens at all. */
 export function connectHands(app: Page, overlay: HTMLCanvasElement | null = null): void {
@@ -23,6 +23,10 @@ export function connectHands(app: Page, overlay: HTMLCanvasElement | null = null
     workshop: app.workshop,
     sound: app.sound,
     glance: (x, z) => app.hands.scans.emit(x, z, 0.4, true),
+    async open(world) {
+      await app.open(world)
+      app.sound.play()
+    },
     say(text, x, z) {
       const [px, pz] = quietPlace(app, x, z)
       const line: Engraving = { text, x: px, z: pz, size: 0.16, align: 'center', alpha: 0 }
