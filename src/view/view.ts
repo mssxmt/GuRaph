@@ -11,7 +11,7 @@ import { type End, createWeave } from './links.ts'
 import { WHOLE, holdsAny, packLayers, smear, smearOf, splitDirty, unionDirty } from './field.ts'
 import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced, post } from './gl.ts'
 import { createLamps } from './lamps.ts'
-import { coreOf, insideOf, outlineOf, peepsOver, unfolded, wallAtComb } from './layout.ts'
+import { coreOf, insideOf, isUnderLip, outlineOf, peepsOver, unfolded, wallAtComb } from './layout.ts'
 import { type Grid, sweepGrid } from './mesh.ts'
 import { Needles } from './needles.ts'
 import { CORE_V, LUT_N, elevationTable } from './rays.ts'
@@ -621,8 +621,9 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
           arcs.push({ vessel: vessel.id, tooth: i, color: [r, g, b], born: time, seed: Math.floor(time * 977) + i * 13, strength: needles.strike[i]! * glow })
       }
       if (glow > 0.003 || night > 0)
-        // Seen from an arm's length away it fills half the picture: at full strength its face was a white plate.
-        glows.push(core[0], core[1], core[2], STAR_R * CORONA, glow, here * Math.max(glow, night) * (1 - 0.5 * within * glow), 0, 1, heat, slot.layer * 0.173 + 0.1, run?.level ?? 0, 0)
+        // Seen from an arm's length away it fills half the picture: at full strength its face was a white plate. And there it
+        // stands before the open sky, whose clouds must not be seen through it; from outside there is a wall between them.
+        glows.push(core[0], core[1], core[2], STAR_R * CORONA, glow, here * Math.max(glow, night) * (1 - 0.5 * within * glow), here * within, 1, heat, slot.layer * 0.173 + 0.1, run?.level ?? 0, 0)
     }
     for (let k = arcs.length - 1; k >= 0; k--) {
       const arc = arcs[k]!
@@ -699,7 +700,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
         p.f('uWithin', within)
         gl.drawElements(gl.TRIANGLES, to - from, gl.UNSIGNED_INT, from * 4)
       }
-      if (within < 1) part(programs.vessel, 0, within ? mesh.inner : mesh.count)
+      if (!pixel || !isUnderLip(a.at, eye)) part(programs.vessel, 0, within ? mesh.inner : mesh.count)
       if (within) part(programs.within, mesh.inner, mesh.count)
     }
   }
@@ -763,7 +764,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
 
     throwLight(actors)
     // From inside a wall that lets nothing through there is no floor to be seen, no mirror image, and hardly a neighbour.
-    const cave = actors.find((a) => !seeThrough(a) && insideOf(a.at, eye) === 1)
+    const cave = actors.find((a) => !seeThrough(a) && isUnderLip(a.at, eye))
     const fromNear = actors.filter((a) => !cave || a === cave || peepsOver(a.at, { at: cave.at, eye })).sort((a, b) => away(a, eye) - away(b, eye))
     const clear = fromNear.filter(seeThrough).reverse()
 

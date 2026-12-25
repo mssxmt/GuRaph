@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { PROFILE_N } from '../../src/core/contract.ts'
 import { bareVessel } from '../../src/core/fixture.ts'
 import { axisOf, radiusOf, stanceOf, wallOf } from '../../src/hands/stance.ts'
-import { UNFOLDING, coreOf, insideOf, outlineOf, peepsOver, spireAt, unfolded, wallAtComb } from '../../src/view/layout.ts'
+import { UNFOLDING, coreOf, insideOf, isUnderLip, outlineOf, peepsOver, spireAt, unfolded, wallAtComb } from '../../src/view/layout.ts'
 
 const pressed = stanceOf(bareVessel(1, '器', 1, 2, 0), undefined, { lift: 0.3, bendX: 0.2, bendZ: -0.1, squash: 0.25 })
 
@@ -30,6 +30,9 @@ describe('an eye that goes into a vessel', () => {
     return [cx + (x - cx) * share, y, cz + (z - cz) * share]
   }
 
+  /** So many radii of the mouth above the middle of it. */
+  const over = (radii: number) => at(1 + (radii * radiusOf(pressed, 1)) / pressed.height, 0)
+
   test('is in it anywhere between the foot and the lip, also when the vessel sways', () => {
     for (const v of [0.05, 0.5, 0.95]) {
       expect(insideOf(pressed, at(v, 0))).toBe(1)
@@ -40,8 +43,15 @@ describe('an eye that goes into a vessel', () => {
   test('is not in it beside, above or below', () => {
     expect(insideOf(pressed, at(0.5, 1.01))).toBe(0)
     expect(insideOf(pressed, at(0.5, 4))).toBe(0)
-    expect(insideOf(pressed, at(1.1, 0))).toBe(0)
+    expect(insideOf(pressed, at(1.05, 1.1))).toBe(0)
+    expect(insideOf(pressed, over(2))).toBe(0)
     expect(insideOf(pressed, at(-0.05, 0))).toBe(0)
+  })
+
+  test('looks down on the inner wall as if it were in it before it has passed the lip, but still sees the shoulders', () => {
+    expect(insideOf(pressed, over(0.5))).toBe(1)
+    expect(isUnderLip(pressed, over(0.5))).toBe(false)
+    expect(isUnderLip(pressed, over(-0.1))).toBe(true)
   })
 
   test('sees a neighbour over the lip only if that one is tall or close enough', () => {
@@ -53,8 +63,8 @@ describe('an eye that goes into a vessel', () => {
     expect(peepsOver(standing(1.4, 2.4), inside)).toBe(true)
   })
 
-  test('comes in by degrees while it passes the wall or the lip', () => {
-    for (const eye of [at(0.5, 0.97), at(1.01, 0)]) {
+  test('comes in by degrees while it passes the wall or comes down on the mouth', () => {
+    for (const eye of [at(0.5, 0.97), over(1.2)]) {
       expect(insideOf(pressed, eye)).toBeGreaterThan(0)
       expect(insideOf(pressed, eye)).toBeLessThan(1)
     }

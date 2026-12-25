@@ -15,14 +15,20 @@ export function wallAtComb(s: Stance, v: number, relief: number): Vec3 {
   return [x + Math.sin(COMB_ANGLE * TAU) * r, s.y + v * s.height, z + Math.cos(COMB_ANGLE * TAU) * r]
 }
 
-/** 1 once the eye has gone into the vessel, through the wall or over the lip; 0 outside, and in between while it passes. */
+/**
+ * 1 once the eye has gone into the vessel, 0 outside, and in between while it passes. Right over the mouth it counts as in:
+ * looking down from there the inner wall already fills the picture.
+ */
 export function insideOf(s: Stance, eye: Vec3): number {
   const v = (eye[1] - s.y) / s.height
-  if (v <= 0 || v >= 1.05) return 0
-  const [x, z] = axisOf(s, v)
-  const room = radiusOf(s, clamp(v, 0, 1)) - Math.hypot(eye[0] - x, eye[2] - z)
-  return smoothstep(0, 0.07, room) * (1 - smoothstep(0.97, 1.05, v))
+  if (v <= 0) return 0
+  const [x, z] = axisOf(s, Math.min(v, 1))
+  const wide = radiusOf(s, Math.min(v, 1))
+  const above = (Math.max(v - 1, 0) * s.height) / wide
+  return smoothstep(0, 0.07 + 0.3 * above, wide - Math.hypot(eye[0] - x, eye[2] - z)) * (1 - smoothstep(0.8, 1.7, above))
 }
+/** From down here nothing is seen of a vessel but its inner side. */
+export const isUnderLip = (s: Stance, eye: Vec3): boolean => insideOf(s, eye) === 1 && eye[1] < s.y + s.height
 
 /** Whether an eye inside a vessel can see anything of another one over its lip. */
 export function peepsOver(other: Stance, { at, eye }: { at: Stance; eye: Vec3 }): boolean {

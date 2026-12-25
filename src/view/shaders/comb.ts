@@ -132,7 +132,7 @@ void main() {
 export const GLOW_VERT = /* glsl */ `
 ${COMMON}
 layout(location = 0) in vec4 aPlace;  // xyz, radius
-layout(location = 1) in vec4 aColor;  // rgb, kind: 0 spark, 1 star; a star has its glow and its presence in r and g
+layout(location = 1) in vec4 aColor;  // rgb, kind: 0 spark, 1 star; a star has its glow and its presence in r and g, and in b how far it hides what is behind it
 layout(location = 2) in vec4 aMore;   // heat, seed, level, through
 out vec2 vAt;
 flat out vec4 vColor;
@@ -165,11 +165,14 @@ void main() {
   float sunk = reachOf(gl_FragCoord.z) - reachOf(texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r);
   float open = mix(1., vMore.w, vColor.a < .5 ? smoothstep(.05, .34, sunk) : smoothstep(.004, .07, sunk));
   vec3 c;
+  float solid = 0.;
   if (vColor.a < .5) {
     c = vColor.rgb * (exp(-r * r * 90.) * 9. + exp(-r * r * 14.) * .8 + .035 / (r * r * 12. + .12) * sq(1. - r));
   } else {
-    c = starFace(vAt * CORONA, vColor.r, vMore.x, vMore.y, vMore.z).rgb * vColor.g;
+    vec4 star = starFace(vAt * CORONA, vColor.r, vMore.x, vMore.y, vMore.z);
+    c = star.rgb * vColor.g;
+    solid = star.a * vColor.b;
   }
-  oColor = vec4(c * open, 0.);
+  oColor = vec4(c, solid) * open;
 }
 `
