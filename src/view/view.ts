@@ -6,6 +6,7 @@ import { TAU, type Vec3, clamp, cross, frac, lookAt, multiply, normalize, perspe
 import { FOOT_HZ, teethOf } from '../core/pitch.ts'
 import { type Stance, combPoint, combReach, stanceOf } from '../hands/stance.ts'
 import { Fingers, MAX_TOUCHES } from './fingers.ts'
+import { createEngravings } from './engravings.ts'
 import { type End, createWeave } from './links.ts'
 import { WHOLE, holdsAny, packLayers, splitDirty, unionDirty } from './field.ts'
 import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced } from './gl.ts'
@@ -235,6 +236,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   const glows = new Batch(gl, 12, 512)
   const glowVao = instanced(gl, glows, [4, 4, 4])
   const tiles = createTiles(gl, program, UNIT.letters)
+  const engravings = createEngravings(gl, program, UNIT.work)
 
   const fullscreen = (): void => {
     gl.bindVertexArray(empty)
@@ -809,13 +811,16 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     programs.ground.use()
     fullscreen()
     gl.enable(gl.BLEND)
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    gl.depthMask(false)
+    engravings.draw(frame.engravings, eye)
+    gl.depthMask(true)
     if (clear.length) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.main.framebuffer)
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.behind.framebuffer)
       gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST)
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
       bind(UNIT.scene, gl.TEXTURE_2D, t.behind.color)
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       gl.enable(gl.CULL_FACE)
       drawVessels(actors, clear, eye, false)
       gl.disable(gl.CULL_FACE)
