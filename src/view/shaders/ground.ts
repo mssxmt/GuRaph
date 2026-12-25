@@ -268,8 +268,16 @@ vec3 ground(vec3 ro, vec3 rd) {
     vec3 e = vec3(.80, .835, .87) * mix(.35, 1., open) * .7 * day + vec3(.5) * shadow * day;
     vec3 ringColor = mix(vec3(.93, .95, .97), vec3(.55, .56, .58), black) * e + c * .8
       + vec3(.030, .034, .042) * black * (.3 + V1[i].z) * (1.2 - .7 * x);
+    float held = V8[i].y;
+    if (held > .003) {
+      // the ring can be taken by its outer part, so that is where it shows
+      float outer = held * smoothstep(.35, .98, x);
+      vec3 s = sheen(350. + 1000. * x * x + 160. * sin(TAU * u * 2. - TIME));
+      ringColor = ringColor * mix(vec3(1), .35 + 1.1 * s, outer) + s * outer * black * (.07 + .10 * V1[i].z);
+      disc = max(disc, smoothstep(1., .97, x) * .62 * outer);
+    }
     color = mix(color, ringColor * (.75 + .5 * grain), disc * alpha * mix(.85, .75, black));
-    vec3 ink = mix(vec3(.16, .175, .20) * (day + .02), vec3(.30, .34, .41) * (.25 + .9 * V1[i].z), smoothstep(.15, .7, uMood.x));
+    vec3 ink = mix(vec3(.16, .175, .20) * (day + .02), vec3(.30, .34, .41) * (.25 + .9 * V1[i].z + 1.6 * held), smoothstep(.15, .7, uMood.x));
     float hit = struck(i, a) * V1[i].z;
     color = mix(color, ink, clamp(edge * .9 + tick * .85, 0., 1.) * alpha);
     color += vec3(.75, .85, 1.) * wake * alpha * (.10 + .55 * hit) * smoothstep(.1, .8, uMood.x) * V1[i].z;

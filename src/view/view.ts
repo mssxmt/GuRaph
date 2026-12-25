@@ -3,8 +3,9 @@ import {
 } from '../core/contract.ts'
 import { HOVER, eyeOf, wheelRadius } from '../core/geometry.ts'
 import { TAU, type Vec3, clamp, cross, frac, lookAt, multiply, normalize, perspective, scale, smoothstep, sub } from '../core/math.ts'
-import { teethOf } from '../core/pitch.ts'
+import { FOOT_HZ, teethOf } from '../core/pitch.ts'
 import { type Stance, combPoint, combReach, stanceOf } from '../hands/stance.ts'
+import { Fingers, MAX_TOUCHES } from './fingers.ts'
 import { WHOLE, packLayers, splitDirty, unionDirty } from './field.ts'
 import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced } from './gl.ts'
 import { coreOf, outlineOf, wallAtComb } from './layout.ts'
@@ -13,11 +14,14 @@ import { Needles } from './needles.ts'
 import { CORE_V, LUT_N, elevationTable } from './rays.ts'
 import { GAS_FRAG, LAMP_FINE, LAMP_FRAG, LAMP_VERT, LAMP_WIDE } from './shaders/bake.ts'
 import { GLOW_FRAG, GLOW_VERT, LINE_FRAG, LINE_VERT, POST_FRAG, POST_VERT } from './shaders/comb.ts'
-import { FAR, HISTORY, HISTORY_RATE, LAMP_H, LAMP_LARGE, LAMP_W, NEAR, SCENE_FLOATS } from './shaders/common.ts'
+import {
+  FAR, HEAD_FLOATS, HISTORY, HISTORY_RATE, LAMP_H, LAMP_LARGE, LAMP_W, NEAR, SCENE_FLOATS, TEETH_W, TOUCH_START,
+} from './shaders/common.ts'
+import { FILM_FRAG, FILM_VERT } from './shaders/film.ts'
 import { GROUND_FRAG, SCREEN_VERT } from './shaders/ground.ts'
 import { AIR_FRAG, DEVELOP_FRAG, DOWN_FRAG, FINISH_FRAG, UP_FRAG } from './shaders/post.ts'
 import { VESSEL_FRAG, VESSEL_VERT } from './shaders/vessel.ts'
-import { createTiles } from './tiles.ts'
+import { createTiles, heldClay } from './tiles.ts'
 
 /** Longest side of the picture the light is worked out in, and of the canvas it is printed on together with the letters. */
 const LONG_SIDE = 2560
@@ -46,7 +50,7 @@ const REST_BEFORE_FULL = 160
 
 /** Fixed texture units, so that no pass has to re-bind what another one needs. */
 const UNIT = {
-  fieldA: 0, fieldB: 1, profile: 2, rays: 3, lamp: 4, gas: 5, history: 6, mirror: 7, depth: 8, scene: 9, air: 10, image: 11, bloom: 12, work: 13, letters: 14,
+  fieldA: 0, fieldB: 1, profile: 2, rays: 3, lamp: 4, gas: 5, history: 6, mirror: 7, depth: 8, scene: 9, air: 10, image: 11, bloom: 12, work: 13, letters: 14, teeth: 15,
 } as const
 
 interface Slot {
@@ -80,6 +84,8 @@ interface Actor {
   at: Stance
   heat: number
   glow: number
+  /** How near a hand is to each of its parts: fingers.ts PARTS. */
+  eager: Float32Array
 }
 
 export interface GuraphView extends View {
@@ -100,7 +106,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   const samplers: Record<string, number> = {
     uFieldA: UNIT.fieldA, uFieldB: UNIT.fieldB, uProfile: UNIT.profile, uRays: UNIT.rays, uLamp: UNIT.lamp, uGas: UNIT.gas,
     uHistory: UNIT.history, uMirrorImage: UNIT.mirror, uDepth: UNIT.depth, uScene: UNIT.scene, uAir: UNIT.air, uImage: UNIT.image,
-    uBloom: UNIT.bloom, uSource: UNIT.work, uLetters: UNIT.letters,
+    uBloom: UNIT.bloom, uSource: UNIT.work, uLetters: UNIT.letters, uTeeth: UNIT.teeth,
   }
   /** Compiles one more program and points its samplers at the fixed units. */
   const program = (name: string, vertex: string, fragment: string): Program => {
@@ -121,6 +127,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     post: program('post', POST_VERT, POST_FRAG),
     line: program('line', LINE_VERT, LINE_FRAG),
     glow: program('glow', GLOW_VERT, GLOW_FRAG),
+    film: program('film', FILM_VERT, FILM_FRAG),
     air: program('air', SCREEN_VERT, AIR_FRAG),
     develop: program('develop', SCREEN_VERT, DEVELOP_FRAG),
     down: program('down', SCREEN_VERT, DOWN_FRAG),
@@ -146,6 +153,8 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
   const profiles = createTexture(gl, { width: PROFILE_N, height: MAX_VESSELS, format: gl.RGBA32F })
   gl.activeTexture(gl.TEXTURE0 + UNIT.rays)
   const rays = createTexture(gl, { width: LUT_N, height: MAX_VESSELS, format: gl.RGBA32F })
+  gl.activeTexture(gl.TEXTURE0 + UNIT.teeth)
+  const combs = createTexture(gl, { width: TEETH_W, height: MAX_VESSELS, format: gl.RGBA32F, filter: gl.NEAREST })
   gl.activeTexture(gl.TEXTURE0 + UNIT.history)
   const history = createTexture(gl, { width: HISTORY, height: MAX_VESSELS, format: gl.RGBA16F, wrapS: gl.REPEAT })
   gl.activeTexture(gl.TEXTURE0 + UNIT.gas)
@@ -300,6 +309,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
 
   // ---- what the workshop changed since the last frame ---------------------------------------------------------------
   const slots = new Map<number, Slot>()
+  const fingers = new Fingers()
   const free = Array.from({ length: MAX_VESSELS }, (_, i) => i)
 
   function slotFor(vessel: Vessel): Slot | null {
@@ -318,6 +328,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     const slot = slots.get(id)
     if (!slot) return
     slots.delete(id)
+    fingers.forget(id)
     free.unshift(slot.layer)
   }
   const unsubscribe = workshop.subscribe((change: Change) => {
@@ -339,6 +350,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
   })
 
   const profileRow = new Float32Array(PROFILE_N * 4)
+  const teethRow = new Float32Array(TEETH_W * 4)
   const rayRow = new Float32Array(LUT_N * 4)
 
   function uploadShape(slot: Slot, at: Stance): void {
@@ -357,6 +369,22 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     elevationTable(profile, at.height, rayRow)
     bind(UNIT.rays, gl.TEXTURE_2D, rays)
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, slot.layer, LUT_N, 1, gl.RGBA, gl.FLOAT, rayRow)
+  }
+
+  /** v of the nearest tooth · 1 on the root of the scale · room between it and its neighbours. */
+  function uploadTeeth(slot: Slot): void {
+    const { n, v, hz } = slot.needles.teeth
+    const root = FOOT_HZ * 2 ** (workshop.world.root / 12)
+    let k = 0
+    for (let i = 0; i < TEETH_W; i++) {
+      const at = (i + 0.5) / TEETH_W
+      while (k + 1 < n && Math.abs(v[k + 1]! - at) < Math.abs(v[k]! - at)) k++
+      const octave = Math.log2((hz[k] ?? 1) / root)
+      const room = Math.min(k > 0 ? v[k]! - v[k - 1]! : 1, k + 1 < n ? v[k + 1]! - v[k]! : 1)
+      teethRow.set([n ? v[k]! : -9, Math.abs(octave - Math.round(octave)) < 0.004 ? 1 : 0, room, 0], i * 4)
+    }
+    bind(UNIT.teeth, gl.TEXTURE_2D, combs)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, slot.layer, TEETH_W, 1, gl.RGBA, gl.FLOAT, teethRow)
   }
 
   function uploadField(slot: Slot, vessel: Vessel, dirty: Dirty): void {
@@ -449,6 +477,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
 
   function gather(frame: FrameState): Actor[] {
     const actors: Actor[] = []
+    fingers.step(frame.contacts, frame.runtime, heldClay(frame.tiles), frame.dt)
     const { world } = workshop
     for (const vessel of world.vessels) {
       const slot = slotFor(vessel)
@@ -459,6 +488,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
       if (slot.tuning !== tuning) {
         slot.tuning = tuning
         slot.needles = new Needles(teethOf(vessel, world))
+        uploadTeeth(slot)
       }
       if (slot.shape || slot.stood[0] !== at.spread || slot.stood[1] !== at.wind || slot.stood[2] !== at.height) {
         uploadShape(slot, at)
@@ -475,6 +505,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
         vessel, slot, run, at,
         heat: clamp(vessel.heat + (run?.gust.heat ?? 0), 0, 1),
         glow: run?.glow ?? 0,
+        eager: fingers.eagerness(vessel.id, frame.hover, frame.dt),
       })
     }
     return actors
@@ -482,6 +513,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
 
   function describe(frame: FrameState, actors: Actor[]): void {
     const { camera, dusk } = frame
+    const { touches } = fingers
     const eye = eyeOf(camera)
     const aspect = width / height
     const forward = normalize(sub(camera.target, eye))
@@ -495,7 +527,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
       o.set(m, 0)
       const row = (k: number, v: Vec3, w: number): void => o.set([v[0], v[1] * flip, v[2], w], 16 + k * 4)
       row(0, eye, frame.time)
-      row(1, x, 0)
+      row(1, x, touches.length)
       row(2, y, 0)
       row(3, forward, 0)
       const noon = 1 - clamp(dusk, 0, 1)
@@ -507,9 +539,9 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     head(scene, vp, 1)
     const flip = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
     head(mirrored, multiply(vp, flip), -1)
-    actors.forEach(({ vessel, slot, run, at, heat, glow }, i) => {
+    actors.forEach(({ vessel, slot, run, at, heat, glow, eager }, i) => {
       const put = (k: number, a: number, b: number, c: number, d: number): void => {
-        const o = 48 + (k * MAX_VESSELS + i) * 4
+        const o = HEAD_FLOATS + (k * MAX_VESSELS + i) * 4
         scene[o] = a; scene[o + 1] = b; scene[o + 2] = c; scene[o + 3] = d
       }
       put(0, at.x, at.z, at.height, at.twist)
@@ -519,8 +551,17 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
       put(4, at.bendX, at.bendZ, 0, at.girth)
       put(5, vessel.x, vessel.z, slot.presence, combReach(vessel))
       put(6, run?.low ?? 0, run?.mid ?? 0, run?.high ?? 0, run?.cooling ?? 0)
+      put(7, eager[0]!, eager[1]!, eager[2]!, eager[3]!)
+      put(8, eager[4]!, eager[5]!, 0, 0)
     })
-    mirrored.set(scene.subarray(48), 48)
+    touches.forEach((t, i) => {
+      const o = TOUCH_START + i * 4
+      const row = MAX_TOUCHES * 4
+      scene.set([actors.findIndex((a) => a.vessel.id === t.vessel), t.angle, t.v, t.radius], o)
+      scene.set([...t.color, t.gleam], o + row)
+      scene.set([t.press, t.glow, t.age, 0], o + 2 * row)
+    })
+    mirrored.set(scene.subarray(HEAD_FLOATS), HEAD_FLOATS)
     gl.bindBuffer(gl.UNIFORM_BUFFER, sceneBuffer)
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, scene)
     gl.bindBuffer(gl.UNIFORM_BUFFER, mirrorBuffer)
@@ -537,14 +578,15 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     const day = (1 - clamp(dusk, 0, 1)) ** 2.1
     const night = smoothstep(0.1, 0.8, dusk)
     for (const actor of actors) {
-      const { vessel, slot, at, run, glow, heat } = actor
+      const { vessel, slot, at, run, glow, heat, eager } = actor
+      const reached = eager[4]!
       const { needles } = slot
       const { teeth } = needles
       needles.step(vessel, at.twist, at.phase, dt)
       const [px, , pz] = combPoint(vessel, 0)
       const sink = 0.03
       const top = HOVER + vessel.height + 0.12
-      posts.push(px, -sink, pz, 0.0125, 0, 0, 0, top + sink, 0)
+      posts.push(px, -sink, pz, 0.0125 + 0.0045 * reached, reached, 0, 0, top + sink, 0)
       posts.push(px, -sink, pz, 0.05, 0, 0, 0, 0.022, 0)
       const core = coreOf(at)
       const live = Math.max(glow, 0.25 * day)
@@ -554,15 +596,16 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
         const e = needles.energy[i]! * live
         const [r, g, b] = [needles.color[i * 3]!, needles.color[i * 3 + 1]!, needles.color[i * 3 + 2]!]
         const shine = e * e * (3 + 9 * night)
-        posts.push(px, y - 0.0028, pz, 0.0165, r * shine + 0.05 * night * glow, g * shine + 0.06 * night * glow, b * shine + 0.08 * night * glow, 0.0056, 1)
+        const rest = night * (0.07 * glow + 0.55 * reached)
+        posts.push(px, y - 0.0028, pz, 0.0165 + 0.004 * reached, r * shine + 0.7 * rest, g * shine + 0.85 * rest, b * shine + rest, 0.0056, 1)
         const tip = wallAtComb(at, v, needles.relief[i]!)
-        const idle = 0.05 * night * (0.25 + glow) + 0.0
+        const idle = night * (0.05 * (0.25 + glow) + 0.34 * reached)
         // In daylight a beam cannot outshine the room, so it is drawn as ink: a hair of grey that takes on colour when struck.
-        const ink = (0.34 + 0.6 * Math.min(1, e * 1.6)) * day
+        const ink = Math.min(1, 0.34 + 0.6 * Math.min(1, e * 1.6) + 0.4 * reached) * day
         const beam = shine * (1 - 0.85 * day)
         const tone = (c: number): number => (0.16 + 0.10 * c + 0.30 * c * e) * ink
         lines.push(
-          px + 0.016, y, pz, 0.0011 + 0.0034 * e,
+          px + 0.016, y, pz, 0.0011 + 0.0034 * e + 0.0012 * reached,
           tip[0], tip[1], tip[2], 0,
           r * beam * 1.6 + 0.55 * idle + tone(r), g * beam * 1.6 + 0.75 * idle + tone(g), b * beam * 1.6 + idle + tone(b), ink,
           0.55, 1,
@@ -735,6 +778,11 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     programs.glow.use()
     gl.bindVertexArray(glowVao)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, glows.count)
+    if (actors.some((a) => a.eager[0]! > 0.004)) {
+      programs.film.use()
+      gl.bindVertexArray(empty)
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, actors.length)
+    }
     gl.disable(gl.BLEND)
     bind(UNIT.image, gl.TEXTURE_2D, t.image.color)
 

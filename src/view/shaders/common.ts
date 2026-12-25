@@ -1,5 +1,6 @@
 import { COLS, COMB_ANGLE, MAX_VESSELS, PROFILE_N, ROWS } from '../../core/contract.ts'
 import { HOVER, RELIEF_CLAY, RELIEF_GOLD, RELIEF_PRESS, UNITS_PER_BEAT } from '../../core/geometry.ts'
+import { MAX_TOUCHES } from '../fingers.ts'
 import { CORE_V } from '../rays.ts'
 
 export const float = (x: number): string => (Number.isInteger(x) ? `${x}.0` : `${x}`)
@@ -20,7 +21,12 @@ export const WAVE_SPEED = 2.4
  * Everything the shaders share about one frame. Vessels are compacted into 0..count-1; V3.y says which texture
  * layer belongs to each, because layers must not move when another vessel is removed.
  */
-export const SCENE_FLOATS = 16 + 4 * 8 + MAX_VESSELS * 4 * 7
+const VESSEL_ROWS = 9
+export const HEAD_FLOATS = 16 + 4 * 8
+export const TOUCH_START = HEAD_FLOATS + MAX_VESSELS * 4 * VESSEL_ROWS
+export const SCENE_FLOATS = TOUCH_START + MAX_TOUCHES * 4 * 3
+/** Texels of the row that knows, for every height of a wall, where the nearest tooth of its comb is. */
+export const TEETH_W = 1024
 
 export const COMMON = /* glsl */ `
 precision highp float;
@@ -29,6 +35,7 @@ precision highp sampler2DArray;
 precision highp sampler3D;
 
 #define MAXV ${MAX_VESSELS}
+#define MAXT ${MAX_TOUCHES}
 const float TAU = 6.283185307179586;
 const float COLS = ${float(COLS)};
 const float ROWS = ${float(ROWS)};
@@ -49,7 +56,7 @@ const vec3 SUN = vec3(.4155, .2198, -.8826);
 layout(std140) uniform Scene {
   mat4 uViewProj;
   vec4 uEye;    // xyz, seconds
-  vec4 uRayX;   // camera right, scaled to the edge of the picture
+  vec4 uRayX;   // camera right, scaled to the edge of the picture; number of fingers
   vec4 uRayY;
   vec4 uRayZ;
   vec4 uMood;   // dusk, room light, blackness of the floor, how far space has opened
@@ -63,7 +70,13 @@ layout(std140) uniform Scene {
   vec4 V4[MAXV]; // bend x, bend z at the rim, free, largest radius
   vec4 V5[MAXV]; // wheel x, wheel z, presence, comb distance
   vec4 V6[MAXV]; // low, mid, high, cooling
+  vec4 V7[MAXV]; // how near a hand is to the mouth, the rim, the body, the foot
+  vec4 V8[MAXV]; // to the comb, to the wheel; free
+  vec4 T0[MAXT]; // fingers: vessel, world angle, v, radius in world units
+  vec4 T1[MAXT]; // colour of their light, kind (fingers.ts GLEAM)
+  vec4 T2[MAXT]; // press, glow, seconds on the clay, free
 };
+#define FINGERS int(uRayX.w)
 #define COUNT int(uRoom.y)
 #define TIME uEye.w
 #define SUNLIGHT smoothstep(.22, .8, uMood.w)
@@ -96,6 +109,12 @@ vec3 unsquash(vec3 c) { return c / max(1. - max3(c), 1. / 1024.); }
 float scorch(float heat) { return pow(smoothstep(.42, 1.05, heat), 1.6) * 1.25; }
 vec3 ember(float t) { return vec3(1., .07 + .34 * t * t * t, .008 + .13 * t * t * t * t * t); }
 
+// White light through strained glass between two polarisers, by the lag of one wave behind the other in nanometres:
+// grey, straw, red, blue, green, then ever paler rounds of rose and green. Whatever a hand can hold or is holding shows it.
+vec3 strain(float nm) { vec3 s = sin(TAU * .5 * nm / vec3(630., 540., 455.)); return s * s; }
+// The same, paler: where it covers more than a fingertip the full colours would shout.
+vec3 sheen(float nm) { vec3 s = strain(nm); return mix(vec3(luma(s)), s, .62); }
+
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
 `
 
@@ -107,6 +126,21 @@ vec2 wallAt(int i, float v) {
 }
 // A jelly stands still at its foot (stance.ts bendAt).
 vec2 axisAt(int i, float v) { return V0[i].xy + V4[i].xy * v * v; }
+// How far the fingers push the wall outwards here (inwards, mostly), with the slopes of that per turn and per height.
+// The clay they displace swells up around them.
+float pressed(int i, float angle, float v, float r, out vec2 slope) {
+  float h = 0.;
+  slope = vec2(0);
+  vec2 scale = vec2(TAU * r, V0[i].z);
+  for (int k = 0; k < FINGERS; k++) {
+    if (int(T0[k].x) != i) continue;
+    vec2 d = vec2(fract(angle - T0[k].y + .5) - .5, v - T0[k].z) * scale;
+    float R = T0[k].w * 1.25 + .025, q = dot(d, d) / (R * R), e = exp(-q), deep = T2[k].x * min(R * .62, .10);
+    h -= deep * (1. - .42 * q) * e;
+    slope += deep * (1.42 - .42 * q) * e * 2. * d / (R * R) * scale;
+  }
+  return h;
+}
 vec3 corePos(int i) { vec2 a = axisAt(i, CORE_V); return vec3(a.x, V3[i].w, a.y); }
 `
 

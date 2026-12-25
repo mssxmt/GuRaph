@@ -41,6 +41,10 @@ void main() {
   vec3 c = body * (.45 + .5 * max(dot(N, vec3(-.55, .5, .5)), 0.)) * day + (band * .55 + f * .6) * day * vec3(.92, .96, 1.);
   c += vec3(.010, .012, .016) * (1. - day) + vec3(.05, .06, .075) * f * (1. - day);
   if (vKind > .5) c += vTint.rgb;
+  else if (vTint.r > 0.) {
+    vec3 s = sheen(320. + 1300. * vUp + 140. * sin(TIME * 1.6));
+    c = mix(c, s * mix(.55 * day, .30, uMood.x) + c * .4, vTint.r);
+  }
   oColor = vec4(squash(c), 1.);
 }
 `

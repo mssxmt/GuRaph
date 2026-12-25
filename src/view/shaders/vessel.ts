@@ -1,6 +1,6 @@
 import { CLAY_SPECS } from '../../core/contract.ts'
 import { PART } from '../mesh.ts'
-import { COMMON, LAMPS, WALLS, vec3 } from './common.ts'
+import { COMMON, LAMPS, TEETH_W, WALLS, vec3 } from './common.ts'
 import { SKY } from './sky.ts'
 
 /** How stored relief becomes glass. Shared by the wall itself and by the map of light it lets through. */
@@ -123,7 +123,10 @@ void main() {
     y = k < .9 ? .014 : 0.;
     r *= k;
   }
-  float a = angleOf(u, v, V0[i].w, V1[i].x) * TAU;
+  float turn = angleOf(u, v, V0[i].w, V1[i].x), a = turn * TAU;
+  if (FINGERS > 0 && part >= ${PART.outside} && part <= ${PART.inside}) { vec2 g; r += pressed(i, turn, v, r, g); }
+  // a lip that a hand is about to take flares towards it
+  if (part >= ${PART.outside} && part <= ${PART.inside}) r += .016 * V7[i].y * smoothstep(.86, 1., v) + .010 * V7[i].w * smoothstep(.12, .0, v);
   vec2 axis = axisAt(i, v);
   vP = vec3(axis.x + sin(a) * r, V3[i].z + y, axis.y + cos(a) * r);
   vG = aGrid;
@@ -148,6 +151,7 @@ ${SKY}
 ${SKIN}
 uniform int uIndex;
 uniform int uPlain;
+uniform sampler2D uTeeth;
 in vec3 vP;
 in vec4 vG;
 out vec4 oColor;
@@ -181,6 +185,49 @@ vec3 film(float c, float nm) {
 // or thin lips and small beads crawl with broken lines of light.
 float calm(vec3 n) { return min(length(fwidth(n)) * .55, .6); }
 
+// What the fingers do to the glass. light: what it gives off. tone: what daylight is multiplied by.
+void handled(int i, float turn, float v, float r, float pixel, out vec3 light, out vec3 tone) {
+  light = vec3(0);
+  tone = vec3(1);
+  float lit = .22 + .78 * V1[i].z;
+  for (int k = 0; k < FINGERS; k++) {
+    if (int(T0[k].x) != i) continue;
+    vec3 own = T1[k].rgb;
+    float glow = T2[k].y, gleam = T1[k].w;
+    vec2 d = vec2(fract(turn - T0[k].y + .5) - .5, v - T0[k].z) * vec2(TAU * r, V0[i].z);
+    float R = max(T0[k].w * .8, .05), x2 = dot(d, d) / (R * R);
+    if (x2 > 22. && abs(d.y) > 3. * R) continue;
+    // Newton's rings: two sheets of glass pressed together, flat where the finger is, with a gap that opens around it
+    float lag = 210. + max(x2 - .10 - .5 * glow, 0.) * 560.;
+    float reach = exp(-x2 * .34) * glow;
+    float fine = smoothstep(1.6, 4., .45 * R / (sqrt(x2) + .3) / pixel);
+    vec3 rings;
+    if (gleam == 1.) {
+      // coherent light keeps its fringes to a high order, and sparkles on anything rough
+      float w = sin(TAU * .5 * lag * 1.5 / 633.);
+      vec2 cell = floor(vec2(turn * r * TAU, v * V0[i].z) / max(pixel * 1.4, .003));
+      rings = own * mix(.5, w * w, fine) * (.30 + 2.2 * pow(hash12(cell + floor(TIME * 10.)), 4.));
+    } else {
+      rings = strain(lag);
+      rings = mix(vec3(.46), mix(vec3(luma(rings)), rings, .8), exp(-sq(lag / 2300.)) * fine);
+    }
+    // the thinned wall lets the light well up, hottest under the fingertip itself
+    float middle = (.34 * exp(-x2 * 2.2) + 1.5 * exp(-x2 * 26.)) * glow;
+    // The wall that has slid away under the finger is still warm.
+    float since = fract(T0[k].y - turn) / max(V1[i].y, 1e-3);
+    float wake = exp(-since / .22) * step(since, T2[k].z) * step(1e-3, V1[i].y) * smoothstep(0., 1.6 * R, -d.x) * exp(-sq(d.y / R) * 2.6) * glow;
+    if (gleam == 2.) {
+      float gone = clamp(exp(-x2 * 1.1) * glow * 1.25 + wake * .4, 0., 1.);
+      float brim = exp(-sq((sqrt(x2) - 1.2) / .10)) * glow;
+      tone *= (1. - .95 * gone) * (1. - .5 * brim);
+      light += (own * brim * .45 + rings * reach * smoothstep(1., 2., x2) * .20) * lit;
+      continue;
+    }
+    light += (rings * mix(vec3(1), own, .25) * reach * .30 + own * (middle * 1.3 + wake * .16)) * lit;
+    tone *= mix(vec3(1), .42 + .92 * rings, clamp(reach * 1.05, 0., 1.)) * mix(vec3(1), .30 + own * .80, clamp(middle * 1.4 + wake * .4, 0., 1.));
+  }
+}
+
 float thicknessAt(vec2 uv, float layer) {
   vec3 q = vec3(uv.x + .5 / COLS, uv.y, layer);
   return reliefOf(textureLod(uFieldA, q, 0.), textureLod(uFieldB, q, 0.));
@@ -212,6 +259,12 @@ void main() {
 
   vec3 Xu = TAU * w.x * ea;
   vec3 Xv = er * w.y + vec3(0., H, 0.) + TAU * twist * w.x * ea;
+  if (FINGERS > 0 && part == ${PART.outside}) {
+    vec2 g;
+    pressed(i, turn, v, w.x, g);
+    Xu += er * g.x;
+    Xv += er * g.y;
+  }
   vec3 Nw = normalize(cross(Xu, Xv));
 
   // Layers of the print, 190 per unit, a texture for close-ups only. They are all alike: uneven ones look like wood grain.
@@ -260,6 +313,11 @@ void main() {
       color += vec3(.86, .94, 1.) * starTint(i) * glow * (.03 + .62 * pow(max(N.y, 0.), 9.));
     }
     color += ember(heat) * scorch(heat) * (part == ${PART.lip} ? .5 : 1.2);
+    if (part == ${PART.lip} && V7[i].y > .003) {
+      vec3 s = sheen(430. + 620. * vG.z + 260. * sin(TAU * turn * 2. - TIME * 1.6));
+      float run = pow(.5 + .5 * cos(TAU * (turn - TIME * .22)), 24.);
+      color = mix(color, color * (.25 + s) + (s * (.35 + glow * .5) + run * 1.6) * mix(.10, 1., uMood.x), V7[i].y);
+    }
     oColor = vec4(squash(color), 1.);
     return;
   }
@@ -410,6 +468,34 @@ void main() {
   float veins = texture(uGas, vec3(u * 2., v * .55, layer * .13 + TIME * .002)).g;
   float burn = scorch(heat) * (.16 + .84 * near) * (.10 + .90 * pow(nv, 1.5)) * (.35 + 1.5 * pow(veins, 2.5));
   color += ember(clamp(heat * (.72 + .36 * near) * (.75 + .25 * nv), 0., 1.)) * burn * (1. - cover * .8) * (1. + grain * .3);
+
+  // ---- what a hand can do here
+  if (uPlain == 0) {
+    // The teeth of the comb, ruled into the wall as hairlines. Always drawn they would turn the vessel into a gauge, so
+    // they only come up where the comb reads and where a hand is.
+    vec3 tooth = texelFetch(uTeeth, ivec2(clamp(v, 0., .9999) * ${TEETH_W}., int(layer + .5)), 0).rgb;
+    float up = length(Xv), hair = max(pixel * .62, .0013);
+    float rule = exp(-sq((v - tooth.r) * up / hair)) * min(1., .0022 / hair) * mix(.5, 1., tooth.g) * smoothstep(2.5, 6., tooth.b * up / pixel);
+    float asked = .05 + .42 * exp(-sq((fract(turn - COMB_ANGLE + .5) - .5) / .035)) + .55 * V7[i].z * (.25 + .75 * smoothstep(.25, .9, nv));
+    vec3 fl = vec3(0), ft = vec3(1);
+    if (FINGERS > 0) {
+      handled(i, turn, v, w.x, pixel, fl, ft);
+      for (int k = 0; k < FINGERS; k++) if (int(T0[k].x) == i) {
+        vec2 d = vec2(fract(turn - T0[k].y + .5) - .5, v - T0[k].z) * vec2(TAU * w.x, H) / vec2(.55, .20);
+        asked += T2[k].y * 1.3 * exp(-dot(d, d));
+      }
+    }
+    rule *= min(asked, 1.3) * (1. - cover * .7);
+    color *= 1. - .62 * rule * day;
+    color += vec3(.62, .78, 1.) * rule * uMood.x * (.045 + .16 * glow);
+    // Rim and foot are taken by the edge: strain gathers there before anything touches it.
+    float edge_ = V7[i].y * smoothstep(.90, .99, v) + V7[i].w * smoothstep(.16, .02, v);
+    if (edge_ > .003) {
+      vec3 s = sheen(300. + 900. * (V7[i].y > V7[i].w ? (v - .90) * 10. : (.16 - v) * 6.) + 170. * sin(TAU * turn * 2. - TIME * 1.6));
+      color = mix(color, color * (.30 + 1.0 * s) + s * uMood.x * (.05 + .22 * glow), edge_);
+    }
+    color = color * ft + fl * mix(.10, 1., uMood.x);
+  }
 
   oColor = vec4(squash(max(color, 0.)), 1.);
 }
