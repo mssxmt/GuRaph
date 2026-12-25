@@ -4,7 +4,7 @@ import {
 import { HOVER } from '../core/geometry.ts'
 import { type Vec3, ease } from '../core/math.ts'
 import { type Bodies, createBodies } from './bodies.ts'
-import { type Bench, type Finger, type Grip, footprintOf } from './grip.ts'
+import { type Bench, type Finger, type Grip, closeSteps, footprintOf } from './grip.ts'
 import { gripFor } from './grips/index.ts'
 import { looking } from './grips/look.ts'
 import { type Deed, LEARNT, deedOf, hintAt } from './hints.ts'
@@ -184,6 +184,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       } catch (again) {
         console.error(again)
       }
+      closeSteps()
     }
   }
 
@@ -270,6 +271,8 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       const face = tray.faceAt(finger.x, finger.y)
       if (face) return hands.take(face)
       guarded(() => {
+        // Something may have vanished since the last frame, and what is not there cannot be taken hold of.
+        survey()
         grip = gripFor(bench, pick(lens, scene, finger.x, finger.y), finger)
       })
     },
