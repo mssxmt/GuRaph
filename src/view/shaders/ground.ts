@@ -220,7 +220,7 @@ vec3 ground(vec3 ro, vec3 rd) {
     if (max3(c) < 1e-4) continue;
     c *= shaded(i, P) / (.42 + dist * dist * .24);
     // the faint veils belong to the gas; on the floor they would only lie as grey fog over the sharp light
-    c *= mix(1., smoothstep(.015, .30, max3(c)), black);
+    c *= mix(1., smoothstep(.02, .50, max3(c)), black);
     lit += c * max(dot(N, l), 0.);
     vec3 h = normalize(l + V);
     float ht = dot(h, Tn), hn = max(dot(h, N0), .05), hb = dot(h, B);
@@ -242,7 +242,7 @@ vec3 ground(vec3 ro, vec3 rd) {
   color += lit * (albedo * 1.35 + cut * mix(-.15, .55, black)) + streak * mix(.25, 1.25, black);
   color += hearth(P, N) * (albedo + cut * .5 * black);
   // the level lines of the wells never go quite dark
-  color += vec3(.017, .021, .028) * cut * black * (.4 + .6 * exp(-max(d, 0.) * .5));
+  color += vec3(.024, .035, .054) * cut * black * (.35 + .9 * exp(-max(d, 0.) * .42));
 
   // ---- the far sun rakes over the cuts: every line that faces it lights up along its curve
   if (uMood.w > .2) {
@@ -318,8 +318,9 @@ vec3 ground(vec3 ro, vec3 rd) {
     color = mix(color, ink * mix(.6, 1.9 + 5. * hit, smoothstep(.2, .8, uMood.x)), moon * alpha);
   }
 
-  // distance
-  float air = 1. - exp(-pow(length(P.xz - ro.xz) / mix(17., 30., uMood.w), mix(4.4, 2.6, uMood.w)));
+  // The white room swallows its floor with distance. At night the air is only a skin over the edge of the disc: haze that
+  // grows with the distance from the eye put a grey-brown plane behind the vessels as soon as one stepped back.
+  float air = mix(1. - exp(-pow(length(P.xz - ro.xz) / 17., 4.4)), sq(smoothstep(SKY_R - 3., SKY_R, length(P.xz))), smoothstep(.12, .6, uMood.w));
   vec4 wall = veil(vec3(P.x, 0., P.z) / SKY_R);
   color = mix(color, wall.rgb, air * wall.a);
   return color;
@@ -332,6 +333,8 @@ void main() {
 #ifdef MIRROR
   rd.y = max(rd.y, .0);
   color = heavens(uEye.xyz, normalize(rd), 1.6, 1.);
+  // Overhead the lines of light are wide; blurred on the floor in front of us they were pale planks.
+  color *= 1. - .88 * uMood.z * smoothstep(.17, .40, rd.y);
   oColor = vec4(max(color, 0.), 1.);
 #else
   vec3 ro = uEye.xyz;
