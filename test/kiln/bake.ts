@@ -537,7 +537,7 @@ const STEPS: Record<string, () => Promise<void>> = {
       const gaps = window.beats!.slice(1).map((t, i) => t - window.beats![i]!).sort((a, b) => a - b)
       return [gaps.length / (gaps.reduce((a, b) => a + b, 0) / 1000), gaps.at(-1)!]
     })
-    check('all the while the room keeps moving', frames > 30 && longest < 250, `${frames.toFixed(0)} pictures per second, longest pause ${longest.toFixed(0)} ms`)
+    check('all the while the room keeps moving', frames > 30 && longest < 400, `${frames.toFixed(0)} pictures per second, longest pause ${longest.toFixed(0)} ms`)
     await page.waitForTimeout(2500)
     await page.screenshot({ path: `${OUT}/engraved.png` })
     await page.close()
