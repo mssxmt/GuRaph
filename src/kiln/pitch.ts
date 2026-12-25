@@ -12,6 +12,7 @@ export interface Sung {
 const [LOWEST, HIGHEST] = [62, 1100]
 /** The first repetition this close to the best one is the period; later ones are its multiples. */
 const FIRST = 0.88
+const LEAPT = 0.97
 
 /**
  * Listens to one voice. It looks for the shift at which a sound resembles itself, normalised so that growing and
@@ -87,7 +88,9 @@ export class PitchEar {
     }
     const best = tips.reduce((m, t) => Math.max(m, t.high), 0)
     const same = before > 0 ? tips.find((t) => Math.abs(Math.log2(rate / t.lag / before)) < 1 / 8 && t.high > 0.8 * best) : undefined
-    const found = same ?? tips.find((t) => t.high >= FIRST * best)
+    const first = tips.find((t) => t.high >= FIRST * best)
+    // After a leap of an octave everything still repeats at the old pitch as well, only no better than at the new one.
+    const found = same && first && first.lag < 0.75 * same.lag && first.high > LEAPT * best ? first : (same ?? first)
     return found ? { hz: rate / found.lag, sure: Math.min(1, found.high), loud } : { hz: 0, sure: 0, loud }
   }
 }

@@ -24,6 +24,12 @@ describe('hearing one voice', () => {
     const { hz } = ear.hear(pluck(147, 1), 24000)
     expect(cents(hz, 147)).toBeLessThan(15)
   })
+  test('what it was a moment ago decides between two that are equally likely, but does not hide a leap of an octave', () => {
+    for (const mouth of [AH, EE, OO]) {
+      expect(cents(ear.hear(sing(0.3, () => 220, () => mouth, () => 1), 8000, 220).hz, 220)).toBeLessThan(25)
+      expect(cents(ear.hear(sing(0.3, () => 440, () => mouth, () => 1), 8000, 220).hz, 440)).toBeLessThan(25)
+    }
+  })
   test('breath has none it could be sure of', () => {
     expect(ear.hear(hiss(0.2, 3000), 3000).sure).toBeLessThan(0.55)
   })
