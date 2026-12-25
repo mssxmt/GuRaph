@@ -17,7 +17,7 @@
         height: 100%;
         overflow: hidden;
         overscroll-behavior: none;
-        background: #e9edf0;
+        background: #07090c;
       }
       canvas {
         position: fixed;
@@ -29,10 +29,14 @@
       #stage { outline: none; }
       #trace { pointer-events: none; }
 
-      #words {
-        --night: 0;
+      /* Declared where the ink is used: a mixed colour would otherwise be handed down ready-made. */
+      #words, .whisper {
+        --night: 1;
         --ink: color-mix(in oklab, #1b232b, #e8eef4 calc(var(--night) * 100%));
         --haze: color-mix(in oklab, #eef2f4, #07090c calc(var(--night) * 100%));
+      }
+      .whisper { color: var(--ink); text-shadow: 0 0 3px var(--haze), 0 0 10px var(--haze); }
+      #words {
         position: fixed;
         inset: 0;
         overflow: hidden;

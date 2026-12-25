@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import type { Runtime, VesselRuntime } from '../../src/core/contract.ts'
 import { bareVessel } from '../../src/core/fixture.ts'
 import { createWorkshop, emptyWorld } from '../../src/core/workshop.ts'
-import { createDusk, duskWanted } from '../../src/app/dusk.ts'
+import { AT_REST, createDusk, duskWanted } from '../../src/app/dusk.ts'
 import { createGovernor } from '../../src/app/governor.ts'
 import { LESSONS, type Progress, createGuide, lessonFor } from '../../src/app/guide.ts'
 import { createKeeper } from '../../src/app/shelf.ts'
@@ -13,20 +13,26 @@ const fires = (...glows: number[]): Pick<Runtime, 'vessels'> => ({
 })
 
 describe('部屋の暗さ', () => {
-  test('火がなければ明るく、燃える器が増えるほど暗い', () => {
+  test('火がなければ軌道の縁に浮かび、燃える器が増えるほど宇宙へ出ていく', () => {
     const world = { dusk: null }
-    expect(duskWanted(world, fires())).toBe(0)
-    expect(duskWanted(world, fires(1))).toBeGreaterThan(0.85)
+    expect(duskWanted(world, fires())).toBe(AT_REST)
+    expect(duskWanted(world, fires(1))).toBeGreaterThan(AT_REST + 0.05)
     expect(duskWanted(world, fires(1, 1, 1))).toBeGreaterThan(duskWanted(world, fires(1)))
     expect(duskWanted(world, fires(0.2))).toBeLessThan(duskWanted(world, fires(0.8)))
   })
 
+  test('観ているあいだは、大気が残らないところまで行く', () => {
+    expect(duskWanted({ dusk: null }, fires(1), true)).toBeGreaterThan(0.98)
+    expect(duskWanted({ dusk: null }, fires(), true)).toBe(AT_REST)
+  })
+
   test('自分で決めた明るさは、火より優先される', () => {
     expect(duskWanted({ dusk: 0.3 }, fires(1, 1))).toBe(0.3)
+    expect(duskWanted({ dusk: 0.3 }, fires(1, 1), true)).toBe(0.3)
   })
 
   test('二、三秒かけて、静かに始まり、行き過ぎずに止まる', () => {
-    const d = createDusk()
+    const d = createDusk(0)
     d.step(FRAME, 1, false)
     expect(d.value).toBeLessThan(0.002)
     let t = FRAME
@@ -43,13 +49,13 @@ describe('部屋の暗さ', () => {
   })
 
   test('手で動かしているときは、すぐについてくる', () => {
-    const d = createDusk()
+    const d = createDusk(0)
     for (let t = 0; t < 0.4; t += FRAME) d.step(FRAME, 0.6, true)
     expect(d.value).toBeGreaterThan(0.55)
   })
 
   test('一コマが長くかかっても行き過ぎない', () => {
-    const d = createDusk()
+    const d = createDusk(0)
     for (let i = 0; i < 20; i++) expect(d.step(0.5, 1, false)).toBeLessThanOrEqual(1.0001)
   })
 })

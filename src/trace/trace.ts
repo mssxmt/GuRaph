@@ -12,7 +12,8 @@ import { beats, clock, decibels, hertz, noteName } from './units.ts'
 export interface Trace {
   /** 0 nothing but what is touched or scanned · 1 what sounds · 2 everything that is known. */
   density: number
-  draw(frame: FrameState, cssWidth: number, cssHeight: number, dpr: number): void
+  /** `behind` tells how bright the picture under this layer is at a point; without it the time of day has to do. */
+  draw(frame: FrameState, cssWidth: number, cssHeight: number, dpr: number, behind?: (x: number, y: number) => number): void
 }
 
 const MONO = '"SF Mono", ui-monospace, Menlo, Consolas, monospace'
@@ -26,6 +27,12 @@ const GOLD_LIGHT: readonly [number, number, number] = [1, 0.72, 0.3]
 const FIGURE = 1.5
 /** How dark a coloured line has to be to read as ink on the daylight ground. */
 const DAY_INK = 0.13
+
+/**
+ * 1 light ink … 0 dark ink over a picture this bright. Both read equally well on 0.46; the change is quick because
+ * anything in between would be grey on grey.
+ */
+export const inkOver = (brightness: number): number => 1 - smoothstep(0.43, 0.49, brightness)
 
 interface Star extends Strike {
   born: number
@@ -54,7 +61,12 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
   const ear = new Listener(workshop)
   const memory = new Map<number, Memory>()
   let echoes: Echo[] = []
+  let brightness = (_x: number, _y: number): number => 0
+  /** 1 light ink on a dark ground … 0 dark ink on a bright one, for whatever is drawn next. */
   let night = 0
+  const inkFor = (x: number, y: number): void => {
+    night = inkOver(brightness(x, y))
+  }
 
   const recall = (id: number): Memory => {
     let m = memory.get(id)
@@ -97,7 +109,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
 
   const trace: Trace = {
     density: 1,
-    draw(frame, width, height, dpr) {
+    draw(frame, width, height, dpr, behind) {
       const w = Math.round(width * dpr)
       const h = Math.round(height * dpr)
       if (canvas.width !== w || canvas.height !== h) {
@@ -108,7 +120,8 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       pen.clearRect(0, 0, width, height)
       pen.lineWidth = 1
       pen.textBaseline = 'alphabetic'
-      night = smoothstep(0.25, 0.6, frame.dusk)
+      const byTheClock = 1 - smoothstep(0.25, 0.6, frame.dusk)
+      brightness = behind ?? (() => byTheClock)
 
       const spot = lens(frame.camera, width, height)
       for (const s of ear.follow(frame.runtime, workshop)) remember(s, frame)
@@ -170,6 +183,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       const life = 1 - age / WAKE
       const p = spot([s.at[0] - 0.34 * age ** 0.9, s.at[1] + 0.012 * age * age, s.at[2]])
       if (p.scale === 0) continue
+      inkFor(p.x, p.y)
       const force = Math.min(1, s.force)
       const alpha = life ** 1.6 * (0.35 + 0.65 * force)
       const octave = Math.log2(s.hz)
@@ -206,6 +220,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     if (alpha < 0.02) return
     const foot = spot(onComb(vessel, now, 0, 0.13, frame))
     if (foot.scale === 0) return
+    inkFor(foot.x, foot.y)
     pen.strokeStyle = ink(0.16 * alpha)
     pen.beginPath()
     for (let i = 0; i <= 16; i++) {
@@ -217,6 +232,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     for (const s of ear.sounding(vessel.id)) {
       const p = spot(onComb(vessel, now, s.v, 0.13, frame))
       const reach = (4 + 22 * s.height) * clamp(p.scale / 150, 0.5, 1.6)
+      inkFor(p.x - reach, p.y)
       pen.strokeStyle = light(s.clay, alpha * (0.35 + 0.65 * s.height))
       pen.lineWidth = 1 + s.height * 0.8
       line(p.x, p.y, p.x - reach, p.y)
@@ -261,7 +277,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
   ): Label | null {
     const m = recall(vessel.id)
     const near = frame.hover?.vessel === vessel.id || frame.contacts.some((c) => c.vessel === vessel.id)
-    const wanted = trace.density >= 2 || near ? 1 : trace.density === 0 ? 0 : now.burning ? 0.85 : now.cooling > 0 ? 0.55 : 0.28
+    const wanted = trace.density >= 2 || near ? 1 : trace.density === 0 ? 0 : now.burning ? 0.85 : now.cooling > 0 ? 0.6 : 0.45
     m.shown = ease(m.shown, wanted, 7, frame.dt)
     m.detail = ease(m.detail, echoes.some((e) => frame.time - e.born < READING - 0.6) ? 0 : 1, 9, frame.dt)
     if (m.shown < 0.02) return null
@@ -270,8 +286,9 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     const pad = 9
     const [x0, y0, x1, y1] = [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad]
     const arm = clamp((x1 - x0) * 0.09, 5, 14)
-    pen.strokeStyle = ink(0.5 * m.shown)
     for (const [x, y, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]] as const) {
+      inkFor(x, y)
+      pen.strokeStyle = ink(0.5 * m.shown)
       pen.beginPath()
       pen.moveTo(x + arm * sx, y)
       pen.lineTo(x, y)
@@ -284,6 +301,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     const x = side === 1 ? x1 + 22 : x0 - 22
     const align: CanvasTextAlign = side === 1 ? 'left' : 'right'
     const paint = (y: number): void => {
+      inkFor(x + 50 * side, y + 10)
       if (m.detail > 0.3) hush(side === 1 ? x - 4 : x - 116, y - 12, 120, (full ? 70 : 44) * m.detail)
       pen.strokeStyle = ink(0.3 * m.shown)
       pen.beginPath()
@@ -360,6 +378,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       const embers = frame.runtime.embers.filter((e) => e.link === link.id)
       const m = Math.floor(n / 2)
       const p = spot([link.path[2 * m]!, 0.02, link.path[2 * m + 1]!])
+      inkFor(p.x + 20, p.y - 10)
       pen.fillStyle = embers.length > 0 ? light(2, 0.95) : ink(trace.density >= 2 ? 0.6 : 0.36)
       const odds = link.amount < 0.995 ? `  ${Math.round(link.amount * 100)} %` : ''
       const left = embers.length > 0 ? (1 - Math.max(...embers.map((e) => e.t))) * link.beats : link.beats
@@ -374,6 +393,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     arriving.set(to.id, row + 1)
     const flow = frame.runtime.streams.get(link.id) ?? 0
     const what = { mouth: '熱', rim: 'ねじれ', body: '胴', foot: '回転' }[link.zone]
+    inkFor(p.x, p.y - 38 - row * 14)
     pen.fillStyle = ink(0.6)
     write(
       link.kind === 'water' ? `水 ${flow > 0.0005 ? `${decibels(flow)} dB` : '—'}` : `風 → ${what} ${link.amount.toFixed(2)}`,
@@ -398,6 +418,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       const x = centre + (b - runtime.beat) * gap
       const bar = b % 4 === 0
       if (b < 0) continue
+      inkFor(x, y - 5)
       pen.strokeStyle = ink((bar ? 0.75 : 0.35) * fade(x))
       line(x, y - (bar ? 7 : 3), x, y)
       if (bar) {
@@ -405,6 +426,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
         write(String(b), x, y - 11, 9, 'center')
       }
     }
+    inkFor(centre, y + 5)
     pen.fillStyle = ink(alpha)
     pen.beginPath()
     pen.moveTo(centre, y + 2)
@@ -422,14 +444,18 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
         const x = centre + (k - now.phase) * span
         const end = Math.min(centre + half, x + span - 3)
         if (end <= x) continue
+        inkFor((x + end) / 2, ly)
         pen.strokeStyle = light(v.body, 0.5 * Math.max(0, fade(x + span / 2)) + 0.12)
         line(Math.max(centre - half, x), ly, end, ly)
       }
       if (row > 11) break
     }
 
-    pen.fillStyle = ink(0.6 * alpha)
+    inkFor(70, y)
+    pen.fillStyle = ink(0.75 * alpha)
     write(`${world.bpm.toFixed(1)}  ${ROOTS[world.root]} ${scaleSpec(world.scale).name}`, 24, y, 10, 'left')
+    inkFor(width - 90, y)
+    pen.fillStyle = ink(0.75 * alpha)
     write(`${beats(runtime.beat)}   ${clock(runtime.time)}   ${runtime.level > 0 ? decibels(runtime.level) : '  —'} dB`, width - 24, y, 10, 'right')
   }
 
@@ -443,6 +469,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     const p = spot([world[0], world[1] + lift(vessel, frame), world[2]])
     if (p.scale === 0) return
     const r = Math.max(7, c.radius * p.scale)
+    inkFor(p.x, p.y)
     pen.strokeStyle = ink(0.85)
     pen.beginPath()
     pen.arc(p.x, p.y, r, 0, TAU)
@@ -465,6 +492,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     pen.lineTo(x - 5 * side, y - 3)
     pen.stroke()
     const align: CanvasTextAlign = side === 1 ? 'left' : 'right'
+    inkFor(x + 50 * side, y)
     pen.fillStyle = ink(1)
     if (tooth) write(`${noteName(tooth.hz)}  ${hertz(tooth.hz)} Hz`, x, y, 11, align)
     pen.fillStyle = ink(0.65)
@@ -500,6 +528,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       ])
     if (line01 < 1) {
       const [a, b] = [edgeAt(line01, -1), edgeAt(line01, 1)]
+      inkFor(a.x - 20, a.y)
       pen.strokeStyle = ink(0.9)
       line(a.x - 26, a.y, a.x - 4, a.y)
       line(b.x + 4, b.y, b.x + 26, b.y)
@@ -513,6 +542,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       const since = age - t.v * SCAN_CLIMB
       const flash = Math.exp(-since * 5)
       const length = (6 + 46 * t.peak) * smoothstep(0, 0.12, since)
+      inkFor(p.x + length, p.y)
       pen.strokeStyle = light(t.clay, alpha * (0.55 + 0.45 * flash))
       line(p.x, p.y, p.x + length, p.y)
       if (labelled - p.y < 11) continue
@@ -523,6 +553,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     if (line01 >= 1) {
       const { reading: r } = echo
       const p = edgeAt(0, 1)
+      inkFor(p.x + 60, p.y + 16)
       pen.fillStyle = ink(0.9 * alpha * smoothstep(0, 0.25, age - SCAN_CLIMB))
       const text = r.marks > 0
         ? `跡 ${r.marks}   ${r.density.toFixed(1)} /拍   ${noteName(r.lowest)} – ${noteName(r.highest)}`
