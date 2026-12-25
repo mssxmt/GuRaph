@@ -1,4 +1,4 @@
-import { type Camera, PROFILE_N, type Vessel } from './contract.ts'
+import { type Camera, COLS, COMB_ANGLE, PROFILE_N, ROWS, type Vessel } from './contract.ts'
 import { TAU, type Vec3, add, clamp, cross, frac, normalize, scale, sub } from './math.ts'
 
 /** How far relief stands out of the wall, in world units at full amount. */
@@ -24,12 +24,20 @@ export function radiusAt(profile: Float32Array, v: number): number {
 
 /**
  * The one relation that ties sight and sound together. Pot-frame column u sits at world angle
- *   a = u + twist · (v − 0.5) − phase
- * so the column under a fixed world angle advances as the phase grows. The comb reads columnAt(COMB_ANGLE, …).
+ *   a = COMB_ANGLE + u + twist · (v − 0.5) − phase
+ * so at phase p the comb reads column p (minus the shear at that height): u is simply the position in the loop,
+ * and u = 0 is the downbeat whatever the number of beats.
  */
-export const angleOf = (u: number, v: number, twist: number, phase: number): number => frac(u + twist * (v - 0.5) - phase)
+export const angleOf = (u: number, v: number, twist: number, phase: number): number =>
+  frac(COMB_ANGLE + u + twist * (v - 0.5) - phase)
 export const columnAt = (angle: number, v: number, twist: number, phase: number): number =>
-  frac(angle - twist * (v - 0.5) + phase)
+  frac(angle - COMB_ANGLE - twist * (v - 0.5) + phase)
+
+/** Columns that cover the same length on the wall as one row; brushes use it to be round. */
+export function colsPerRow(vessel: Pick<Vessel, 'profile' | 'height'>, v: number): number {
+  const col = (radiusAt(vessel.profile, v) * TAU) / COLS
+  return vessel.height / ROWS / Math.max(1e-4, col)
+}
 
 /** Ground offset of a vessel that sits off centre; it circles with the wheel. */
 export function leanOffset(lean: number, phase: number): [number, number] {

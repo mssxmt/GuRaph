@@ -85,7 +85,7 @@ export interface Vessel {
   twist: number
   /** 0..1, how far the vessel sits off centre. The wheel lurches: swing. */
   lean: number
-  /** Beats per revolution. */
+  /** Beats per revolution: whole numbers up to 32, or 0.5 and 0.25 for stuttering shards. */
   beats: number
   /** Wheel speed multiplier. 1 runs in time with the world; thousands reach audio rate. */
   speed: number
@@ -178,7 +178,7 @@ export type Change =
   | { kind: 'link-removed'; id: number }
 
 export interface At {
-  /** Pot-frame column in turns. */
+  /** Position in the loop, in turns: 0 is the downbeat. The column of the field is u · COLS. */
   u: number
   /** Height 0..1. */
   v: number
@@ -196,6 +196,8 @@ export interface LayOptions {
 }
 
 /**
+ * Radii are fractions of the wall's height; brushes are round on the wall whatever its girth (geometry.ts colsPerRow).
+ *
  * Every way of touching the world. The player's hands, the AI's hands and saved pieces all go through these verbs,
  * so anything one of them can do the others can do, see and undo.
  */
