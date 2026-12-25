@@ -9,6 +9,8 @@ export interface Around {
   figures: boolean
   /** Pixels around the finger that are already drawn on; 0 when it only points. */
   ring: number
+  /** 1 where the picture is dark and the ink has to be light. */
+  nightAt(x: number, y: number): number
 }
 
 const SVG = 'http://www.w3.org/2000/svg'
@@ -36,8 +38,9 @@ export function createWhisper(root: HTMLElement): WhisperLine {
 
   let shown = ''
   let wide = 0
+  let night = ''
   return {
-    draw(w, width, height, { figures: withFigures, ring }) {
+    draw(w, width, height, { figures: withFigures, ring, nightAt }) {
       line.style.opacity = w.alpha < 0.01 ? '0' : w.alpha.toFixed(3)
       if (w.alpha < 0.01) return
       const digits = withFigures ? w.figures : ''
@@ -53,6 +56,8 @@ export function createWhisper(root: HTMLElement): WhisperLine {
       const left = w.x + out + REST + wide + 24 > width || (ring > 0 && !below)
       const sx = left ? -1 : 1
       const sy = below ? 1 : -1
+      const ink = nightAt(w.x + (out + wide / 2) * sx, w.y + out * sy).toFixed(2)
+      if (ink !== night) line.style.setProperty('--night', (night = ink))
       const drawn = `M${start * sx} ${start * sy}L${out * sx} ${(out + 2) * sy}H${(out + REST + wide) * sx}`
       if (drawn !== shown) {
         path.setAttribute('d', (shown = drawn))

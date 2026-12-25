@@ -20,8 +20,15 @@ export const LIMITS = {
   bpm: [20, 300], beats: [0.25, 32], speed: [0, 4096], height: [0.6, 3.4], twist: [-3, 3],
   // Wide enough for a lump torn from the very top of the tallest wall.
   shift: [-36, 156],
-  burn: [0, 64], reach: [-40, 40],
+  burn: [0, 64],
 } as const
+/** The floor is round, and further out than this its lines have faded and the light of the wall blinds. */
+const FLOOR = 11.5
+export function onFloor(x: number, z: number): [number, number] {
+  const r = Math.hypot(x, z)
+  if (!Number.isFinite(r)) return [0, 0]
+  return r > FLOOR ? [(x / r) * FLOOR, (z / r) * FLOOR] : [x, z]
+}
 const within = (x: number, [lo, hi]: readonly [number, number], fallback: number): number =>
   Number.isFinite(x) ? clamp(x, lo, hi) : fallback
 const unit = (x: number, fallback = 0): number => within(x, [0, 1], fallback)
@@ -145,9 +152,10 @@ export function createWorkshop(initial: World = emptyWorld()): Workshop {
     const profile = defaultProfile(0.92 + 0.2 * rng())
     reshape(profile, 0.35 + 0.35 * rng(), 0.22 * belly, 0.16)
     reshape(profile, 0.95, 0.24 * lean, 0.1)
+    const [atX, atZ] = onFloor(x, z)
     return {
       id, name: nameFor(world.seed * 17 + id * 104729, new Set(world.vessels.map((v) => v.name))), body: clay,
-      x: within(x, LIMITS.reach, 0), z: within(z, LIMITS.reach, 0),
+      x: atX, z: atZ,
       height: within(height ?? 1.7 + 0.5 * rng(), LIMITS.height, 2), profile,
       twist: 0, lean: 0, beats: 4, speed: 1, offset: 0, shift: 0, wet: 0.3, heat: 0.1, burn: 0, kindled: false,
       field: new Float32Array(FIELD_SIZE),
@@ -313,10 +321,11 @@ export function createWorkshop(initial: World = emptyWorld()): Workshop {
     },
     move(id, x, z) {
       const vessel = find(id)
-      if (!vessel) return
+      if (!vessel || !Number.isFinite(x) || !Number.isFinite(z)) return
       step(() => {
-        const dx = within(x, LIMITS.reach, vessel.x) - vessel.x
-        const dz = within(z, LIMITS.reach, vessel.z) - vessel.z
+        const [atX, atZ] = onFloor(x, z)
+        const dx = atX - vessel.x
+        const dz = atZ - vessel.z
         adjust(id, (v) => {
           v.x += dx
           v.z += dz
@@ -488,7 +497,7 @@ export function fitPath(a: Vessel, b: Vessel, drawn?: readonly number[]): number
     const z = drawn[i + 1]!
     if (!Number.isFinite(x) || !Number.isFinite(z)) continue
     if (Math.hypot(x - a.x, z - a.z) <= ra || Math.hypot(x - b.x, z - b.z) <= rb) continue
-    points.push([clamp(x, ...LIMITS.reach), clamp(z, ...LIMITS.reach)])
+    points.push(onFloor(x, z))
   }
   const dx = b.x - a.x
   const dz = b.z - a.z
