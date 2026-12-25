@@ -1,4 +1,5 @@
 import { COMMON, HISTORY, HISTORY_RATE, LAMPS, WALLS, WAVE_SPEED, float } from './common.ts'
+import { SKIRT, TIP } from '../layout.ts'
 import { SKY } from './sky.ts'
 
 export const SCREEN_VERT = /* glsl */ `
@@ -23,11 +24,55 @@ float wellAt(int i, float r) {
   float bowl = 1. / (1. + sq(r / s));
   return V5[i].z * (.17 * bowl * sqrt(bowl) * (1. + .8 * h.x) + (.030 * h.y + .012 * h.z) * exp(-r * .22) * smoothstep(0., .8, r));
 }
+// A membrane pulled up by a fingertip: a round top, then a skirt that runs out into the floor.
+const float TIP = ${float(TIP)}, SKIRT = ${float(SKIRT)};
+float moundAt(float r) { return uMound.z * exp(-max(r - TIP * .8, 0.) / SKIRT); }
 float floorAt(vec2 p) {
   float y = 0.;
   for (int i = 0; i < COUNT; i++) y -= wellAt(i, length(p - V5[i].xy));
+  // only the skirt: the steep part is a mesh of its own (mound.ts)
+  if (uMound.z > 0.) y += .10 * (1. - exp(-moundAt(length(p - uMound.xy)) / .10));
   return y;
 }
+`
+
+/** The lines ruled into the floor. */
+export const LEVELS = /* glsl */ `
+// Distance to the wheels, melted together: its level lines run around every vessel and join between them.
+void contour(vec2 p, out float d, out vec2 g) {
+  const float K = 1.7;
+  float s = exp(-K * (length(p) + 2.5)) + 1e-30;
+  g = p / max(length(p), 1e-3) * s;
+  for (int i = 0; i < COUNT; i++) {
+    vec2 e = p - V5[i].xy;
+    float l = max(length(e), 1e-3);
+    float w = exp(-K * (l - V2[i].x)) * V5[i].z;
+    s += w;
+    g += w * e / l;
+  }
+  // Ground that is being scooped up gathers the lines around itself like the wheel it is going to have.
+  if (uMound.z > 0.) {
+    vec2 e = p - uMound.xy;
+    float l = max(length(e), 1e-3);
+    float w = exp(-K * (l - 1.25 * smoothstep(0., .7, uMound.z) + .9 * smoothstep(.5, 0., uMound.z)));
+    s += w;
+    g += w * e / l;
+  }
+  d = -log(s) / K;
+  g /= s;
+}
+
+// One family of cuts. x: how much of the pixel is cut, y: slope of its side.
+vec2 cuts(float d, float spacing, float width, float fw) {
+  float off = d - floor(d / spacing + .5) * spacing;
+  float w = sqrt(width * width + fw * fw * .3);
+  float c = exp(-off * off / (w * w)) * width / w;
+  float fade = 1. - smoothstep(.28, .75, fw / spacing);
+  return vec2(c, -off / w * c * 1.6) * fade;
+}
+
+// A slope narrower than the pixels must not steer a reflection, or the mirror image breaks up into scan lines.
+float steady(float fw, float width) { return 1. - smoothstep(.8, 2.4, fw / width); }
 `
 
 export const GROUND_FRAG = /* glsl */ `
@@ -36,6 +81,7 @@ ${WALLS}
 ${LAMPS}
 ${SKY}
 ${WELLS}
+${LEVELS}
 uniform sampler2D uMirrorImage;
 in vec2 vUv;
 out vec4 oColor;
@@ -45,7 +91,7 @@ float vesselSdf(int i, vec3 p) {
   float H = V0[i].z, y = p.y - V3[i].z;
   vec2 w = wallAt(i, y / H);
   float slope = w.y / H;
-  float dr = (length(p.xz - V0[i].xy) - w.x - .015) / sqrt(1. + slope * slope);
+  float dr = (length(p.xz - axisAt(i, clamp(y / H, 0., 1.))) - w.x - .015) / sqrt(1. + slope * slope);
   float dy = max(-y, y - H);
   return dy > 0. ? length(vec2(max(dr, 0.), dy)) : dr;
 }
@@ -54,12 +100,14 @@ float vesselSdf(int i, vec3 p) {
 float keyShadow(vec3 p) {
   float near = 1e3;
   for (int i = 0; i < COUNT; i++) near = min(near, length(p.xz - V0[i].xy) - V4[i].w);
+  if (uMound.z > .1) near = min(near, length(p.xz - uMound.xy));
   if (near > 4.) return 1.;
   float res = 1., t = .03;
   for (int k = 0; k < 20; k++) {
     vec3 q = p + KEY * t;
     float d = 1e3;
     for (int j = 0; j < COUNT; j++) d = min(d, vesselSdf(j, q) + (1. - V5[j].z) * 3.);
+    if (uMound.z > .1) d = min(d, q.y > uMound.z ? 9. : (length(q.xz - uMound.xy) - TIP - SKIRT * log(uMound.z / max(q.y, .02))) * .6 + .04);
     res = min(res, .5 + .5 * d / (t * .21 + .012));
     if (res < .01 || q.y > 3.6) break;
     t += clamp(d * .85, .045, .42);
@@ -82,31 +130,6 @@ float occlusion(vec3 p, vec3 n) {
   return open;
 }
 
-// Distance to the wheels, melted together: its level lines run around every vessel and join between them.
-void contour(vec2 p, out float d, out vec2 g) {
-  const float K = 1.7;
-  float s = exp(-K * (length(p) + 2.5)) + 1e-30;
-  g = p / max(length(p), 1e-3) * s;
-  for (int i = 0; i < COUNT; i++) {
-    vec2 e = p - V5[i].xy;
-    float l = max(length(e), 1e-3);
-    float w = exp(-K * (l - V2[i].x)) * V5[i].z;
-    s += w;
-    g += w * e / l;
-  }
-  d = -log(s) / K;
-  g /= s;
-}
-
-// One family of cuts. x: how much of the pixel is cut, y: slope of its side.
-vec2 cuts(float d, float spacing, float width, float fw) {
-  float off = d - floor(d / spacing + .5) * spacing;
-  float w = sqrt(width * width + fw * fw * .3);
-  float c = exp(-off * off / (w * w)) * width / w;
-  float fade = 1. - smoothstep(.28, .75, fw / spacing);
-  return vec2(c, -off / w * c * 1.6) * fade;
-}
-
 // Light of walls that glow by themselves.
 vec3 hearth(vec3 p, vec3 n) {
   vec3 sum = vec3(0);
@@ -120,9 +143,6 @@ vec3 hearth(vec3 p, vec3 n) {
   }
   return sum;
 }
-
-// A slope narrower than the pixels must not steer a reflection, or the mirror image breaks up into scan lines.
-float steady(float fw, float width) { return 1. - smoothstep(.8, 2.4, fw / width); }
 
 vec3 ground(vec3 ro, vec3 rd) {
   float t = -ro.y / rd.y;
@@ -207,6 +227,17 @@ vec3 ground(vec3 ro, vec3 rd) {
     float lobe = exp(-ht * ht / (.0045 * hn * hn) - hb * hb / (.10 * hn * hn));
     streak += c * lobe * (.30 * fan * fan + 2.2 * cut * (.3 + .7 * fan));
   }
+  for (int k = 0; k < EMBERS; k++) {
+    vec3 l = E0[k].xyz - P;
+    float q = dot(l, l);
+    if (q > 9.) continue;
+    l /= sqrt(q);
+    vec3 c = EMBER_LIGHT * E0[k].w * (1. - q / 9.) / (q + .006);
+    lit += c * (max(dot(N, l), 0.) * .8 + .04);
+    vec3 h = normalize(l + V);
+    float ht = dot(h, Tn), hn = max(dot(h, N0), .05), hb = dot(h, B);
+    streak += c * exp(-ht * ht / (.0060 * hn * hn) - hb * hb / (.16 * hn * hn)) * (.20 * fan + 1.7 * cut);
+  }
   float albedo = mix(.74, .16, black);
   color += lit * (albedo * 1.35 + cut * mix(-.15, .55, black)) + streak * mix(.25, 1.25, black);
   color += hearth(P, N) * (albedo + cut * .5 * black);
@@ -216,7 +247,7 @@ vec3 ground(vec3 ro, vec3 rd) {
   // ---- the far sun rakes over the cuts: every line that faces it lights up along its curve
   if (uMood.w > .2) {
     float s0 = 1.;
-    for (int j = 0; j < COUNT; j++) s0 *= passing(j, P, P + SUN * 18.);
+    for (int j = 0; j < COUNT; j++) s0 *= sunned(j, P);
     vec3 h = normalize(SUN + V);
     float ht = dot(h, Tn), hn = max(dot(h, N0), .05), hb = dot(h, B);
     float lobe = exp(-ht * ht / (.012 * hn * hn) - hb * hb / (.22 * hn * hn));
@@ -234,6 +265,9 @@ vec3 ground(vec3 ro, vec3 rd) {
   float reach = exp2(blur) * 1.6 * uSize.w;
   for (int k = -2; k <= 2; k++) image += textureLod(uMirrorImage, at + vec2(0., float(k) * reach), blur).rgb * (3. - abs(float(k)));
   image /= 9.;
+  // Grey gas in a black mirror is only fog, and a vessel cut out of it lay on the floor like a slab. Far away the haze may stay.
+  float murk = luma(image);
+  image *= mix(1., murk / (murk + .12), black * smoothstep(.035, .11, nv));
   float F = mix(.03 + .10 * wet, .085 + .12 * wet, black) + mix(.35, .84, black) * pow(1. - nv, mix(5., 3.2, black));
   color = mix(color, image, clamp(F, 0., 1.) * mix(.55, 1., black));
 
@@ -268,8 +302,16 @@ vec3 ground(vec3 ro, vec3 rd) {
     vec3 e = vec3(.80, .835, .87) * mix(.35, 1., open) * .7 * day + vec3(.5) * shadow * day;
     vec3 ringColor = mix(vec3(.93, .95, .97), vec3(.55, .56, .58), black) * e + c * .8
       + vec3(.030, .034, .042) * black * (.3 + V1[i].z) * (1.2 - .7 * x);
+    float held = V8[i].y;
+    if (held > .003) {
+      // the ring can be taken by its outer part, so that is where it shows
+      float outer = held * smoothstep(.35, .98, x);
+      vec3 s = sheen(350. + 1000. * x * x + 160. * sin(TAU * u * 2. - TIME));
+      ringColor = ringColor * mix(vec3(1), .35 + 1.1 * s, outer) + s * outer * black * (.07 + .10 * V1[i].z);
+      disc = max(disc, smoothstep(1., .97, x) * .62 * outer);
+    }
     color = mix(color, ringColor * (.75 + .5 * grain), disc * alpha * mix(.85, .75, black));
-    vec3 ink = mix(vec3(.16, .175, .20) * (day + .02), vec3(.30, .34, .41) * (.25 + .9 * V1[i].z), smoothstep(.15, .7, uMood.x));
+    vec3 ink = mix(vec3(.16, .175, .20) * (day + .02), vec3(.30, .34, .41) * (.25 + .9 * V1[i].z + 1.6 * held), smoothstep(.15, .7, uMood.x));
     float hit = struck(i, a) * V1[i].z;
     color = mix(color, ink, clamp(edge * .9 + tick * .85, 0., 1.) * alpha);
     color += vec3(.75, .85, 1.) * wake * alpha * (.10 + .55 * hit) * smoothstep(.1, .8, uMood.x) * V1[i].z;

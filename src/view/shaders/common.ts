@@ -1,5 +1,6 @@
 import { COLS, COMB_ANGLE, MAX_VESSELS, PROFILE_N, ROWS } from '../../core/contract.ts'
 import { HOVER, RELIEF_CLAY, RELIEF_GOLD, RELIEF_PRESS, UNITS_PER_BEAT } from '../../core/geometry.ts'
+import { MAX_TOUCHES } from '../fingers.ts'
 import { CORE_V } from '../rays.ts'
 
 export const float = (x: number): string => (Number.isInteger(x) ? `${x}.0` : `${x}`)
@@ -20,7 +21,14 @@ export const WAVE_SPEED = 2.4
  * Everything the shaders share about one frame. Vessels are compacted into 0..count-1; V3.y says which texture
  * layer belongs to each, because layers must not move when another vessel is removed.
  */
-export const SCENE_FLOATS = 16 + 4 * 8 + MAX_VESSELS * 4 * 7
+const VESSEL_ROWS = 9
+export const HEAD_FLOATS = 16 + 4 * 9
+export const TOUCH_START = HEAD_FLOATS + MAX_VESSELS * 4 * VESSEL_ROWS
+export const MAX_EMBERS = 8
+export const EMBER_START = TOUCH_START + MAX_TOUCHES * 4 * 3
+export const SCENE_FLOATS = EMBER_START + MAX_EMBERS * 4
+/** Texels of the row that knows, for every height of a wall, where the nearest tooth of its comb is. */
+export const TEETH_W = 1024
 
 export const COMMON = /* glsl */ `
 precision highp float;
@@ -29,6 +37,7 @@ precision highp sampler2DArray;
 precision highp sampler3D;
 
 #define MAXV ${MAX_VESSELS}
+#define MAXT ${MAX_TOUCHES}
 const float TAU = 6.283185307179586;
 const float COLS = ${float(COLS)};
 const float ROWS = ${float(ROWS)};
@@ -49,21 +58,31 @@ const vec3 SUN = vec3(.4155, .2198, -.8826);
 layout(std140) uniform Scene {
   mat4 uViewProj;
   vec4 uEye;    // xyz, seconds
-  vec4 uRayX;   // camera right, scaled to the edge of the picture
-  vec4 uRayY;
+  vec4 uRayX;   // camera right, scaled to the edge of the picture; number of fingers
+  vec4 uRayY;   // camera up; number of fires on their way
   vec4 uRayZ;
   vec4 uMood;   // dusk, room light, blackness of the floor, how far space has opened
   vec4 uRoom;   // wetness of the ground, vessel count, exposure, beat
   vec4 uSize;   // width, height, 1/width, 1/height
   vec4 uMisc;   // angle of one pixel, history head, master level, mirrored
+  vec4 uMound;  // ground being scooped up: x, z, height (0: none), clay
   vec4 V0[MAXV]; // x, z, height, twist
   vec4 V1[MAXV]; // phase, rate, glow, heat
   vec4 V2[MAXV]; // wheel radius, beats, wet, level
   vec4 V3[MAXV]; // body clay, texture layer, foot y, core y
-  vec4 V4[MAXV]; // bend x, bend z, squash, largest radius
+  vec4 V4[MAXV]; // bend x, bend z at the rim, free, largest radius
   vec4 V5[MAXV]; // wheel x, wheel z, presence, comb distance
   vec4 V6[MAXV]; // low, mid, high, cooling
+  vec4 V7[MAXV]; // how near a hand is to the mouth, the rim, the body, the foot
+  vec4 V8[MAXV]; // to the comb, to the wheel; free
+  vec4 T0[MAXT]; // fingers: vessel, world angle, v, radius in world units
+  vec4 T1[MAXT]; // colour of their light, kind (fingers.ts GLEAM)
+  vec4 T2[MAXT]; // press, glow, seconds on the clay, free
+  vec4 E0[${MAX_EMBERS}]; // fires on their way: position, strength
 };
+#define FINGERS int(uRayX.w)
+#define EMBERS int(uRayY.w)
+const vec3 EMBER_LIGHT = vec3(1., .43, .13);
 #define COUNT int(uRoom.y)
 #define TIME uEye.w
 #define SUNLIGHT smoothstep(.22, .8, uMood.w)
@@ -96,6 +115,12 @@ vec3 unsquash(vec3 c) { return c / max(1. - max3(c), 1. / 1024.); }
 float scorch(float heat) { return pow(smoothstep(.42, 1.05, heat), 1.6) * 1.25; }
 vec3 ember(float t) { return vec3(1., .07 + .34 * t * t * t, .008 + .13 * t * t * t * t * t); }
 
+// White light through strained glass between two polarisers, by the lag of one wave behind the other in nanometres:
+// grey, straw, red, blue, green, then ever paler rounds of rose and green. Whatever a hand can hold or is holding shows it.
+vec3 strain(float nm) { vec3 s = sin(TAU * .5 * nm / vec3(630., 540., 455.)); return s * s; }
+// The same, paler: where it covers more than a fingertip the full colours would shout.
+vec3 sheen(float nm) { vec3 s = strain(nm); return mix(vec3(luma(s)), s, .62); }
+
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
 `
 
@@ -105,7 +130,24 @@ uniform sampler2D uProfile;
 vec2 wallAt(int i, float v) {
   return texture(uProfile, vec2((clamp(v, 0., 1.) * ${float(PROFILE_N - 1)} + .5) / ${float(PROFILE_N)}, (V3[i].y + .5) / float(MAXV))).xy;
 }
-vec3 corePos(int i) { return vec3(V0[i].x, V3[i].w, V0[i].y); }
+// A jelly stands still at its foot (stance.ts bendAt).
+vec2 axisAt(int i, float v) { return V0[i].xy + V4[i].xy * v * v; }
+// How far the fingers push the wall outwards here (inwards, mostly), with the slopes of that per turn and per height.
+// The clay they displace swells up around them.
+float pressed(int i, float angle, float v, float r, out vec2 slope) {
+  float h = 0.;
+  slope = vec2(0);
+  vec2 scale = vec2(TAU * r, V0[i].z);
+  for (int k = 0; k < FINGERS; k++) {
+    if (int(T0[k].x) != i) continue;
+    vec2 d = vec2(fract(angle - T0[k].y + .5) - .5, v - T0[k].z) * scale;
+    float R = T0[k].w * 1.25 + .025, q = dot(d, d) / (R * R), e = exp(-q), deep = T2[k].x * min(R * .62, .10);
+    h -= deep * (1. - .42 * q) * e;
+    slope += deep * (1.42 - .42 * q) * e * 2. * d / (R * R) * scale;
+  }
+  return h;
+}
+vec3 corePos(int i) { vec2 a = axisAt(i, CORE_V); return vec3(a.x, V3[i].w, a.y); }
 `
 
 /** Light of the cores after it has passed the walls. Needs WALLS. */
@@ -148,7 +190,7 @@ vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist) {
 // Share of light that gets past vessel j on its way from c to p. One test where the ray comes closest to the axis:
 // marching every light against every vessel would cost lights × vessels × steps per pixel.
 float passing(int j, vec3 p, vec3 c) {
-  vec2 a = p.xz - V0[j].xy, ab = c.xz - p.xz;
+  vec2 a = p.xz - axisAt(j, .5), ab = c.xz - p.xz;
   float t = clamp(-dot(a, ab) / max(dot(ab, ab), 1e-6), 0., 1.);
   float y = mix(p.y, c.y, t);
   float h = (y - V3[j].z) / V0[j].z;
@@ -156,6 +198,17 @@ float passing(int j, vec3 p, vec3 c) {
   float side = smoothstep(r - .03, r + .05, length(a + ab * t));
   float over = smoothstep(-.01, .05, max(h - 1., -h) * V0[j].z);
   return mix(1., max(side, over), V5[j].z);
+}
+// Share of the far sun that gets past vessel j. Not passing(): seen from the floor a vessel stands well in front of the sun,
+// and an edge that sharp lay on the level lines like a black board.
+float sunned(int j, vec3 p) {
+  vec2 a = p.xz - axisAt(j, .5), d = SUN.xz;
+  float t = max(-dot(a, d) / dot(d, d), 0.);
+  float y = p.y + SUN.y * t - V3[j].z, h = y / V0[j].z;
+  float soft = .03 + .11 * t;
+  float side = smoothstep(-soft, soft, length(a + d * t) - wallAt(j, h).x);
+  float over = smoothstep(-soft, soft, max(y - V0[j].z, -y));
+  return 1. - (1. - side) * (1. - over) * V5[j].z;
 }
 float shaded(int i, vec3 p) {
   float s = 1.;

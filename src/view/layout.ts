@@ -1,68 +1,39 @@
-import { COMB_ANGLE, PROFILE_N, type Vessel, type VesselRuntime } from '../core/contract.ts'
-import { HOVER, leanOffset, radiusAt, wheelRadius } from '../core/geometry.ts'
-import { TAU, type Vec3, clamp } from '../core/math.ts'
+import { COMB_ANGLE, PROFILE_N } from '../core/contract.ts'
+import { TAU, type Vec3, clamp, lerp } from '../core/math.ts'
+import { type Stance, axisOf, radiusOf } from '../hands/stance.ts'
 import { CORE_V } from './rays.ts'
 
-/** Where the parts of a vessel stand. Hands and overlays that point at them should ask here instead of measuring again. */
-export interface Standing {
-  x: number
-  z: number
-  /** Height of the foot above the undisturbed floor. */
-  foot: number
-  height: number
-  twist: number
-  phase: number
-  profile: Float32Array
+/** The star hangs on the axis, so a swaying vessel carries it along. */
+export function coreOf(s: Stance): Vec3 {
+  const [x, z] = axisOf(s, CORE_V)
+  return [x, s.y + CORE_V * s.height, z]
 }
 
-export interface Pose {
-  lift: number
-  bendX: number
-  bendZ: number
-  squash: number
+export function wallAtComb(s: Stance, v: number, relief: number): Vec3 {
+  const r = radiusOf(s, clamp(v, 0, 1)) + relief
+  const [x, z] = axisOf(s, v)
+  return [x + Math.sin(COMB_ANGLE * TAU) * r, s.y + v * s.height, z + Math.cos(COMB_ANGLE * TAU) * r]
 }
 
-export const REST: Pose = { lift: 0, bendX: 0, bendZ: 0, squash: 0 }
+/** The membrane that a fingertip pulls out of the floor. Shaders repeat it: ground.ts moundAt. */
+export const TIP = 0.05
+export const SKIRT = 0.19
+/** Its radius at a share of its height. */
+export const spireAt = (v: number): number => TIP * 0.8 + SKIRT * Math.log(1 / clamp(v, 0.03, 1))
 
-export const maxRadius = (profile: Float32Array): number => profile.reduce((a, b) => Math.max(a, b), 0)
+export const UNFOLDING = 1.1
+/** How far a new vessel has opened, seconds after it left the floor. Swings past the end a little, as clay does. */
+export const unfolded = (age: number): number =>
+  age <= 0 ? 0 : age >= UNFOLDING ? 1 : 1 - Math.exp(-age / 0.17) * Math.cos(age * 9.5)
 
-/** Distance of the comb's post from the axis of the wheel: just outside the ring, never inside the belly. */
-export const combDistance = (vessel: Vessel): number =>
-  Math.max(wheelRadius(vessel.beats) + 0.13, maxRadius(vessel.profile) + 0.2)
-
-export function combFoot(vessel: Vessel): [number, number] {
-  const d = combDistance(vessel)
-  return [vessel.x + Math.sin(COMB_ANGLE * TAU) * d, vessel.z + Math.cos(COMB_ANGLE * TAU) * d]
-}
-
-const swollen = new Map<number, Float32Array>()
-
-/** Wind on the belly swells it without touching the stored profile. */
-function windProfile(vessel: Vessel, girth: number): Float32Array {
-  if (Math.abs(girth) < 1e-3) return vessel.profile
-  let p = swollen.get(vessel.id)
-  if (!p) swollen.set(vessel.id, (p = new Float32Array(PROFILE_N)))
-  for (let i = 0; i < PROFILE_N; i++) p[i] = vessel.profile[i]! * Math.max(0.2, 1 + girth * Math.sin((i / (PROFILE_N - 1)) * Math.PI))
-  return p
-}
-
-export function standing(vessel: Vessel, run: VesselRuntime | undefined, pose: Pose = REST): Standing {
-  const phase = run?.phase ?? vessel.offset
-  const [ox, oz] = leanOffset(vessel.lean, phase)
-  return {
-    x: vessel.x + ox,
-    z: vessel.z + oz,
-    foot: HOVER + pose.lift,
-    height: vessel.height,
-    twist: vessel.twist + (run?.gust.twist ?? 0),
-    phase,
-    profile: windProfile(vessel, run?.gust.girth ?? 0),
+/**
+ * Radii as they stand, pressed flat or filled by the wind: the shaders never see the stored profile.
+ * open: 0 while it is still the spire it was pulled up as, 1 once it is a vessel.
+ */
+export function outlineOf(s: Stance, open = 1, out: Float32Array = new Float32Array(PROFILE_N)): Float32Array {
+  for (let i = 0; i < PROFILE_N; i++) {
+    const v = i / (PROFILE_N - 1)
+    out[i] = open === 1 ? radiusOf(s, v) : Math.max(0.02, lerp(spireAt(v), radiusOf(s, v), open))
   }
-}
-
-export const coreOf = (s: Standing): Vec3 => [s.x, s.foot + CORE_V * s.height, s.z]
-
-export function wallAtComb(s: Standing, v: number, relief: number): Vec3 {
-  const r = radiusAt(s.profile, clamp(v, 0, 1)) + relief
-  return [s.x + Math.sin(COMB_ANGLE * TAU) * r, s.foot + v * s.height, s.z + Math.cos(COMB_ANGLE * TAU) * r]
+  return out
 }
