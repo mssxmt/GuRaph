@@ -264,7 +264,7 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
         const aside = (f.x - calm.px) / lens.scale(depth)
         workshop.move(id, calm.x + lens.right[0] * aside, calm.z + lens.right[2] * aside)
         const lift = clamp(lens.rise(calm.py - f.y, depth), 0, 3.6)
-        bodies.carry(id, lift, 40)
+        bodies.raise(id, lift)
         bodies.pull(id, 0, 0)
         shown.words = wordsFor('throw')
         shown.figures = `${lift.toFixed(2)} m`
@@ -280,7 +280,9 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
       if (Math.abs(dx) + Math.abs(dz) > 1e-5) workshop.move(id, spot.x, spot.z)
       onto = spot.onto
       const under = onto === null ? undefined : workshop.vessel(onto)
-      bodies.carry(id, under ? under.height + 0.16 : origin ? 0.3 : 0.07)
+      // On top of the other one it would stick out of the picture, and the eye cannot follow: the ground under the finger
+      // would slip away. Half sunk into it, the two already look like the one they are about to become.
+      bodies.carry(id, under ? under.height * 0.5 : origin ? 0.3 : 0.07)
       // Jelly: the rim trails behind.
       if (dt > 0) bodies.pull(id, (-dx / dt) * 0.045, (-dz / dt) * 0.045)
       if (Math.hypot(vx, vy) < CALM) calm = { x: spot.x, z: spot.z, px: f.x, py: f.y }

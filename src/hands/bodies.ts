@@ -15,10 +15,14 @@ export interface Bodies {
   nudge(id: number, x: number, z: number, squash?: number): void
   /** Held at this height above its place; below zero it sinks into the floor. */
   carry(id: number, lift: number, rate?: number): void
+  /** Swung up into the air, about to be thrown. */
+  raise(id: number, lift: number): void
   /** Let go in mid-air with this upward speed. Reports the speed it lands with. */
   toss(id: number, up: number, landed: (speed: number) => void): void
   /** Comes down from this high above its place and docks, braked by the ring it is going to float on. */
   arrive(id: number, from: number): void
+  /** How high it will be this many seconds from now, on its way up or down from a throw. Null for everything else. */
+  flight(id: number, ahead: number): number | null
   /** In someone's hand or in the air. */
   aloft(id: number): boolean
   forget(id: number): void
@@ -45,6 +49,7 @@ interface Body {
   mode: 'standing' | 'carried' | 'falling' | 'docking'
   carryTo: number
   carryRate: number
+  thrown: boolean
   landed: ((speed: number) => void) | null
 }
 
@@ -63,7 +68,7 @@ export function createBodies(): Bodies {
     let b = bodies.get(id)
     if (!b) {
       b = {
-        bendX: spring(), bendZ: spring(), squash: spring(), lift: 0, rise: 0, mode: 'standing', carryTo: 0, carryRate: 18, landed: null,
+        bendX: spring(), bendZ: spring(), squash: spring(), lift: 0, rise: 0, mode: 'standing', carryTo: 0, carryRate: 18, thrown: false, landed: null,
       }
       bodies.set(id, b)
     }
@@ -103,12 +108,18 @@ export function createBodies(): Bodies {
       b.mode = 'carried'
       b.carryTo = lift
       b.carryRate = rate
+      b.thrown = false
       b.landed = null
+    },
+    raise(id, lift) {
+      this.carry(id, lift, 40)
+      of(id).thrown = true
     },
     toss(id, up, landed) {
       const b = of(id)
       b.mode = 'falling'
       b.rise = up
+      b.thrown = true
       b.landed = landed
     },
     arrive(id, from) {
@@ -116,6 +127,11 @@ export function createBodies(): Bodies {
       b.mode = 'docking'
       b.lift = from
       b.landed = null
+    },
+    flight(id, ahead) {
+      const b = bodies.get(id)
+      if (!b?.thrown) return null
+      return Math.max(0, b.lift + b.rise * ahead - (b.mode === 'falling' ? (GRAVITY * ahead * ahead) / 2 : 0))
     },
     aloft(id) {
       const b = bodies.get(id)
@@ -154,6 +170,7 @@ export function createBodies(): Bodies {
             if (b.lift >= 0 ? next <= 0 && b.rise < 0 : next >= 0) {
               const speed = Math.abs(b.rise)
               b.mode = 'standing'
+              b.thrown = false
               b.lift = b.rise = 0
               b.squash.v += clamp(speed * 0.55, 0, 6)
               const landed = b.landed

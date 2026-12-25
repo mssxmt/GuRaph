@@ -134,14 +134,22 @@ describe('手', () => {
     s.hold('hand')
     s.press(s.floor(0.4, 1))
     s.wait(0.1)
+    const eye = structuredClone(s.hands.rig.camera)
     s.by(5, -330, 0.13)
     s.lift()
     let top = 0
+    let highest = Infinity
     for (let i = 0; i < 120; i++) {
       s.wait(1 / 60)
-      top = Math.max(top, s.hands.bodies.poseOf(1).lift)
+      const { lift } = s.hands.bodies.poseOf(1)
+      top = Math.max(top, lift)
+      highest = Math.min(highest, s.see([0.4, lift + 2, 0.3]).y)
     }
     expect(top).toBeGreaterThan(1)
+    // The eye goes up with it: the lip never leaves the picture.
+    expect(highest).toBeGreaterThan(0)
+    s.wait(1.5)
+    expect(s.hands.rig.camera.target[1]).toBeCloseTo(eye.target[1], 2)
     expect(s.count('shatter')).toBe(1)
     expect(s.verbs.find((v) => v.name === 'shatter')!.args[1]).toBeGreaterThan(0.4)
     expect(s.workshop.vessel(1)!.x).toBeCloseTo(0.4, 1)
@@ -160,9 +168,14 @@ describe('手', () => {
     s.wait(0.2)
     const gap = Math.hypot(s.workshop.vessel(1)!.x - 1.7, s.workshop.vessel(1)!.z)
     expect(gap).toBeGreaterThan(2 * wheelRadius(4))
+    const eye = structuredClone(s.hands.rig.camera)
     s.slide(s.floor(1.6, 0.7), 0.4)
     s.wait(0.4)
-    expect(s.hands.bodies.poseOf(1).lift).toBeGreaterThan(1.5)
+    // Half sunk into the other one, both can be seen whole; the ground under the finger must not move.
+    const { lift } = s.hands.bodies.poseOf(1)
+    expect(lift).toBeGreaterThan(0.6)
+    expect(s.see([1.7, lift + 2, 0]).y).toBeGreaterThan(0)
+    expect(s.hands.rig.camera).toEqual(eye)
     s.lift()
     expect(s.verbs.at(-1)).toEqual({ name: 'merge', args: [2, 1] })
     expect(s.workshop.world.vessels.map((v) => v.id)).toEqual([2])

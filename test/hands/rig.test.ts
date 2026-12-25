@@ -108,6 +108,35 @@ describe('視点', () => {
     expect(Math.abs(rig.camera.yaw - held)).toBeLessThan(0.002)
   })
 
+  test('高く上がったものを追って目が上がり、手で動かしている間も、離れるときも、画面は飛ばない', () => {
+    const rig = createRig(H)
+    settle(rig, 0.2)
+    const rest = structuredClone(rig.camera)
+    const p: Vec3 = [0.3, 4.4, 0]
+    expect(lensOf(rig).spot(p).y).toBeLessThan(0)
+    let last = rig.camera.target[1]
+    let leap = 0
+    const pass = (seconds: number, each: (i: number) => void = () => {}): void => {
+      for (let i = 0; i < seconds * 60; i++) {
+        each(i)
+        rig.step(1 / 60)
+        leap = Math.max(leap, Math.abs(rig.camera.target[1] - last))
+        last = rig.camera.target[1]
+      }
+    }
+    rig.heed(p)
+    pass(1.5)
+    expect(lensOf(rig).spot(p).y).toBeGreaterThan(0.05 * H)
+    pass(0.3, () => rig.orbit(8, 0))
+    rig.release()
+    rig.glide({ distance: 7 })
+    pass(1.5)
+    rig.heed(null)
+    pass(2)
+    expect(leap).toBeLessThan(0.2)
+    expect(rig.camera.target[1]).toBeCloseTo(rest.target[1], 2)
+  })
+
   test('全体を見渡すと、すべての器が画面いっぱいに、試料の列にかからず収まる', () => {
     const crowd = [
       { x: -5, z: -3, radius: 1.2, girth: 0.8, height: 2 },

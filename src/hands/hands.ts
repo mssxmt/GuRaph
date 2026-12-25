@@ -1,6 +1,7 @@
 import {
   type Contact, type Element, type FrameState, type Mark, type Runtime, type SoundHost, type TileFace, type Vessel, type Workshop, CLAY_SPECS,
 } from '../core/contract.ts'
+import { HOVER } from '../core/geometry.ts'
 import { type Vec3, ease } from '../core/math.ts'
 import { type Bodies, createBodies } from './bodies.ts'
 import { type Bench, type Finger, type Grip, footprintOf } from './grip.ts'
@@ -10,7 +11,7 @@ import { type Deed, LEARNT, deedOf, hintAt } from './hints.ts'
 import { type Lens, createLens } from './lens.ts'
 import { figuresAt } from './measure.ts'
 import { type Hit, type Scene, pick } from './pick.ts'
-import { type Rig, createRig } from './rig.ts'
+import { LATE, type Rig, createRig } from './rig.ts'
 import { type Scans, createScans } from './scans.ts'
 import { type Stance, stanceOf } from './stance.ts'
 import { ELEMENTS, type Held, MARKS, type Tray, createTray } from './tray.ts'
@@ -394,6 +395,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
         guarded(t.work)
       }
       bodies.step(dt)
+      rig.heed(highestThrown())
       rig.step(dt)
       survey()
       scans.step(dt, workshop.world.vessels, (id, strength) => {
@@ -425,6 +427,16 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       }
       speak(dt, face)
     },
+  }
+
+  /** The lip of whatever flies highest, by the time the eye gets there. */
+  function highestThrown(): Vec3 | null {
+    let top: Vec3 | null = null
+    for (const { id, x, z, height: tall } of workshop.world.vessels) {
+      const lift = bodies.flight(id, LATE)
+      if (lift !== null && (!top || HOVER + lift + tall > top[1])) top = [x, HOVER + lift + tall, z]
+    }
+    return top
   }
 
   function speak(dt: number, face: TileFace | null): void {
