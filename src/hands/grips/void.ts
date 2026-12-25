@@ -62,8 +62,11 @@ export function scraping(bench: Bench, hit: VesselHit, finger: Finger): Grip {
   }
 }
 
+/** An edge is not much wider than this for a finger, in pixels. */
+const EDGE_PX = 5
+
 /** Emptiness drawn across the floor: every edge it crosses is gone. */
-export function severing(bench: Bench, first: number | null): Grip {
+export function severing(bench: Bench, first: number | null, finger: Finger): Grip {
   const { workshop } = bench
   let commit: (() => void) | null = null
   const shown: Partial<Shown> = { words: wordsFor('cut') }
@@ -73,12 +76,18 @@ export function severing(bench: Bench, first: number | null): Grip {
     bench.did('cut')
   }
   if (first !== null) cut(first)
+  let { x, y } = finger
   return {
     shown,
     vessel: null,
     step(f) {
-      const hit = pick(bench.lens, bench.scene, f.x, f.y)
-      if (hit.kind === 'link' && workshop.link(hit.id)) cut(hit.id)
+      // A quick stroke is wider than an edge from one frame to the next.
+      const n = Math.max(1, Math.ceil(Math.hypot(f.x - x, f.y - y) / EDGE_PX))
+      for (let i = 1; i <= n; i++) {
+        const hit = pick(bench.lens, bench.scene, x + ((f.x - x) * i) / n, y + ((f.y - y) * i) / n)
+        if (hit.kind === 'link' && workshop.link(hit.id)) cut(hit.id)
+      }
+      ;({ x, y } = f)
     },
     end: () => commit?.(),
     cancel: () => commit?.(),

@@ -826,6 +826,23 @@ describe('空', () => {
     expect(s.open()).toBe(0)
   })
 
+  test('一瞬で払っても、横切った縁は残らず切れる', () => {
+    const w = pair()
+    w.links = [
+      link({ id: 1, kind: 'fire', path: [-0.68, 0.2, 0, 1.2, 0.68, 0.2] }),
+      link({ id: 2, kind: 'fire', from: 2, to: 1, path: [0.68, 0.3, 0, 1.8, -0.68, 0.3] }),
+      link({ id: 3, kind: 'water' }),
+    ]
+    for (const frames of [1, 2, 3]) {
+      const s = createStage(structuredClone(w))
+      s.hold('void')
+      s.press(s.floor(0, 2.6))
+      s.slide({ x: s.floor(0, 0).x, y: 20 }, frames / 60)
+      s.lift()
+      expect(s.workshop.world.links, `${frames}`).toHaveLength(0)
+    }
+  })
+
   test('足を一秒押し続けると床に還り、途中で放せば戻ってくる', () => {
     const s = createStage()
     s.hold('void')
