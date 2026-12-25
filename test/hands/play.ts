@@ -557,6 +557,21 @@ scene('走査', 'two', async (p, check) => {
   await p.wait(0.6)
   await p.page.keyboard.up('p')
   check('P でも放てる', (await p.app((a) => a.hands.uses.scan ?? 0)) === 2)
+  await p.app((a) => {
+    for (let i = 0; i < 12; i++) a.workshop.lay(1, i % 3 ? 5 : 3, { u: i / 12, v: 0.25 + (i % 5) * 0.1 }, { u: i / 12 + 0.03, v: 0.25 + (i % 5) * 0.1 }, { amount: 0.9 })
+  })
+  await p.wait(3)
+  await p.go(await p.wall(1, 0.6))
+  await p.wait(0.2)
+  await p.key('p')
+  await p.wait(0.5)
+  await p.picture('31a-peeling')
+  await p.wait(1)
+  await p.picture('31b-rolled-out')
+  check('器の上で P を叩くと、波はその器の足元から出る', await p.app((a) => {
+    const v = a.workshop.vessel(1)!
+    return a.frame.scans.some((s) => Math.hypot(s.x - v.x, s.z - v.z) < 1e-6)
+  }))
 })
 
 scene('鍵盤', 'two', async (p, check) => {

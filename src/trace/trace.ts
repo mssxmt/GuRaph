@@ -1,13 +1,15 @@
 import {
-  CLAY_SPECS, COMB_ANGLE, type Contact, type FrameState, GOLD, type Link, SCAN_CLIMB, SCAN_SPEED, type Vessel,
+  COMB_ANGLE, type Contact, type FrameState, GOLD, type Link, SCAN_CLIMB, SCAN_SPEED, type Vessel,
   type VesselRuntime, type Workshop,
 } from '../core/contract.ts'
 import { HOVER, radiusAt, wallPoint } from '../core/geometry.ts'
-import { TAU, type Vec3, clamp, ease, frac, lerp, smoothstep } from '../core/math.ts'
+import { TAU, type Vec3, clamp, ease, frac, smoothstep } from '../core/math.ts'
 import { scaleSpec } from '../core/pitch.ts'
 import { type Place, type Rect, type Tag, arrange } from './labels.ts'
 import { Listener, type Reading, type Strike } from './listener.ts'
 import { type Spot, lens } from './project.ts'
+import { KANA, createQuill } from './quill.ts'
+import { createSheets } from './sheet.ts'
 import { beats, clock, decibels, hertz, noteName } from './units.ts'
 
 export interface Trace {
@@ -17,25 +19,14 @@ export interface Trace {
   draw(frame: FrameState, cssWidth: number, cssHeight: number, dpr: number, behind?: (x: number, y: number) => number): void
 }
 
-const MONO = '"SF Mono", ui-monospace, Menlo, Consolas, monospace'
-const KANA = '"Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif'
 /** Seconds a note stays in the sky after it has sounded. */
 const WAKE = 6.5
 const READING = 4.2
 const ROOTS = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B']
-const GOLD_LIGHT: readonly [number, number, number] = [1, 0.72, 0.3]
 /** Notes further apart than this many octaves belong to different figures even in one clay: a kick is not a hat. */
 const FIGURE = 1.5
 /** Levels below this are only the tail of a meter falling back; −80 dB would read as a sound. */
 const QUIET = 0.0005
-/** How dark a coloured line has to be to read as ink on the daylight ground. */
-const DAY_INK = 0.13
-
-/**
- * 1 light ink … 0 dark ink over a picture this bright. Both read equally well on 0.46; the change is quick because
- * anything in between would be grey on grey.
- */
-export const inkOver = (brightness: number): number => 1 - smoothstep(0.43, 0.49, brightness)
 
 interface Star extends Strike {
   born: number
@@ -65,64 +56,26 @@ interface Memory {
  * performance or from the clay; nothing here is there to look busy.
  */
 export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trace {
-  const pen = canvas.getContext('2d')!
+  const quill = createQuill(canvas)
+  const { pen, inkFor, ink, light, line, write, hush } = quill
   const ear = new Listener(workshop)
+  const sheets = createSheets(quill, ear, workshop)
   const memory = new Map<number, Memory>()
   let echoes: Echo[] = []
-  let brightness = (_x: number, _y: number): number => 0
-  /** 1 light ink on a dark ground … 0 dark ink on a bright one, for whatever is drawn next. */
-  let night = 0
   /** Where something is written already that the figures of the vessels have to leave room for. */
   let taken: Rect[] = []
-  const inkFor = (x: number, y: number): void => {
-    night = inkOver(brightness(x, y))
-  }
 
   const recall = (id: number): Memory => {
     let m = memory.get(id)
     if (!m) memory.set(id, (m = { stars: [], shown: 0, detail: 1, place: null, side: 1, drop: NaN, there: 0 }))
     return m
   }
-  const ink = (alpha: number): string => {
-    const c = [lerp(24, 214, night), lerp(34, 230, night), lerp(48, 255, night)].map(Math.round)
-    return `rgb(${c[0]} ${c[1]} ${c[2]} / ${clamp(alpha, 0, 1)})`
-  }
-  const light = (clay: number, alpha: number): string => {
-    const rgb = clay === GOLD ? GOLD_LIGHT : (CLAY_SPECS[clay]?.light ?? GOLD_LIGHT)
-    const deep = rgb.map((x) => x ** 2.2)
-    const day = Math.min(1, DAY_INK / (0.21 * deep[0]! + 0.72 * deep[1]! + 0.07 * deep[2]!))
-    const c = rgb.map((x, i) => Math.round(255 * lerp(day * deep[i]!, x, night) ** (1 / 2.2)))
-    return `rgb(${c[0]} ${c[1]} ${c[2]} / ${clamp(alpha * lerp(1.3, 1, night), 0, 1)})`
-  }
-  const line = (x0: number, y0: number, x1: number, y1: number): void => {
-    pen.beginPath()
-    pen.moveTo(x0, y0)
-    pen.lineTo(x1, y1)
-    pen.stroke()
-  }
-  const write = (text: string, x: number, y: number, size = 10, align: CanvasTextAlign = 'left', family = MONO): void => {
-    pen.font = `${family === KANA ? 400 : 500} ${size}px ${family}`
-    pen.textAlign = align
-    pen.fillText(text, x, y)
-  }
-
   /** Written where it belongs; the figures of the vessels have to keep clear of it. */
   const note = (text: string, x: number, y: number, size = 10, align: CanvasTextAlign = 'left'): void => {
     write(text, x, y, size, align)
     const w = pen.measureText(text).width
     const left = align === 'left' ? x : align === 'right' ? x - w : x - w / 2
     taken.push([left - 4, y - size - 2, left + w + 4, y + 4])
-  }
-
-  /** Makes room in the drawing itself, so figures stay legible without a panel behind them. */
-  const hush = (x: number, y: number, w: number, h: number): void => {
-    pen.save()
-    pen.globalCompositeOperation = 'destination-out'
-    const soft = pen.createLinearGradient(x, 0, x + w, 0)
-    for (const [at, alpha] of [[0, 0], [0.06, 0.88], [0.86, 0.88], [1, 0]] as const) soft.addColorStop(at, `rgb(0 0 0 / ${alpha})`)
-    pen.fillStyle = soft
-    pen.fillRect(x, y, w, h)
-    pen.restore()
   }
 
   const trace: Trace = {
@@ -139,7 +92,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       pen.lineWidth = 1
       pen.textBaseline = 'alphabetic'
       const byTheClock = 1 - smoothstep(0.25, 0.6, frame.dusk)
-      brightness = behind ?? (() => byTheClock)
+      quill.brightness = behind ?? (() => byTheClock)
 
       const spot = lens(frame.camera, width, height)
       for (const s of ear.follow(frame.runtime, workshop)) remember(s, frame)
@@ -152,6 +105,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
         for (const link of workshop.world.links) edge(link, frame, spot, arriving)
         ruler(frame, width)
       }
+      taken.push(...sheets.step(frame, (v) => bounds(v, frame, spot), width, height, trace.density >= 2))
       const labels: Label[] = []
       for (const vessel of workshop.world.vessels) {
         const now = frame.runtime.vessels.get(vessel.id)
@@ -165,6 +119,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       }
       settle(labels, width, height, frame.dt)
       for (const e of echoes) reading(e, frame, spot)
+      sheets.draw(frame, spot)
       for (const c of frame.contacts) finger(c, frame, spot, width)
     },
   }
@@ -527,13 +482,18 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
   }
 
   function listenForEchoes(frame: FrameState): void {
-    for (const scan of frame.scans)
-      for (const vessel of workshop.world.vessels) {
-        const reached = scan.radius - Math.hypot(vessel.x - scan.x, vessel.z - scan.z)
-        const fresh = reached >= 0 && reached < SCAN_SPEED * Math.max(0.05, frame.dt * 1.5)
-        if (fresh && !echoes.some((e) => e.vessel === vessel.id && frame.time - e.born < 0.3))
-          echoes.push({ vessel: vessel.id, born: frame.time - reached / SCAN_SPEED, reading: ear.survey(vessel.id, vessel.beats) })
+    for (const scan of frame.scans) {
+      const away = (v: Vessel): number => Math.hypot(v.x - scan.x, v.z - scan.z)
+      // A wave that starts under a vessel was meant for this one, and only this one reports; the others just hear it pass.
+      const meant = workshop.world.vessels.find((v) => away(v) < 0.3)
+      for (const vessel of meant ? [meant] : workshop.world.vessels) {
+        const reached = scan.radius - away(vessel)
+        const fresh = scan.radius > 0 && reached >= 0 && reached < SCAN_SPEED * Math.max(0.05, frame.dt * 1.5)
+        if (!fresh || echoes.some((e) => e.vessel === vessel.id && frame.time - e.born < 0.3)) continue
+        echoes.push({ vessel: vessel.id, born: frame.time - reached / SCAN_SPEED, reading: ear.survey(vessel.id, vessel.beats) })
+        if (meant) sheets.open(vessel.id, frame.time)
       }
+    }
     echoes = echoes.filter((e) => frame.time - e.born < READING && workshop.vessel(e.vessel))
   }
 

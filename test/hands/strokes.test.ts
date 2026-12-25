@@ -800,14 +800,29 @@ describe('走査', () => {
     expect(s.verbs).toHaveLength(0)
   })
 
-  test('鍵でも放てて、押した長さが強さになる', () => {
-    const s = createStage()
+  const scanning = (seconds: number, point?: (s: ReturnType<typeof createStage>) => { x: number; y: number }) => {
+    const s = createStage(pair())
     const key = (down: boolean) => s.hands.key({ code: 'KeyP', down, repeat: false, shift: false, command: false })
+    if (point) s.hands.point({ ...point(s), t: 0, pressure: 0.5, shift: false, alt: false })
+    s.wait(0.05)
     key(true)
-    s.wait(1.2)
+    s.wait(seconds)
     key(false)
-    s.wait(1)
-    expect(s.sound.calls.filter((c) => c.name === 'ping')).toHaveLength(1)
+    const wave = { ...s.hands.scans.waves[0]! }
+    s.wait(1.5)
+    return { wave, pings: s.sound.calls.filter((c) => c.name === 'ping') }
+  }
+
+  test('鍵でも放てて、押した長さが強さになる。軽く叩くだけでもよい', () => {
+    const [short, long] = [scanning(0.05), scanning(1.4)]
+    expect(short.pings).toHaveLength(2)
+    expect(long.pings).toHaveLength(2)
+    expect(long.wave.strength).toBeGreaterThan(2 * short.wave.strength)
+  })
+
+  test('器の上で放つと、壁のどこを指していても、波はその器の足元から出る', () => {
+    const { wave } = scanning(0.05, (s) => s.wall(2, 0, 0.9))
+    expect(wave).toMatchObject({ x: 1.7, z: 0 })
   })
 })
 

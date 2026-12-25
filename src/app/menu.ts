@@ -5,12 +5,14 @@ import { createRng } from '../core/rng.ts'
  * The title in the corner and the short table of contents behind it. This file only knows how to show lines and
  * run them; what the lines do is plugged in by whoever knows how (examples, baking, engraving).
  */
-export type Chapter = 'grow' | 'pieces' | 'open' | 'bake'
+export type Chapter = 'grow' | 'pieces' | 'open' | 'bake' | 'keys'
 
 export interface MenuLine {
   label: string
   /** A few words in small type behind it: a length, a format, or how things stand whenever the menu opens. */
   note?: string | (() => string)
+  /** The menu stays open: what it did shows on the line itself, or wants to be done several times. */
+  stays?: boolean
   /** May take a while; the line shows that it is busy, and what it returns when it is done. */
   run(progress: (note: string) => void): void | string | Promise<void | string>
 }
@@ -41,6 +43,7 @@ const CHAPTERS: readonly { id: Chapter; label: string }[] = [
   { id: 'pieces', label: '例の曲' },
   { id: 'open', label: '始める' },
   { id: 'bake', label: '書き出す' },
+  { id: 'keys', label: '鍵盤' },
 ]
 
 const SVG = 'http://www.w3.org/2000/svg'
@@ -106,6 +109,8 @@ export function createMenu(root: HTMLElement): Menu {
     title.setAttribute('aria-expanded', String(open))
     contents.inert = !open
     contents.querySelectorAll<HTMLElement>('h2, li').forEach((line, i) => line.style.setProperty('--i', String(i)))
+    // Chapters that find no room below go into further columns, which the box around them knows nothing about.
+    nav.style.setProperty('--wide', `${contents.scrollWidth}px`)
   }
   title.addEventListener('click', () => set(!isOpen))
   addEventListener('pointerdown', (event) => {
@@ -206,7 +211,7 @@ export function createMenu(root: HTMLElement): Menu {
           const result = await line.run((text) => (note.textContent = text))
           if (typeof result === 'string') menu.remark(result)
           // Something new stands in the room and wants to be looked at. Baking reports on its own line and stays.
-          if (chapter !== 'bake') set(false)
+          if (chapter !== 'bake' && !line.stays) set(false)
         } catch (error) {
           console.error(error)
           menu.remark(error instanceof Error ? error.message : 'うまくいきませんでした')

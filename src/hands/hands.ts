@@ -12,7 +12,7 @@ import { type Lens, createLens } from './lens.ts'
 import { figuresAt } from './measure.ts'
 import { type Hit, type Scene, pick } from './pick.ts'
 import { LATE, type Rig, createRig } from './rig.ts'
-import { type Scans, createScans } from './scans.ts'
+import { CHARGE, type Scans, chargeOf, createScans } from './scans.ts'
 import { type Stance, stanceOf } from './stance.ts'
 import { ELEMENTS, type Held, MARKS, type Tray, createTray } from './tray.ts'
 
@@ -315,7 +315,9 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
         if (down && !repeat) probing = 0
         if (!down && probing !== null) {
           probing = null
-          if (scans.send()) did('scan')
+          // Whoever only taps the key means it too; a finger on the floor has other things to do.
+          if (!scans.send()) scans.emit(...scanFrom(), chargeOf(CHARGE.least))
+          did('scan')
         }
         return true
       }
@@ -411,8 +413,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       hit = pointer && !grip && !face && !watching ? pick(lens, scene, pointer.x, pointer.y) : null
       if (probing !== null) {
         probing += dt
-        const at = (pointer && lens.floor(pointer.x, pointer.y)) ?? [rig.camera.target[0], rig.camera.target[2]]
-        scans.charge(at[0], at[1], probing)
+        scans.charge(...scanFrom(), probing)
       }
       tray.step(dt, { ...size, held, pointer, busy: grip !== null, hidden: watching })
 
@@ -427,6 +428,14 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       }
       speak(dt, face)
     },
+  }
+
+  /** A vessel is scanned from its own foot, wherever on it the finger is: the floor under that pixel may be far behind it. */
+  function scanFrom(): [number, number] {
+    const id = grip ? grip.vessel : hit && 'id' in hit && hit.kind !== 'link' ? hit.id : null
+    const vessel = id === null ? undefined : workshop.vessel(id)
+    if (vessel) return [vessel.x, vessel.z]
+    return (pointer && lens.floor(pointer.x, pointer.y)) ?? [rig.camera.target[0], rig.camera.target[2]]
   }
 
   /** The lip of whatever flies highest, by the time the eye gets there. */

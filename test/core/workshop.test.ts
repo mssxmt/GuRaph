@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { type Change, MAX_VESSELS, type World } from '../../src/core/contract.ts'
 import { fixtureWorld } from '../../src/core/fixture.ts'
-import { UNITS_PER_BEAT, angleOf, columnAt, lurch, wheelRadius } from '../../src/core/geometry.ts'
+import { UNITS_PER_BEAT, angleOf, columnAt, lurch, steady, wheelRadius } from '../../src/core/geometry.ts'
 import { NAME_COUNT } from '../../src/core/names.ts'
 import { packWorld, unpackWorld } from '../../src/core/pack.ts'
 import { nearestTooth, scaleSpec, teethOf } from '../../src/core/pitch.ts'
@@ -269,6 +269,7 @@ describe('tuning and geometry', () => {
   test('a lurching wheel never runs backwards and is on time once a turn', () => {
     for (let t = 0; t < 2; t += 0.001) expect(lurch(t + 0.001, 1)).toBeGreaterThan(lurch(t, 1))
     expect(lurch(3, 0.7)).toBeCloseTo(3, 9)
+    for (let t = 0; t < 2; t += 0.037) expect(steady(lurch(t, 0.9), 0.9)).toBeCloseTo(t, 6)
   })
 })
 

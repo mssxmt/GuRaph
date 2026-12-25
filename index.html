@@ -97,7 +97,8 @@
       .menu::before {
         content: "";
         position: absolute;
-        inset: -70px -120px -60px -110px;
+        inset: -70px auto -60px -110px;
+        width: calc(var(--wide, 216px) + 230px);
         z-index: -1;
         background: radial-gradient(closest-side, var(--haze) 20%, transparent);
         opacity: 0;
@@ -131,7 +132,15 @@
       }
       .menu .remark.on { opacity: 1; }
       .menu.open .remark { display: none; }
-      .menu .contents { margin-top: 20px; min-width: 190px; }
+      .menu .contents {
+        display: flex;
+        flex-flow: column wrap;
+        align-content: flex-start;
+        gap: 0 64px;
+        margin-top: 20px;
+        min-width: 190px;
+        max-height: calc(100vh - 118px);
+      }
       .menu section { margin-bottom: 22px; }
       .menu h2 {
         margin: 0 0 9px;
