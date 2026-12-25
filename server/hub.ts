@@ -108,6 +108,7 @@ export function attachHub(server: Pick<Server, 'on' | 'off'>, patience = PATIENC
   const upgrade = (request: IncomingMessage, stream: Duplex, head: Buffer): void => {
     // Other sockets on the same server, such as the development server's own, are none of our business.
     if (!isForHands(request)) return
+    stream.on('error', () => stream.destroy())
     const role = roleOf(request)
     if (!role) {
       stream.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
@@ -204,7 +205,9 @@ export async function startHub({ port = HUB_PORT, root = DIST } = {}): Promise<H
   })
   const hands = attachHub(server)
   server.on('upgrade', (request, stream) => {
-    if (!isForHands(request)) stream.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
+    if (isForHands(request)) return
+    stream.on('error', () => stream.destroy())
+    stream.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
   })
   await new Promise<void>((done, failed) => {
     server.once('error', failed)

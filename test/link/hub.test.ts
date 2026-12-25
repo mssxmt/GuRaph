@@ -103,6 +103,20 @@ describe('who may talk', () => {
     expect(await socketTo(port, {}, '/')).toBe(404)
     expect(await socketTo(port, {}, '//')).toBe(404)
   })
+  test('and whoever hangs up while being turned away takes nobody down with him', async () => {
+    const { port } = await hubAt()
+    for (const path of ['/hands', '/elsewhere'])
+      for (let i = 0; i < 30; i++)
+        await new Promise<void>((done) => {
+          const s = connect(port, '127.0.0.1', () => {
+            const head = [`GET ${path} HTTP/1.1`, `Host: 127.0.0.1:${port}`, 'Origin: http://evil.example', 'Connection: Upgrade', 'Upgrade: websocket', 'Sec-WebSocket-Version: 13', 'Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==']
+            s.write(`${head.join('\r\n')}\r\n\r\n`, () => done(void s.resetAndDestroy()))
+          })
+          s.on('error', () => {})
+        })
+    await new Promise((r) => setTimeout(r, 80))
+    expect((await ask(port, '/')).status).toBe(200)
+  })
 })
 
 describe('messages', () => {
