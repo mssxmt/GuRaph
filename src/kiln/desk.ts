@@ -17,7 +17,7 @@ export interface Desk {
   sheet(): Vessel | null
   /** Grows one that is only there for this. Null when there is no room. */
   raise(): Vessel | null
-  /** Something is being written on it. Returns true when that lit it: without a fire nothing would ever come back. */
+  /** Something is being written on it. Returns true when it did not burn: without a fire nothing would ever come back, so now it does. */
   write(pot: Vessel): boolean
   /** Something else about it is being changed. */
   bend(): void
@@ -48,10 +48,10 @@ export function openDesk(app: App, floor: Floor, name: string): Desk {
   let last: number | null = null
   let raised: { id: number; isUnused(): boolean } | null = null
   /** Idle: a vessel has been grown in it, and nothing else has happened. */
-  let step: { idle: boolean; written: boolean; quiet: number; since: number } | null = null
+  let step: { idle: boolean; quiet: number; since: number } | null = null
   const begin = (): NonNullable<typeof step> => {
     if (!step) workshop.begin()
-    return (step ??= { idle: false, written: false, quiet: 0, since: performance.now() })
+    return (step ??= { idle: false, quiet: 0, since: performance.now() })
   }
   const commit = (): void => {
     if (!step) return
@@ -86,11 +86,12 @@ export function openDesk(app: App, floor: Floor, name: string): Desk {
       return pot
     },
     write(pot) {
-      const now = begin()
-      const lights = !now.written && !app.frame.runtime.vessels.get(pot.id)?.burning
-      Object.assign(now, { idle: false, written: true, quiet: 0 })
+      Object.assign(begin(), { idle: false, quiet: 0 })
+      // Asked every time: it may burn out, be put out or be another one before there is a rest. Nobody plays in order not to be written down,
+      // so that comes before a hand that has just put it out. What was lit a moment ago is lit again for some frames, which does nothing.
+      const lights = !app.frame.runtime.vessels.get(pot.id)?.burning
       if (lights) {
-        workshop.kindle(pot.id, true)
+        if (!pot.kindled) workshop.kindle(pot.id, true)
         sound.ignite(pot.id, true)
       }
       return lights

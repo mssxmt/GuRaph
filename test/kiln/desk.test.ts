@@ -133,3 +133,43 @@ describe('a vessel that was grown to be sung into, when nobody sang', () => {
     }
   })
 })
+
+const amountOf = (pot: Vessel): number => pot.field.reduce((sum, x) => sum + x, 0)
+
+describe('while somebody plays without a rest', () => {
+  test('all of it is written, although the fire goes out in the middle', async () => {
+    const { workshop, raise, choose, play } = openStudio()
+    const pot = raise('甲')
+    await choose('鍵盤で刻む')
+    await play(57, 60)
+    const before = amountOf(pot)
+    // It was only to burn for a few turns, or a hand has put it out.
+    workshop.kindle(pot.id, false)
+    await play(64, 67)
+    expect(pot.kindled).toBe(true)
+    expect(amountOf(pot)).toBeGreaterThan(1.8 * before)
+  })
+
+  test('and goes on to a vessel that does not burn, that is written as well', async () => {
+    const { at, raise, choose, pass, play } = openStudio()
+    const [a, b] = [raise('甲'), raise('乙', 4)]
+    await choose('鍵盤で刻む')
+    for (const { id } of [a, b]) {
+      at.touching = id
+      await pass(0.05)
+      await play(57, 60)
+    }
+    expect(b.kindled).toBe(true)
+    expect(amountOf(b)).toBeCloseTo(amountOf(a), 0)
+  })
+})
+
+test('a voice that goes on lights the vessel again when its fire has gone out', async () => {
+  const { workshop, raise, press, sing } = openStudio()
+  const pot = raise('甲')
+  await press('KeyU')
+  await sing(0.5)
+  workshop.kindle(pot.id, false)
+  await sing(0.5)
+  expect(pot.kindled).toBe(true)
+})
