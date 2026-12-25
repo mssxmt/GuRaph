@@ -17,6 +17,8 @@ export interface Tray {
   faceAt(x: number, y: number): TileFace | null
   /** Stay up for a while. */
   wake(): void
+  /** Sink until somebody comes near. */
+  rest(): void
   step(dt: number, now: TrayInput): void
 }
 
@@ -109,6 +111,9 @@ export function createTray(): Tray {
     },
     wake() {
       idle = 0
+    },
+    rest() {
+      idle = IDLE_SECONDS
     },
     step(dt, { width, height, held, pointer, busy, hidden }) {
       const zone = held.element === 'earth' && up > 0.5 ? 232 : 128

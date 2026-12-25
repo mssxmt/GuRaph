@@ -1,0 +1,309 @@
+import type { Camera, Contact, Engraving, FrameState, SoundHost, View, Workshop, World } from '../core/contract.ts'
+import { clamp, smoothstep } from '../core/math.ts'
+import { packWorld, unpackWorld } from '../core/pack.ts'
+import { createWorkshop, emptyWorld } from '../core/workshop.ts'
+import { type Hands, type Uses, createHands } from '../hands/hands.ts'
+import type { Deed } from '../hands/hints.ts'
+import type { Hit } from '../hands/pick.ts'
+import { cursorFor } from './cursor.ts'
+import { createDusk, duskWanted } from './dusk.ts'
+import { chooseFile, saveFile } from './files.ts'
+import { createGovernor } from './governor.ts'
+import { beckon, createGuide } from './guide.ts'
+import { listen } from './input.ts'
+import { type Menu, createMenu } from './menu.ts'
+import { openNotes } from './notes.ts'
+import { openingWorld } from './opening.ts'
+import { type Shelf, createKeeper, openShelf } from './shelf.ts'
+import { createWhisper } from './whisper.ts'
+
+/** Tracking marks and figures drawn over the picture. */
+export interface Trace {
+  /** 0 none, 1 what matters, 2 everything. */
+  density: number
+  draw(frame: FrameState, cssWidth: number, cssHeight: number, dpr: number): void
+}
+
+/** What the app is put together from. */
+export interface Parts {
+  stage: HTMLCanvasElement
+  trace: HTMLCanvasElement
+  /** Holds the few words on the screen. */
+  words: HTMLElement
+  createSoundHost(): SoundHost
+  createView(canvas: HTMLCanvasElement, workshop: Workshop): View
+  createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trace
+}
+
+/** Takes a file that was dropped into the room, or resolves to false to leave it to the next one. */
+export type Receiver = (file: File, at: Hit) => Promise<boolean>
+
+/** Everything the other pairs of hands, the kiln and the tests get to hold. */
+export interface App {
+  readonly workshop: Workshop
+  readonly sound: SoundHost
+  readonly view: View
+  readonly trace: Trace
+  readonly hands: Hands
+  readonly camera: Camera
+  readonly menu: Menu
+  readonly canvas: HTMLCanvasElement
+  /** The frame on the screen. */
+  readonly frame: Readonly<FrameState>
+  /** Fingers of others. Put one in to show it, change it while it moves, take it out when it leaves. */
+  readonly contacts: Contact[]
+  /** Words of others on the floor. */
+  readonly engravings: Engraving[]
+  readonly receivers: Receiver[]
+  /** The vessel in the player's hand; others leave it alone until it is let go. */
+  readonly touching: number | null
+  /** Runs before every frame, and a few times a second while the page is hidden. Returns how to stop it. */
+  onFrame(work: (dt: number, frame: FrameState) => void): () => void
+  /** Puts another piece on the floor. The one that was there is kept, and the menu can bring it back. */
+  open(world: World): Promise<void>
+}
+
+const PIECE = 'piece'
+const PREVIOUS = 'previous'
+const FILE = '.guraph'
+/** Shows that something has been put on the wall, whichever way. */
+const LAYING: readonly Deed[] = ['lay', 'chord', 'rope', 'chatter']
+/** Nothing is drawn while the page is hidden, but the AI may still be working and has to be heard. */
+const HIDDEN_MS = 100
+
+const isEmpty = (piece: string): boolean => piece.includes('"vessels":[]')
+
+async function firstWorld(shelf: Shelf, blank: boolean): Promise<World> {
+  const kept = await shelf.read(PIECE).catch(() => null)
+  const setAside = async (): Promise<void> => {
+    if (kept && !isEmpty(kept)) await shelf.write(PREVIOUS, kept).catch(() => {})
+  }
+  if (blank) {
+    await setAside()
+    return emptyWorld()
+  }
+  if (!kept) return openingWorld()
+  try {
+    return await unpackWorld(kept)
+  } catch (error) {
+    // Whatever could not be read must not be written over by the next save.
+    await setAside()
+    console.warn('前の作品を開けませんでした', error)
+    return openingWorld()
+  }
+}
+
+export async function createApp(parts: Parts): Promise<App> {
+  const { stage, words } = parts
+  const wishes = new URLSearchParams(location.search)
+  const shelf = openShelf()
+  const notes = openNotes()
+
+  const workshop = createWorkshop(await firstWorld(shelf, wishes.has('fresh')))
+  const sound = parts.createSoundHost()
+  sound.attach(workshop)
+  if (wishes.has('mute')) sound.setVolume(0)
+  const view = parts.createView(stage, workshop)
+  const trace = parts.createTrace(parts.trace, workshop)
+  trace.density = notes.read('density', 1)
+
+  let width = innerWidth
+  let height = innerHeight
+  let dpr = devicePixelRatio
+  const hands = createHands({
+    workshop, sound, width, height, uses: notes.read<Uses>('uses', {}), remember: (uses) => notes.write('uses', uses),
+  })
+  const menu = createMenu(words)
+  const whisper = createWhisper(words)
+  const guide = createGuide(notes.read('guided', false))
+  const dusk = createDusk()
+  const governor = createGovernor()
+  const keeper = createKeeper(workshop, async () => shelf.write(PIECE, await packWorld(workshop.world)))
+
+  const contacts: Contact[] = []
+  const engravings: Engraving[] = []
+  const receivers: Receiver[] = []
+  const work = new Set<(dt: number, frame: FrameState) => void>()
+  const frame: FrameState = {
+    time: 0, dt: 0, camera: hands.rig.camera, dusk: 0, runtime: sound.runtime(), contacts, hover: null, draft: null, mound: null,
+    poses: hands.bodies.poses, scans: hands.scans.waves, tiles: [], engravings,
+  }
+
+  const laidSoFar = (): number => LAYING.reduce((sum, deed) => sum + (hands.uses[deed] ?? 0), 0)
+  const laidBefore = laidSoFar()
+  let lit = false
+  let guided = guide.finished
+  let guiding = false
+  // The first thing to be seen is a vessel, not a set of tools.
+  if (!guided) hands.tray.rest()
+
+  function instruct(dt: number): void {
+    if (hands.guiding !== guiding) {
+      guiding = hands.guiding
+      if (guiding) guide.restart()
+      else guide.dismiss()
+    }
+    if (!lit && [...frame.runtime.vessels.values()].some((v) => v.burning)) {
+      lit = true
+      hands.tray.wake()
+    }
+    const { world } = workshop
+    const progress = { lit, laid: laidSoFar() > laidBefore, vessels: world.vessels.length, tied: world.links.some((l) => l.kind === 'fire') }
+    guide.step(dt, world, progress, hands.held.element, hands.rig.camera.yaw)
+    if (guide.finished !== guided) notes.write('guided', (guided = guide.finished))
+    if (guide.beckons) hands.tray.wake()
+  }
+
+  let last = performance.now() / 1000
+  /** One step of everything except the picture. Returns the seconds that have really passed. */
+  function advance(): number {
+    const now = performance.now() / 1000
+    const passed = now - last
+    last = now
+    const dt = clamp(passed, 0, 0.1)
+    const runtime = sound.runtime()
+    hands.step(dt, now, runtime, dusk.value)
+    const dimming = hands.working && hands.held.element === 'fire' && hands.touching === null
+    dusk.step(dt, duskWanted(workshop.world, runtime), dimming)
+    Object.assign(frame, { time: now, dt, dusk: dusk.value, runtime, hover: hands.hover, draft: hands.draft, mound: hands.mound })
+    instruct(dt)
+    frame.tiles = hands.tray.tiles
+    if (guide.beckons) beckon(frame.tiles, guide.beckons, now)
+    frame.contacts = hands.contact ? [hands.contact, ...contacts] : contacts
+    frame.engravings = guide.engravings.length ? [...guide.engravings, ...engravings] : engravings
+    for (const w of work) w(dt, frame)
+    keeper.step(dt, hands.working)
+    return passed
+  }
+
+  let cursor = ''
+  let night = ''
+  let title = ''
+  function paint(passed: number): void {
+    if (devicePixelRatio !== dpr) fit()
+    const quality = governor.step(passed)
+    if (view.quality !== quality) view.quality = quality
+    view.render(frame)
+    trace.draw(frame, width, height, dpr)
+    whisper.draw(hands.whisper, width, height, trace.density > 0)
+
+    const overTile = !hands.working && frame.tiles.some((t) => t.hover > 0.5 && t.alpha > 0.3 && within(t))
+    const wanted = hands.watching ? 'none' : overTile ? 'pointer' : cursorFor(hands.held, hands.working)
+    if (wanted !== cursor) stage.style.cursor = cursor = wanted
+    // Grey on grey cannot be read: the words change over quickly while the room passes through dusk.
+    const ink = smoothstep(0.3, 0.55, frame.dusk).toFixed(2)
+    if (ink !== night) words.style.setProperty('--night', (night = ink))
+    words.classList.toggle('watching', hands.watching)
+    if (workshop.world.title !== title) {
+      title = workshop.world.title
+      document.title = title ? `${title} — GuRaph` : 'GuRaph'
+    }
+  }
+  const within = (t: FrameState['tiles'][number]): boolean => {
+    const { x, y } = hands.whisper
+    return x >= t.x - 6 && x <= t.x + t.w + 6 && y >= t.y - 6 && y <= t.y + t.h + 6
+  }
+
+  function fit(): void {
+    width = innerWidth
+    height = innerHeight
+    dpr = devicePixelRatio
+    view.resize(width, height, dpr)
+    hands.resize(width, height)
+  }
+  addEventListener('resize', fit)
+  fit()
+
+  const app: App = {
+    workshop, sound, view, trace, hands, camera: hands.rig.camera, menu, canvas: stage, frame, contacts, engravings, receivers,
+    get touching() {
+      return hands.touching
+    },
+    onFrame(each) {
+      work.add(each)
+      return () => void work.delete(each)
+    },
+    async open(world) {
+      if (workshop.world.vessels.length > 0) {
+        await shelf.write(PREVIOUS, await packWorld(workshop.world)).then(offerPrevious, () => {})
+      }
+      hands.lose()
+      workshop.load(world)
+      hands.beholdAll()
+    },
+  }
+
+  let offered = false
+  function offerPrevious(): void {
+    if (offered) return
+    offered = true
+    menu.add('open', {
+      label: 'ひとつ前の作品',
+      async run() {
+        const text = await shelf.read(PREVIOUS)
+        if (text) await app.open(await unpackWorld(text))
+      },
+    })
+  }
+  const openFile = async (file: File): Promise<void> => app.open(await unpackWorld(await file.text()))
+
+  menu.add('open', { label: '白紙', run: () => app.open(emptyWorld()) })
+  menu.add('open', {
+    label: '読み込む',
+    note: FILE,
+    async run() {
+      const file = await chooseFile(FILE)
+      if (file) await openFile(file)
+    },
+  })
+  menu.add('bake', {
+    label: '作品のファイル',
+    note: FILE,
+    run: async () => saveFile(`${workshop.world.title || 'guraph'}${FILE}`, new Blob([await packWorld(workshop.world)], { type: 'application/json' })),
+  })
+  void shelf.read(PREVIOUS).then((text) => text && offerPrevious(), () => {})
+  receivers.push(async (file) => {
+    if (!file.name.endsWith(FILE)) return false
+    await openFile(file)
+    return true
+  })
+
+  addEventListener('dragover', (event) => event.preventDefault())
+  addEventListener('drop', async (event) => {
+    event.preventDefault()
+    const file = event.dataTransfer?.files[0]
+    if (!file) return
+    const at = hands.at(event.clientX, event.clientY)
+    try {
+      for (const receive of receivers) if (await receive(file, at)) return
+      menu.remark('このファイルはまだ器にできません')
+    } catch (error) {
+      console.warn(error)
+      menu.remark(error instanceof Error ? error.message : '読み込めませんでした')
+    }
+  })
+
+  listen(stage, hands, (code) => {
+    if (code !== 'KeyI') return false
+    trace.density = (trace.density + 1) % 3
+    notes.write('density', trace.density)
+    return true
+  })
+
+  let unseen = 0
+  document.addEventListener('visibilitychange', () => {
+    clearInterval(unseen)
+    if (!document.hidden) return
+    unseen = window.setInterval(advance, HIDDEN_MS)
+    void keeper.flush()
+  })
+  addEventListener('pagehide', () => void keeper.flush())
+
+  if (workshop.world.vessels.length > 1) hands.beholdAll()
+  const loop = (): void => {
+    requestAnimationFrame(loop)
+    paint(advance())
+  }
+  requestAnimationFrame(loop)
+  return app
+}

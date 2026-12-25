@@ -12,7 +12,7 @@ import { figuresAt } from './measure.ts'
 import { type Hit, type Scene, pick } from './pick.ts'
 import { type Rig, createRig } from './rig.ts'
 import { type Scans, createScans } from './scans.ts'
-import { stanceOf } from './stance.ts'
+import { type Stance, stanceOf } from './stance.ts'
 import { ELEMENTS, type Held, MARKS, type Tray, createTray } from './tray.ts'
 
 export type Uses = Partial<Record<Deed, number>>
@@ -55,6 +55,11 @@ export interface Hands {
   readonly scans: Scans
   readonly tray: Tray
   readonly uses: Uses
+  /** Between the world and the pixels, as of this frame. */
+  readonly lens: Lens
+  stance(id: number): Stance | null
+  /** What lies under a point of the screen. */
+  at(x: number, y: number): Hit
 
   press(finger: Finger, button?: Button): void
   point(finger: Finger): void
@@ -130,6 +135,8 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
     remember?.(uses)
   }
 
+  const standingOf = (id: number): Stance | null => scene.stances.find((s) => s.vessel.id === id) ?? null
+
   const bench: Bench = {
     workshop, sound, bodies, rig, scans, held,
     get lens() {
@@ -144,7 +151,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
     get dusk() {
       return dusk
     },
-    stance: (id) => scene.stances.find((s) => s.vessel.id === id) ?? null,
+    stance: standingOf,
     after: (seconds, work) => void timers.push({ left: seconds, work }),
     did,
   }
@@ -220,6 +227,11 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
 
   const hands: Hands = {
     held, rig, bodies, scans, tray, uses,
+    get lens() {
+      return lens
+    },
+    stance: standingOf,
+    at: (x, y) => pick(lens, scene, x, y),
     get contact() {
       return grip?.shown.contact ?? null
     },
