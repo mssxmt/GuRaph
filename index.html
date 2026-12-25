@@ -93,6 +93,17 @@
         transition: opacity 0.7s var(--settle);
       }
       .watching .menu { opacity: 0; }
+      /* The ink follows the picture behind the title; whatever is projected on the sky further down may be of the other kind. */
+      .menu::before {
+        content: "";
+        position: absolute;
+        inset: -70px -120px -60px -110px;
+        z-index: -1;
+        background: radial-gradient(closest-side, var(--haze) 20%, transparent);
+        opacity: 0;
+        transition: opacity 0.4s var(--settle);
+      }
+      .menu.open::before { opacity: 0.55; }
       .menu .title {
         padding: 6px 0;
         font: 400 13px/1 var(--mono);
@@ -134,7 +145,7 @@
         transform: translateX(-8px);
         transition: opacity 0.18s, transform 0.18s;
       }
-      .menu.open h2 { opacity: 0.62; }
+      .menu.open h2 { opacity: 0.76; }
       .menu.open li { opacity: 1; }
       .menu.open h2, .menu.open li {
         transform: none;

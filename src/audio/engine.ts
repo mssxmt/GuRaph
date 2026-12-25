@@ -503,7 +503,7 @@ export class Engine {
     let low = 0
     let high = 0
     let given = 0
-    let { lpL, lpH } = pot
+    let { lpL, lpH, deepL, deepR } = pot
     for (let i = 0; i < BLOCK; i++) {
       gl += sl
       gr += sr
@@ -516,7 +516,9 @@ export class Engine {
       const heardR = r * gr
       mixL[i]! += heardL
       mixR[i]! += heardR
-      given += heardL * heardL + heardR * heardR
+      deepL += (heardL - deepL) * 0.022
+      deepR += (heardR - deepR) * 0.022
+      given += (heardL - deepL) * (heardL - deepL) + (heardR - deepR) * (heardR - deepR)
       sendL[i]! += (l * 0.8 + r * 0.2) * gs
       sendR[i]! += (r * 0.8 + l * 0.2) * gs
       const m = (l + r) * 0.5
@@ -531,6 +533,8 @@ export class Engine {
     pot.send = toSend * girth
     pot.lpL = lpL
     pot.lpH = lpH
+    pot.deepL = deepL
+    pot.deepR = deepR
     pot.given += given
     const meter = (was: number, power: number, gain: number): number => {
       const now = Math.min(1, Math.sqrt(power / BLOCK) * gain)

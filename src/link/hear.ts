@@ -11,7 +11,7 @@ export interface Take {
   right: Float32Array
   rate: number
   events: EngineEvent[]
-  /** Energy each vessel put into the room, before the master. What was poured away counts for the one it was poured into. */
+  /** What each vessel put into the room as the ear weighs it, before the master. What was poured away counts for the one it was poured into. */
   given: Map<number, number>
 }
 
