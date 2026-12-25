@@ -6,6 +6,7 @@ import { TAU, type Vec3, clamp, cross, frac, lookAt, multiply, normalize, perspe
 import { FOOT_HZ, teethOf } from '../core/pitch.ts'
 import { type Stance, combPoint, combReach, stanceOf } from '../hands/stance.ts'
 import { Fingers, MAX_TOUCHES } from './fingers.ts'
+import { type End, createWeave } from './links.ts'
 import { WHOLE, packLayers, splitDirty, unionDirty } from './field.ts'
 import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced } from './gl.ts'
 import { coreOf, outlineOf, unfolded, wallAtComb } from './layout.ts'
@@ -15,7 +16,7 @@ import { CORE_V, LUT_N, elevationTable } from './rays.ts'
 import { GAS_FRAG, LAMP_FINE, LAMP_FRAG, LAMP_VERT, LAMP_WIDE } from './shaders/bake.ts'
 import { GLOW_FRAG, GLOW_VERT, LINE_FRAG, LINE_VERT, POST_FRAG, POST_VERT } from './shaders/comb.ts'
 import {
-  FAR, HEAD_FLOATS, HISTORY, HISTORY_RATE, LAMP_H, LAMP_LARGE, LAMP_W, NEAR, SCENE_FLOATS, TEETH_W, TOUCH_START,
+  EMBER_START, FAR, HEAD_FLOATS, HISTORY, HISTORY_RATE, LAMP_H, LAMP_LARGE, LAMP_W, NEAR, SCENE_FLOATS, TEETH_W, TOUCH_START,
 } from './shaders/common.ts'
 import { FILM_FRAG, FILM_VERT } from './shaders/film.ts'
 import { GROUND_FRAG, SCREEN_VERT } from './shaders/ground.ts'
@@ -201,6 +202,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     return { vao, count: indices.length, size: [around, up] }
   }
   const hill = sheetOf(MOUND_SHEET)
+  const weave = createWeave(gl, program, sheetOf, UNIT.work)
   const half = ([around, up]: readonly [number, number]): [number, number] => [around / 2, up / 2]
   const sheets = {
     full: { fine: sheetOf(LAMP_FINE), wide: sheetOf(LAMP_WIDE), spectrum: SPECTRUM },
@@ -541,7 +543,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
       const row = (k: number, v: Vec3, w: number): void => o.set([v[0], v[1] * flip, v[2], w], 16 + k * 4)
       row(0, eye, frame.time)
       row(1, x, touches.length)
-      row(2, y, 0)
+      row(2, y, weave.burning)
       row(3, forward, 0)
       const noon = 1 - clamp(dusk, 0, 1)
       o.set([dusk, noon ** 2.1, smoothstep(0.22, 0.95, dusk), clamp(dusk, 0, 1)], 32)
@@ -576,6 +578,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
       scene.set([...t.color, t.gleam], o + row)
       scene.set([t.press, t.glow, t.age, 0], o + 2 * row)
     })
+    scene.set(weave.embers, EMBER_START)
     mirrored.set(scene.subarray(HEAD_FLOATS), HEAD_FLOATS)
     gl.bindBuffer(gl.UNIFORM_BUFFER, sceneBuffer)
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, scene)
@@ -691,9 +694,6 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
         last = next
       }
     }
-    posts.upload(gl)
-    lines.upload(gl)
-    glows.upload(gl)
   }
 
   function drawVessels(actors: Actor[], eye: Vec3, plain: boolean): void {
@@ -718,6 +718,13 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     timer.poll()
     const actors = gather(frame)
     remember(actors, frame.dt)
+    const eye = eyeOf(frame.camera)
+    furnish(frame, actors, eye)
+    const ends = new Map<number, End>(actors.map(({ vessel, at, slot, run }) => [
+      vessel.id, { at, needles: slot.needles, level: run?.level ?? 0, rate: run?.rate ?? 0, presence: slot.presence },
+    ]))
+    weave.gather(frame, workshop.world.links, workshop.world.bpm, ends, lines, glows)
+    for (const batch of [posts, lines, glows]) batch.upload(gl)
     describe(frame, actors)
 
     timer.begin(view.measure ? 'frame' : '')
@@ -734,9 +741,6 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
         slot.lamp = 'done'
       }
     })
-    const eye = eyeOf(frame.camera)
-    furnish(frame, actors, eye)
-
     // mirror image of everything above the floor
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, mirrorBuffer)
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.mirror.framebuffer)
@@ -799,6 +803,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     fullscreen()
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    weave.draw()
     programs.line.use()
     gl.bindVertexArray(lineVao)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lines.count)

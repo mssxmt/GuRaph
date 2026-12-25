@@ -19,6 +19,8 @@
       ?tiles=earth,0,line  the tray with this in hand   ?over=2  pointer above the third tile
       ?touch=1,0.02,0.6,0.2,0.5,hand[,AI];…   fingers: vessel, world angle, v, radius, pressure, element, whose
       ?hover=1,rim          where a hand is about to touch   ?mound=1.6,2,1.2,2  scooped up: x, z, height, clay
+      ?embers=1,0.4;…  fires under way: link, share of the way (moves with play and warm)   ?streams=2,0.6;…  link, level
+      ?draft=fire,1,x,z,x,z,…  or  water|wind,1,x,y,z[,target]   an edge that still hangs from the finger
     -->
     <script type="module">
       import { COLS, COMB_ANGLE, LAYERS, ROWS } from '/src/core/contract.ts'
@@ -66,6 +68,7 @@
       }
 
       let beat = num('beat', 3.2)
+      const target = beat
       const seconds = (b) => (b * 60) / world.bpm
       function runtime(dt) {
         const vessels = new Map()
@@ -79,7 +82,9 @@
           })
         }
         const level = Math.max(0, ...[...vessels.values()].map((r) => r.level))
-        return { time: seconds(beat), beat, playing: lit > 0, vessels, embers: [], streams: new Map(), level }
+        const under = embers.map((e) => ({ link: e.link, t: e.t + (beat - target) / (world.links.find((l) => l.id === e.link)?.beats ?? 8) }))
+        const flow = streams.map(([link, s]) => [link, lit * s * (0.25 + 0.75 * (vessels.get(world.links.find((l) => l.id === link)?.from)?.level ?? 1))])
+        return { time: seconds(beat), beat, playing: lit > 0, vessels, embers: under.filter((e) => e.t >= 0 && e.t <= 1), streams: new Map(flow), level }
       }
 
       const tray = createTray()
@@ -101,18 +106,25 @@
       const [mx, mz, mh, mc] = (query.get('mound') ?? '').split(',').map(Number)
       const mound = query.has('mound') ? { x: mx, z: mz, height: mh, clay: mc } : null
 
+      const embers = list('embers').map(([link, t]) => ({ link: Number(link), t: Number(t) }))
+      const streams = list('streams').map(([link, level]) => [Number(link), Number(level)])
+      const [draftKind, draftFrom, ...way] = (query.get('draft') ?? '').split(',')
+      const p = way.map(Number)
+      const draft = !draftKind ? null : draftKind === 'fire'
+        ? { kind: 'fire', from: Number(draftFrom), to: [p.at(-2), 0, p.at(-1)], target: null, path: p }
+        : { kind: draftKind, from: Number(draftFrom), to: p.slice(0, 3), target: p[3] ?? null, path: [] }
+
       const look = (query.get('look') ?? '-0.15,0.86,0').split(',').map(Number)
       function draw(dt) {
         view.resize(innerWidth, innerHeight, devicePixelRatio)
         view.render({
           time: seconds(beat) + 20, dt, dusk, runtime: runtime(dt),
           camera: { target: look, yaw: num('yaw', 0.012), pitch: num('pitch', 0.034), distance: num('dist', 8.6), fov: num('fov', 0.094) },
-          contacts, hover, draft: null, mound, poses: new Map(), scans: [], tiles: trayAt(dt), engravings: [],
+          contacts, hover, draft, mound, poses: new Map(), scans: [], tiles: trayAt(dt), engravings: [],
         })
       }
 
       const step = 1 / 30
-      const target = beat
       const frames = Math.round(num('warm', 3) / step)
       beat -= (frames * step * world.bpm) / 60
       for (let i = 0; i <= frames; i++) {

@@ -464,6 +464,16 @@ void main() {
     color += e * F * pow(max(dot(N, half_), 0.), mix(260., 24., rough)) * 6. * step(0., nl);
   }
 
+  // fires that pass by on the floor
+  for (int k = 0; k < EMBERS; k++) {
+    vec3 l = E0[k].xyz - vP;
+    float q = dot(l, l);
+    if (q > 6.) continue;
+    l /= sqrt(q);
+    vec3 c = EMBER_LIGHT * E0[k].w * (1. - q / 6.) / (q + .02);
+    color += c * (max(dot(N, l), 0.) * mix(shell, vec3(.10), cover) * .8 + F * pow(max(dot(N, normalize(l + V)), 0.), mix(260., 24., rough)) * 5.);
+  }
+
   // incandescence, strongest where the wall is closest to the star
   float near = exp(-sq((v - CORE_V) * 2.6));
   float veins = texture(uGas, vec3(u * 2., v * .55, layer * .13 + TIME * .002)).g;

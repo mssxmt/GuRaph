@@ -24,7 +24,9 @@ export const WAVE_SPEED = 2.4
 const VESSEL_ROWS = 9
 export const HEAD_FLOATS = 16 + 4 * 9
 export const TOUCH_START = HEAD_FLOATS + MAX_VESSELS * 4 * VESSEL_ROWS
-export const SCENE_FLOATS = TOUCH_START + MAX_TOUCHES * 4 * 3
+export const MAX_EMBERS = 8
+export const EMBER_START = TOUCH_START + MAX_TOUCHES * 4 * 3
+export const SCENE_FLOATS = EMBER_START + MAX_EMBERS * 4
 /** Texels of the row that knows, for every height of a wall, where the nearest tooth of its comb is. */
 export const TEETH_W = 1024
 
@@ -57,7 +59,7 @@ layout(std140) uniform Scene {
   mat4 uViewProj;
   vec4 uEye;    // xyz, seconds
   vec4 uRayX;   // camera right, scaled to the edge of the picture; number of fingers
-  vec4 uRayY;
+  vec4 uRayY;   // camera up; number of fires on their way
   vec4 uRayZ;
   vec4 uMood;   // dusk, room light, blackness of the floor, how far space has opened
   vec4 uRoom;   // wetness of the ground, vessel count, exposure, beat
@@ -76,8 +78,11 @@ layout(std140) uniform Scene {
   vec4 T0[MAXT]; // fingers: vessel, world angle, v, radius in world units
   vec4 T1[MAXT]; // colour of their light, kind (fingers.ts GLEAM)
   vec4 T2[MAXT]; // press, glow, seconds on the clay, free
+  vec4 E0[${MAX_EMBERS}]; // fires on their way: position, strength
 };
 #define FINGERS int(uRayX.w)
+#define EMBERS int(uRayY.w)
+const vec3 EMBER_LIGHT = vec3(1., .43, .13);
 #define COUNT int(uRoom.y)
 #define TIME uEye.w
 #define SUNLIGHT smoothstep(.22, .8, uMood.w)

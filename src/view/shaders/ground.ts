@@ -227,6 +227,17 @@ vec3 ground(vec3 ro, vec3 rd) {
     float lobe = exp(-ht * ht / (.0045 * hn * hn) - hb * hb / (.10 * hn * hn));
     streak += c * lobe * (.30 * fan * fan + 2.2 * cut * (.3 + .7 * fan));
   }
+  for (int k = 0; k < EMBERS; k++) {
+    vec3 l = E0[k].xyz - P;
+    float q = dot(l, l);
+    if (q > 9.) continue;
+    l /= sqrt(q);
+    vec3 c = EMBER_LIGHT * E0[k].w * (1. - q / 9.) / (q + .006);
+    lit += c * (max(dot(N, l), 0.) * .8 + .04);
+    vec3 h = normalize(l + V);
+    float ht = dot(h, Tn), hn = max(dot(h, N0), .05), hb = dot(h, B);
+    streak += c * exp(-ht * ht / (.0060 * hn * hn) - hb * hb / (.16 * hn * hn)) * (.20 * fan + 1.7 * cut);
+  }
   float albedo = mix(.74, .16, black);
   color += lit * (albedo * 1.35 + cut * mix(-.15, .55, black)) + streak * mix(.25, 1.25, black);
   color += hearth(P, N) * (albedo + cut * .5 * black);
