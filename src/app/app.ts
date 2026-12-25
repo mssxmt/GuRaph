@@ -1,6 +1,6 @@
 import type { Camera, Contact, Engraving, FrameState, SoundHost, View, Workshop, World } from '../core/contract.ts'
 import { clamp } from '../core/math.ts'
-import { packWorld, unpackWorld } from '../core/pack.ts'
+import { Packed, packWorld, unpackWorld } from '../core/pack.ts'
 import { createWorkshop, emptyWorld } from '../core/workshop.ts'
 import { type Hands, type Uses, createHands } from '../hands/hands.ts'
 import type { Deed } from '../hands/hints.ts'
@@ -18,7 +18,7 @@ import { listen } from './input.ts'
 import { type Menu, createMenu } from './menu.ts'
 import { openNotes } from './notes.ts'
 import { openingWorld } from './opening.ts'
-import { type Shelf, createKeeper, openShelf } from './shelf.ts'
+import { type Attic, type Shelf, claimShelf, createKeeper, openAttic, openShelf } from './shelf.ts'
 import { createWhisper } from './whisper.ts'
 
 /** What the app is put together from. */
@@ -60,7 +60,7 @@ export interface App {
   onFrame(work: (dt: number, frame: FrameState) => void): () => void
   /** Runs when everything is on the screen, to draw something more over it. Returns how to stop it. */
   onPaint(work: () => void): () => void
-  /** Puts another piece on the floor. The one that was there is kept, and the menu can bring it back. */
+  /** Puts another piece on the floor. The one that was there is kept, and the menu can bring it back; if it cannot be kept, nothing happens. */
   open(world: World): Promise<void>
   /** Whether anybody has changed the piece since it was opened. Only such a piece is set aside for the next one. */
   worked: boolean
@@ -69,22 +69,16 @@ export interface App {
 }
 
 const PIECE = 'piece'
-const PREVIOUS = 'previous'
 const FILE = '.guraph'
 /** Shows that something has been put on the wall, whichever way. */
 const LAYING: readonly Deed[] = ['lay', 'chord', 'rope', 'chatter']
 /** Nothing is drawn while the page is hidden, but the AI may still be working and has to be heard. */
 const HIDDEN_MS = 100
 
-const isEmpty = (piece: string): boolean => piece.includes('"vessels":[]')
-
-async function firstWorld(shelf: Shelf, blank: boolean): Promise<World> {
+async function firstWorld(shelf: Shelf, attic: Attic, blank: boolean, worked: boolean): Promise<World> {
   const kept = await shelf.read(PIECE).catch(() => null)
-  const setAside = async (): Promise<void> => {
-    if (kept && !isEmpty(kept)) await shelf.write(PREVIOUS, kept).catch(() => {})
-  }
   if (blank) {
-    await setAside()
+    if (kept && worked) await attic.put(kept).catch(() => {})
     return emptyWorld()
   }
   if (!kept) return openingWorld()
@@ -92,11 +86,13 @@ async function firstWorld(shelf: Shelf, blank: boolean): Promise<World> {
     return await unpackWorld(kept)
   } catch (error) {
     // Whatever could not be read must not be written over by the next save.
-    await setAside()
+    await shelf.write(`unread.${Date.now()}`, kept).catch(() => {})
     console.warn('前の作品を開けませんでした', error)
     return openingWorld()
   }
 }
+
+const WHEN = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 const DENSITIES = ['触れた所だけ', '鳴っているもの', 'すべて'] as const
 
@@ -104,9 +100,11 @@ export async function createApp(parts: Parts): Promise<App> {
   const { stage, words } = parts
   const wishes = new URLSearchParams(location.search)
   const shelf = openShelf()
+  const attic = openAttic(shelf)
   const notes = openNotes()
 
-  const workshop = createWorkshop(await firstWorld(shelf, wishes.has('fresh')))
+  let worked = notes.read('worked', true)
+  const workshop = createWorkshop(await firstWorld(shelf, attic, wishes.has('fresh'), worked))
   const sound = parts.createSoundHost()
   sound.attach(workshop)
   if (wishes.has('mute')) sound.setVolume(0)
@@ -127,7 +125,35 @@ export async function createApp(parts: Parts): Promise<App> {
   const dusk = createDusk(workshop.world.dusk ?? AT_REST)
   const governor = createGovernor()
   let gauge = createGauge(stage, 1 - dusk.value)
-  const keeper = createKeeper(workshop, async () => shelf.write(PIECE, await packWorld(workshop.world)))
+
+  const packed = new Packed()
+  workshop.subscribe((change) => {
+    const wall = change.kind === 'field' && workshop.vessel(change.id)?.field
+    if (wall) packed.forget(wall, change.dirty.layers)
+  })
+  const pack = (): Promise<string> => packWorld(workshop.world, packed)
+  let homeless = false
+  const keeper = createKeeper(workshop, async () => {
+    await shelf.write(PIECE, await pack())
+    notes.write('worked', worked)
+    homeless = false
+  }, (error) => {
+    console.warn('自動保存できませんでした', error)
+    if (!homeless) menu.remark('自動で保存できません。目次の「作品のファイル」で書き出してください')
+    homeless = true
+  })
+  /** Whether this is the window that saves. */
+  let ours = false
+  claimShelf(async (late) => {
+    if (late) {
+      // The other window has been closed. What it left behind makes room for what is here, but it does not vanish.
+      const theirs = await shelf.read(PIECE).catch(() => null)
+      if (theirs && notes.read('worked', true)) await attic.put(theirs).then(showAttic, () => {})
+      keeper.distrust()
+      menu.remark('もう一つの窓が閉じたので、ここからはこの作品を保存します')
+    }
+    ours = true
+  }, () => menu.remark('別の窓でも開いています。その窓を閉じるまで、こちらの作品は保存されません'))
 
   const contacts: Contact[] = []
   const engravings: Engraving[] = []
@@ -184,7 +210,7 @@ export async function createApp(parts: Parts): Promise<App> {
     // Whoever only watches is not told what to do.
     frame.engravings = guide.engravings.length && !hands.watching ? [...guide.engravings, ...engravings] : engravings
     for (const w of work) w(dt, frame)
-    keeper.step(dt, hands.working)
+    if (ours) keeper.step(dt, hands.working)
     return passed
   }
 
@@ -252,9 +278,8 @@ export async function createApp(parts: Parts): Promise<App> {
   /** One after the other: first those that already sound, then those the fire has yet to reach. */
   const arrive = ({ vessels }: World): void =>
     [...vessels].sort((a, b) => Number(b.kindled) - Number(a.kindled)).forEach((v, i) => hands.bodies.arrive(v.id, 4 * 1.55 ** i))
-  let worked = notes.read('worked', true)
   workshop.subscribe(({ kind }) => {
-    if (kind !== 'reset') app.worked = true
+    if (kind !== 'reset') worked = true
   })
 
   const app: App = {
@@ -269,9 +294,17 @@ export async function createApp(parts: Parts): Promise<App> {
       return worked
     },
     set worked(now) {
-      if (now !== worked) notes.write('worked', (worked = now))
+      worked = now
     },
-    keep: async () => shelf.write(PREVIOUS, await packWorld(workshop.world)).then(offerPrevious, () => {}),
+    async keep() {
+      try {
+        await attic.put(await pack())
+      } catch (error) {
+        console.warn(error)
+        throw new Error('いまの作品を棚に残せないので、やめました。目次の「作品のファイル」で書き出すと、先へ進めます')
+      }
+      await showAttic().catch(() => {})
+    },
     onFrame(each) {
       work.add(each)
       return () => void work.delete(each)
@@ -280,30 +313,37 @@ export async function createApp(parts: Parts): Promise<App> {
       varnish.add(coat)
       return () => void varnish.delete(coat)
     },
-    async open(world) {
-      // Leafing through pieces nobody has touched must not push somebody's own work off the shelf.
-      if (worked && workshop.world.vessels.length > 0) await app.keep()
-      hands.lose()
-      app.worked = false
-      workshop.load(world)
-      if (!stillness.matches) arrive(workshop.world)
-      hands.beholdAll()
-    },
+    open: (world) => replace(world, false),
   }
 
-  let offered = false
-  function offerPrevious(): void {
-    if (offered) return
-    offered = true
-    menu.add('open', {
-      label: 'ひとつ前の作品',
-      async run() {
-        const text = await shelf.read(PREVIOUS)
-        if (text) await app.open(await unpackWorld(text))
-      },
-    })
+  /** `own` is somebody's work, wherever it comes from: a stray key may not replace it, and only what is safe makes room. */
+  async function replace(world: World, own: boolean): Promise<void> {
+    // Leafing through pieces nobody has touched must not push somebody's own work off the shelf.
+    if (worked && workshop.world.vessels.length > 0) await app.keep()
+    hands.lose()
+    worked = own
+    workshop.load(world)
+    if (!stillness.matches) arrive(workshop.world)
+    hands.beholdAll()
   }
-  const openFile = async (file: File): Promise<void> => app.open(await unpackWorld(await file.text()))
+
+  const openFile = async (file: File): Promise<void> => replace(await unpackWorld(await file.text()), true)
+
+  const shown: (() => void)[] = []
+  async function showAttic(): Promise<void> {
+    const pieces = await attic.list()
+    for (const take of shown.splice(0)) take()
+    for (const kept of pieces)
+      shown.push(menu.add('shelf', {
+        label: kept.title || '無題',
+        note: `器 ${kept.vessels} · ${WHEN.format(kept.at)}`,
+        async run() {
+          const piece = await attic.get(kept)
+          if (!piece) throw new Error('この作品は、もう棚にありません')
+          await replace(await unpackWorld(piece), true)
+        },
+      }))
+  }
 
   menu.add('open', { label: '白紙', run: () => app.open(emptyWorld()) })
   menu.add('open', {
@@ -317,9 +357,12 @@ export async function createApp(parts: Parts): Promise<App> {
   menu.add('bake', {
     label: '作品のファイル',
     note: FILE,
-    run: async () => saveFile(`${workshop.world.title || 'guraph'}${FILE}`, new Blob([await packWorld(workshop.world)], { type: 'application/json' })),
+    async run() {
+      saveFile(`${workshop.world.title || 'guraph'}${FILE}`, new Blob([await pack()], { type: 'application/json' }))
+      worked = false
+    },
   })
-  void shelf.read(PREVIOUS).then((text) => text && offerPrevious(), () => {})
+  void showAttic().catch(() => {})
   receivers.push(async (file) => {
     if (!file.name.endsWith(FILE)) return false
     await openFile(file)
@@ -369,9 +412,9 @@ export async function createApp(parts: Parts): Promise<App> {
     clearInterval(unseen)
     if (!document.hidden) return
     unseen = window.setInterval(advance, HIDDEN_MS)
-    void keeper.flush()
+    if (ours) void keeper.flush()
   })
-  addEventListener('pagehide', () => void keeper.flush())
+  addEventListener('pagehide', () => void (ours && keeper.flush()))
 
   if (workshop.world.vessels.length > 1) hands.beholdAll()
   const loop = (): void => {

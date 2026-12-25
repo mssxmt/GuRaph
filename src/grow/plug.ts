@@ -64,7 +64,7 @@ export function plugGrow(app: App): void {
     const over = app.frame.hover && workshop.vessel(app.frame.hover.vessel)
     if (over) sow(workshop, over, seed(), drift.mood)
     // One stray key must not sweep somebody's work off the floor.
-    else if (!app.worked || workshop.world.vessels.length === 0) void another()
+    else if (!app.worked || workshop.world.vessels.length === 0) another().catch((error: Error) => menu.remark(error.message))
     else menu.remark('器の上で G　その器だけ書き直す')
   })
 }
