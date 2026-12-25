@@ -28,7 +28,7 @@ export function flaming(bench: Bench, hit: VesselHit, finger: Finger): Grip {
   const { heat } = workshop.vessel(id)!
   const shown: Partial<Shown> = { over: { vessel: id, zone: hit.zone }, words: isBurning(bench, id) ? PUT_OUT : wordsFor('kindle') }
   let heating = false
-  return {
+  return orAcross(bench, id, hit.point[1], finger, commit, () => workshop.heat(id, heat), {
     shown,
     vessel: id,
     step(f) {
@@ -44,7 +44,7 @@ export function flaming(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       const led = Math.abs(dx) > Math.abs(dy) && at.over > 24
       if (!heating || led) {
         workshop.heat(id, heat)
-        return tracing(bench, id, hit.point[1], finger, commit)
+        return tracing(bench, id, hit.point[1], [finger], commit)
       }
       workshop.heat(id, clamp(heat - dy / 280, 0, 1))
       shown.words = wordsFor('heat')
@@ -54,6 +54,48 @@ export function flaming(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       if (heating) bench.did('heat')
       else if (motion.reach <= SLOP + 2 && motion.age(f.t) < 0.9) toggleFire(bench, id)
       commit()
+    },
+    cancel: commit,
+  })
+}
+
+/** Tells arriving at a vessel from passing over the ring around it. */
+const ARRIVED = 0.08
+
+/**
+ * Over another vessel a flame is on its way there, whatever it has been doing until then, and led on past that one it does so
+ * again. Deciding once and for all at the first movement was rejected: upwards is hotter, but it is also where the vessels
+ * farther back are, and only where the finger ends up shows which of the two was meant.
+ */
+function orAcross(bench: Bench, from: number, lifted: number, first: Finger, commit: () => void, undo: () => void, alone: Grip): Grip {
+  const walked = [first]
+  let way: Grip | null = null
+  let there = 0
+  const isOnAnother = (f: Finger): boolean => {
+    const hit = pick(bench.lens, bench.scene, f.x, f.y)
+    return 'id' in hit && hit.kind !== 'link' && hit.id !== from && bench.workshop.vessel(from) !== undefined
+  }
+  const setOut = (f: Finger): Grip => {
+    undo()
+    return tracing(bench, from, lifted, [...walked, f], commit)
+  }
+  return {
+    vessel: from,
+    get shown() {
+      return (way ?? alone).shown
+    },
+    step(f, dt) {
+      const last = walked.at(-1)!
+      if (Math.hypot(f.x - last.x, f.y - last.y) >= STRIDE_PX) walked.push(f)
+      if (way && targetUnder(bench, f, from)) return way.step(f, dt)
+      way = null
+      there = isOnAnother(f) ? there + dt : 0
+      if (there <= ARRIVED) return alone.step(f, dt)
+      way = setOut(f)
+    },
+    end(f) {
+      if (!way && isOnAnother(f)) way = setOut(f)
+      ;(way ?? alone).end(f)
     },
     cancel: commit,
   }
@@ -79,20 +121,13 @@ export function stoking(bench: Bench, hit: Extract<Hit, { kind: 'wheel' }>, fing
   const from = outwards(finger) ?? hit.radius
   const first = TURNS.reduce((best, t, i) => (t > 0 && Math.abs(t - burn) < Math.abs(TURNS[best]! - burn) ? i : best), 0)
   const rung = burn === 0 ? TURNS.length - 1 : first
-  return {
+  return orAcross(bench, id, 0, finger, commit, () => workshop.setBurn(id, burn), {
     shown,
     vessel: id,
     step(f) {
       const now = workshop.vessel(id)
       const at = outwards(f)
-      if (!now) return
-      const under = pick(bench.lens, bench.scene, f.x, f.y)
-      // Whoever arrives at another one was looking for the way there, not for a longer fire here.
-      if (under.kind === 'vessel' && under.id !== id) {
-        workshop.setBurn(id, burn)
-        return tracing(bench, id, 0, finger, commit)
-      }
-      if (at === null) return
+      if (!now || at === null) return
       const steps = Math.round((at - from) / PER_TURN)
       const turns = steps === 0 ? burn : TURNS[clamp(rung + steps, 0, TURNS.length - 1)]!
       if (turns !== now.burn) {
@@ -108,7 +143,7 @@ export function stoking(bench: Bench, hit: Extract<Hit, { kind: 'wheel' }>, fing
       commit()
     },
     cancel: commit,
-  }
+  })
 }
 
 /** Between two points of a trail that is being drawn. */
@@ -171,7 +206,7 @@ function shadow({ origin: [x, y, z], dir: [dx, dy, dz] }: Ray, most: number, a: 
 }
 
 /** Fire taken from so high up on a vessel and led to another one. The way it takes is the groove, and its length is the wait. */
-function tracing(bench: Bench, from: number, lifted: number, finger: Finger, commit: () => void): Grip {
+function tracing(bench: Bench, from: number, lifted: number, walked: readonly Finger[], commit: () => void): Grip {
   const { workshop } = bench
   const source = workshop.vessel(from)!
   const home = footprintOf(source).radius
@@ -182,14 +217,18 @@ function tracing(bench: Bench, from: number, lifted: number, finger: Finger, com
   let target: number | null = null
   let strayed = 0
   let drawn: number[] = []
-  const look = (f: Finger): void => {
+  const follow = (f: Finger): Ray => {
     // Asked for anew each time: the eye may still be on its way.
-    const { lens } = bench
-    const ray = lens.ray(f.x, f.y)
+    const ray = bench.lens.ray(f.x, f.y)
     if (!last || Math.hypot(f.x - last.x, f.y - last.y) >= STRIDE_PX) {
       rays.push(ray)
       last = f
     }
+    return ray
+  }
+  const look = (f: Finger): void => {
+    const { lens } = bench
+    const ray = follow(f)
     const tip = shadow(ray, lifted, start, start)
     const away = tip ? Math.hypot(tip[0] - source.x, tip[1] - source.z) : 0
     strayed = Math.max(strayed, away)
@@ -209,7 +248,8 @@ function tracing(bench: Bench, from: number, lifted: number, finger: Finger, com
     shown.words = target === from ? '火の道　自分に戻る' : '火の道'
     shown.figures = `${beatsAlong(target === null ? path.slice(2) : path)} 拍`
   }
-  look(finger)
+  walked.slice(0, -1).forEach(follow)
+  look(walked.at(-1)!)
   return {
     shown,
     vessel: from,

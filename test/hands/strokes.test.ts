@@ -705,6 +705,56 @@ describe('火', () => {
     expect(s.open()).toBe(0)
   })
 
+  /** One behind the other, seen a little from above: the way to the far one leads upwards. */
+  const behind = () => {
+    const s = createStage(world(jar(1, 0, 0.6), jar(2, 0.4, -2.4)))
+    s.hands.rig.glide({ ...s.hands.rig.camera, pitch: 0.11 }, 0.01)
+    s.wait(1)
+    s.hold('fire')
+    return s
+  }
+
+  test('奥に立つ器へ引き上げて放すと、灼けずに火の道になる', () => {
+    const s = behind()
+    const { heat } = s.workshop.vessel(1)!
+    s.press(s.wall(1, 0, 0.5))
+    s.slide(s.wall(2, 0, 0.8), 0.6)
+    s.wait(0.1)
+    expect(s.hands.draft).toMatchObject({ kind: 'fire', from: 1, target: 2 })
+    s.lift()
+    expect(s.workshop.world.links).toMatchObject([{ kind: 'fire', from: 1, to: 2 }])
+    expect(s.workshop.vessel(1)!.heat).toBeCloseTo(heat, 6)
+    expect(s.open()).toBe(0)
+  })
+
+  test('奥の器を通り過ぎて引き上げ続ければ、道は消えて灼ける', () => {
+    const s = behind()
+    const { heat } = s.workshop.vessel(1)!
+    s.press(s.wall(1, 0, 0.5))
+    s.slide(s.wall(2, 0, 0.5), 0.6)
+    s.wait(0.1)
+    expect(s.hands.draft).toMatchObject({ target: 2 })
+    s.by(0, -330, 0.4)
+    expect(s.hands.draft).toBeNull()
+    s.lift()
+    expect(s.workshop.world.links).toEqual([])
+    expect(s.workshop.vessel(1)!.heat).toBeGreaterThan(heat + 0.5)
+    expect(s.open()).toBe(0)
+  })
+
+  test('床の輪から隣の輪へ引いても火の道になり、燃える長さは変わらない', () => {
+    const w = world(jar(1, -2, 0), jar(2, 2, 0))
+    w.vessels[0]!.burn = 3
+    const s = createStage(w)
+    s.hold('fire')
+    s.press(s.floor(-2 + wheelRadius(4), 0))
+    s.slide(s.floor(2 - wheelRadius(4), 0), 0.4)
+    s.lift()
+    expect(s.workshop.world.links).toMatchObject([{ kind: 'fire', from: 1, to: 2 }])
+    expect(s.workshop.vessel(1)!.burn).toBe(3)
+    expect(s.open()).toBe(0)
+  })
+
   test('燃えている器から火の道を引くと、受け手は消えて、火が届くまで待つ', () => {
     const s = createStage(world(jar(1, -1.5, 0), jar(2, 1.5, 0)))
     s.hold('fire')
