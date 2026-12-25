@@ -14,8 +14,8 @@ export interface Scans {
   charge(x: number, z: number, seconds: number): void
   /** Lets the wave go if it was pressed for long enough. */
   send(): boolean
-  /** For hands that need no winding up, such as the AI's. */
-  emit(x: number, z: number, strength: number): void
+  /** For hands that need no winding up, such as the AI's. A mute wave is seen but answered by nobody. */
+  emit(x: number, z: number, strength: number, mute?: boolean): void
   drop(): void
   step(dt: number, things: readonly { id: number; x: number; z: number }[], reached: (id: number, strength: number) => void): void
 }
@@ -26,6 +26,7 @@ export const chargeOf = (seconds: number): number =>
 export function createScans(): Scans {
   const waves: Scan[] = []
   const sent = new Map<Scan, number>()
+  const mutes = new WeakSet<Scan>()
   let wound: Scan | null = null
   const remove = (wave: Scan): void => {
     waves.splice(waves.indexOf(wave), 1)
@@ -50,8 +51,9 @@ export function createScans(): Scans {
       wound = null
       return true
     },
-    emit(x, z, strength) {
+    emit(x, z, strength, mute = false) {
       const wave = { x, z, radius: 0, strength: clamp(strength, 0, 1) }
+      if (mute) mutes.add(wave)
       waves.push(wave)
       launch(wave)
     },
@@ -64,7 +66,7 @@ export function createScans(): Scans {
         const before = wave.radius
         wave.radius += SCAN_SPEED * dt
         wave.strength = initial * clamp(1 - wave.radius / ROOM, 0, 1) ** 0.6
-        for (const t of things) {
+        for (const t of mutes.has(wave) ? [] : things) {
           const d = Math.hypot(t.x - wave.x, t.z - wave.z)
           if (d >= before && d < wave.radius) reached(t.id, wave.strength)
         }
