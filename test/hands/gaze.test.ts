@@ -4,7 +4,7 @@ import { bareVessel, fixtureWorld } from '../../src/core/fixture.ts'
 import { eyeOf, wheelRadius } from '../../src/core/geometry.ts'
 import { type Vec3, TAU, cross, dot, normalize, sub } from '../../src/core/math.ts'
 import { HOME } from '../../src/hands/rig.ts'
-import { createGaze } from '../../src/kiln/gaze.ts'
+import { createGaze } from '../../src/hands/gaze.ts'
 
 /** Where a point lands in the picture, -1 … 1 from edge to edge. Null behind the camera. */
 function lands(c: Camera, aspect: number, p: Vec3): [number, number] | null {

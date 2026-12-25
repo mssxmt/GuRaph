@@ -983,6 +983,35 @@ describe('眺めるだけの視点', () => {
     s.lift()
     expect(s.verbs).toHaveLength(0)
   })
+
+  test('曲を撮り続け、触れば手に渡し、放っておけばまた撮り始める', () => {
+    const s = createStage()
+    s.hands.watch(true)
+    s.wait(0.5)
+    expect(s.hands.shot).not.toBeNull()
+    s.press({ x: 800, y: 500 })
+    s.by(60, 0, 0.3)
+    s.lift()
+    expect(s.hands.shot).toBeNull()
+    s.wait(5)
+    expect(s.hands.shot).toBeNull()
+    s.wait(2)
+    expect(s.hands.shot).not.toBeNull()
+    s.hands.watch(false)
+    s.wait(8)
+    expect(s.hands.shot).toBeNull()
+  })
+
+  test('動きを減らしたい人には、道具だけを消して、視点は止めておく', () => {
+    const s = createStage(undefined, { still: () => true })
+    s.hands.watch(true)
+    s.wait(2.5)
+    expect(s.hands.tray.tiles.every((t) => t.alpha < 0.01)).toBe(true)
+    const before = structuredClone(s.hands.rig.camera)
+    s.wait(20)
+    expect(s.hands.shot).toBeNull()
+    expect(s.hands.rig.camera).toEqual(before)
+  })
 })
 
 describe('次のコマを待たずに押しても', () => {

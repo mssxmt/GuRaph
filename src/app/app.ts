@@ -115,8 +115,9 @@ export async function createApp(parts: Parts): Promise<App> {
   let width = innerWidth
   let height = innerHeight
   let dpr = devicePixelRatio
+  const stillness = matchMedia('(prefers-reduced-motion: reduce)')
   const hands = createHands({
-    workshop, sound, width, height, uses: notes.read<Uses>('uses', {}), remember: (uses) => notes.write('uses', uses),
+    workshop, sound, width, height, uses: notes.read<Uses>('uses', {}), remember: (uses) => notes.write('uses', uses), still: () => stillness.matches,
   })
   const menu = createMenu(words)
   const whisper = createWhisper(words)
@@ -177,7 +178,8 @@ export async function createApp(parts: Parts): Promise<App> {
     frame.tiles = hands.tray.tiles
     if (guide.beckons) beckon(frame.tiles, guide.beckons, now)
     frame.contacts = hands.contact ? [hands.contact, ...contacts] : contacts
-    frame.engravings = guide.engravings.length ? [...guide.engravings, ...engravings] : engravings
+    // Whoever only watches is not told what to do.
+    frame.engravings = guide.engravings.length && !hands.watching ? [...guide.engravings, ...engravings] : engravings
     for (const w of work) w(dt, frame)
     keeper.step(dt, hands.working)
     return passed
@@ -229,7 +231,6 @@ export async function createApp(parts: Parts): Promise<App> {
   addEventListener('resize', fit)
   fit()
 
-  const stillness = matchMedia('(prefers-reduced-motion: reduce)')
   /** One after the other: first those that already sound, then those the fire has yet to reach. */
   const arrive = ({ vessels }: World): void =>
     [...vessels].sort((a, b) => Number(b.kindled) - Number(a.kindled)).forEach((v, i) => hands.bodies.arrive(v.id, 4 * 1.55 ** i))

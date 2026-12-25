@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'vitest'
+import type { Camera } from '../../src/core/contract.ts'
 import { bareVessel } from '../../src/core/fixture.ts'
 import { eyeOf, radiusAt } from '../../src/core/geometry.ts'
 import type { Vec3 } from '../../src/core/math.ts'
 import { createLens } from '../../src/hands/lens.ts'
 import { pick } from '../../src/hands/pick.ts'
-import { type Rig, createRig } from '../../src/hands/rig.ts'
+import { HOME, type Rig, createRig } from '../../src/hands/rig.ts'
 import { stanceOf } from '../../src/hands/stance.ts'
 
 const W = 1600
@@ -182,17 +183,48 @@ describe('視点', () => {
     expect(rig.camera.distance).toBeCloseTo(5, 6)
   })
 
-  test('眺めるだけの視点は、触らなくてもゆっくり巡り続ける', () => {
-    const rig = createRig(H)
-    rig.wander(true)
-    settle(rig, 5)
-    const a = rig.camera.yaw
-    settle(rig, 10)
-    expect(rig.camera.yaw - a).toBeGreaterThan(0.02)
-    rig.wander(false)
-    settle(rig, 1)
-    const b = rig.camera.yaw
-    settle(rig, 2)
-    expect(Math.abs(rig.camera.yaw - b)).toBeLessThan(1e-3)
+  describe('人に預ける', () => {
+    // Below the floor's edge of what a hand may reach, and through a long lens.
+    const theirs = (): Camera => ({ target: [1, 1.4, -2], yaw: 0.31, pitch: -0.03, distance: 9, fov: 0.03 })
+
+    test('預けた相手の言うとおりに映し、手の届かない低さや望遠でも曲げない', () => {
+      const rig = createRig(H)
+      rig.lead(theirs)
+      rig.step(1 / 60)
+      expect(rig.isLed).toBe(true)
+      expect(rig.camera).toEqual(theirs())
+    })
+
+    test('触るとその場から手に戻り、絵は跳ばない', () => {
+      const rig = createRig(H)
+      rig.lead(theirs)
+      settle(rig, 0.5)
+      rig.pan(0, 0)
+      expect(rig.isLed).toBe(false)
+      let before = eyeOf(rig.camera)
+      let fov = rig.camera.fov
+      for (let i = 0; i < 180; i++) {
+        rig.step(1 / 60)
+        const eye = eyeOf(rig.camera)
+        expect(Math.hypot(eye[0] - before[0], eye[1] - before[1], eye[2] - before[2])).toBeLessThan(0.16)
+        expect(Math.abs(rig.camera.fov - fov)).toBeLessThan(0.006)
+        before = eye
+        fov = rig.camera.fov
+      }
+      expect(rig.camera.fov).toBeCloseTo(HOME.fov, 4)
+      expect(eyeOf(rig.camera)[1]).toBeGreaterThan(0)
+    })
+
+    test('どこかへ送ると、預けた相手はそこで降りる', () => {
+      const rig = createRig(H)
+      let asked = 0
+      rig.lead(() => (asked++, theirs()))
+      settle(rig, 0.2)
+      rig.glide({ target: [2, 1, 0], distance: 5 })
+      const until = asked
+      settle(rig, 2)
+      expect(asked).toBe(until)
+      expect(rig.camera.target).toEqual([2, 1, 0])
+    })
   })
 })

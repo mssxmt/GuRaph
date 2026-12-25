@@ -3,11 +3,11 @@ import { createGauge } from '../app/gauge.ts'
 import { blendShots, stillRuntime } from '../audio/snapshot.ts'
 import type { Camera, FrameState, View, Workshop, World } from '../core/contract.ts'
 import { createWorkshop } from '../core/workshop.ts'
+import { createDirector } from '../hands/director.ts'
 import { type Trace, createTrace } from '../trace/trace.ts'
 import {
   type Pictures, type Sounds, audioData, bytesOf, choosePictures, chooseSounds, colorOf, copied, recordOf, skipOf,
 } from './codecs.ts'
-import { createGaze } from './gaze.ts'
 import { hire } from './hire.ts'
 import { FPS, type Length, RATE } from './length.ts'
 import { type Movie, Mp4Writer, type VideoTrack } from './mp4.ts'
@@ -48,6 +48,8 @@ const REHEARSAL = 24
 const KEY_EVERY = 2
 /** The clock of the drawing does not start at zero, so that nothing in it looks as if it had been born with the film. */
 const EPOCH = 100
+/** Seconds from the player's view to one that holds the whole room. */
+const OPENING = 14
 /** Short side of the page the measuring layer believes to be drawn on: its small letters stay legible on a phone. */
 const PAGE = 720
 
@@ -155,12 +157,14 @@ function openCamera(order: FilmOrder): FilmCamera {
   const pen = paper.getContext('2d', { alpha: false })!
   pen.imageSmoothingQuality = 'high'
 
-  const gaze = createGaze({ start: order.start, world, screen: order.screen, film: width / height, seconds: length.seconds })
+  const director = createDirector({
+    world, aspect: () => width / height, start: order.start, screen: order.screen, opening: Math.min(OPENING, Math.max(2, 0.45 * length.seconds)),
+  })
   const dusk = createDusk(world.dusk ?? AT_REST)
   const gauge = createGauge(stage, 1 - dusk.value)
   const runtime = stillRuntime()
   const frame: FrameState = {
-    time: EPOCH, dt: 1 / FPS, camera: gaze(0), dusk: dusk.value, runtime, contacts: [], hover: null, draft: null, mound: null,
+    time: EPOCH, dt: 1 / FPS, camera: { ...order.start }, dusk: dusk.value, runtime, contacts: [], hover: null, draft: null, mound: null,
     poses: new Map(), scans: [], tiles: [], engravings: [],
   }
   const draw = (): void => {
@@ -186,7 +190,7 @@ function openCamera(order: FilmOrder): FilmCamera {
     take(shot, k) {
       blendShots(shot, shot, 1, runtime)
       frame.time = EPOCH + runtime.time
-      frame.camera = gaze(runtime.time)
+      frame.camera = director.step(k === 0 ? 0 : 1 / FPS, runtime)
       // Whoever sees a film is looking on, and for them the night goes all the way.
       frame.dusk = dusk.step(1 / FPS, duskWanted(world, runtime, true), false)
       draw()

@@ -4,7 +4,7 @@ import { type Element, type Mark, type SoundHost, type Vessel, type Workshop, ty
 import { bareVessel } from '../../src/core/fixture.ts'
 import type { Vec3 } from '../../src/core/math.ts'
 import { createWorkshop, emptyWorld } from '../../src/core/workshop.ts'
-import { type Hands, createHands } from '../../src/hands/hands.ts'
+import { type Hands, type HandsOptions, createHands } from '../../src/hands/hands.ts'
 import { createLens } from '../../src/hands/lens.ts'
 import { type Stance, combPoint, mouthOf, stanceOf, wallOf } from '../../src/hands/stance.ts'
 
@@ -58,7 +58,7 @@ export function world(...vessels: Vessel[]): World {
 }
 export const jar = (id = 1, x = 0, z = 0): Vessel => ({ ...bareVessel(id, `器${id}`, x, z, 0), kindled: false })
 
-export function createStage(initial: World = world(jar())): Stage {
+export function createStage(initial: World = world(jar()), wishes: Pick<HandsOptions, 'still'> = {}): Stage {
   let now = 0
   let open = 0
   const verbs: Verb[] = []
@@ -79,7 +79,7 @@ export function createStage(initial: World = world(jar())): Stage {
   vi.spyOn(performance, 'now').mockImplementation(() => now * 1000)
   const sound = listenTo(createSoundHost())
   sound.attach(workshop)
-  const hands = createHands({ workshop, sound, width: W, height: H })
+  const hands = createHands({ workshop, sound, width: W, height: H, ...wishes })
   let at: Point = { x: 0, y: 0 }
   let keys = { shift: false, alt: false }
   const finger = () => ({ ...at, t: now, pressure: 0.5, ...keys })

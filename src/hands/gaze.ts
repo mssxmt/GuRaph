@@ -1,7 +1,7 @@
 import type { Camera, World } from '../core/contract.ts'
 import { eyeOf } from '../core/geometry.ts'
 import { TAU, type Vec3, clamp, cross, dot, lerp, normalize, scale, smoothstep, sub } from '../core/math.ts'
-import { combReach } from '../hands/stance.ts'
+import { combReach } from './stance.ts'
 
 export interface Shoot {
   /** What the player sees right now. */
@@ -121,7 +121,8 @@ function widen(camera: Camera, bodies: readonly Body[], screen: number, film: nu
   return { ...camera, distance: clamp(distanceFor(camera, seen, film), camera.distance, (camera.distance * screen) / film) }
 }
 
-function lands(c: Camera, aspect: number, p: Vec3): [number, number] | null {
+/** Where a point comes to lie in the picture, -1 … 1 from edge to edge. Null behind the camera. */
+export function lands(c: Camera, aspect: number, p: Vec3): [number, number] | null {
   const eye = eyeOf(c)
   const forward = normalize(sub(c.target, eye))
   const right = normalize(cross(forward, [0, 1, 0]))
@@ -132,17 +133,14 @@ function lands(c: Camera, aspect: number, p: Vec3): [number, number] | null {
   return [dot(d, right) / (h * aspect), dot(d, cross(right, forward)) / h]
 }
 
-/** The least distance from the same direction at which all of these are in the picture. */
-function distanceFor(camera: Camera, bodies: readonly Body[], aspect: number): number {
+/** The least distance from which all of these points are within that share of the picture. */
+export function fit(from: (distance: number) => Camera, points: readonly Vec3[], aspect: number, share: number): number {
   const fits = (distance: number): boolean => {
-    const c = { ...camera, distance }
-    for (const b of bodies)
-      for (const y of [-0.12, b.height + 0.1])
-        for (let k = 0; k < 12; k++) {
-          const at = lands(c, aspect, [b.x + Math.sin((k / 12) * TAU) * b.radius, y, b.z + Math.cos((k / 12) * TAU) * b.radius])
-          if (!at || Math.abs(at[0]) > FRAME || Math.abs(at[1]) > FRAME) return false
-        }
-    return true
+    const c = from(distance)
+    return points.every((p) => {
+      const at = lands(c, aspect, p)
+      return at !== null && Math.abs(at[0]) <= share && Math.abs(at[1]) <= share
+    })
   }
   let lo = 0.1
   let hi = 120
@@ -152,4 +150,13 @@ function distanceFor(camera: Camera, bodies: readonly Body[], aspect: number): n
     else lo = mid
   }
   return hi
+}
+
+export const circle = (x: number, y: number, z: number, radius: number, n = 12): Vec3[] =>
+  Array.from({ length: n }, (_, k) => [x + Math.sin((k / n) * TAU) * radius, y, z + Math.cos((k / n) * TAU) * radius])
+
+/** The least distance from the same direction at which all of these are in the picture. */
+function distanceFor(camera: Camera, bodies: readonly Body[], aspect: number): number {
+  const points = bodies.flatMap((b) => [-0.12, b.height + 0.1].flatMap((y) => circle(b.x, y, b.z, b.radius)))
+  return fit((distance) => ({ ...camera, distance }), points, aspect, FRAME)
 }
