@@ -30,7 +30,7 @@ export function connectHands(app: Page, overlay: HTMLCanvasElement | null = null
     },
     say(text, x, z) {
       const [px, pz] = quietPlace(app, x, z)
-      const line: Engraving = { text, x: px, z: pz, size: 0.16, align: 'center', alpha: 0 }
+      const line: Engraving = { text, x: px, z: pz, size: 0.16, align: 'center', alpha: 0, yaw: app.hands.rig.camera.yaw }
       app.engravings.push(line)
       spoken.push({ line, age: 0 })
       if (spoken.length > 3) spoken[0]!.age = Math.max(spoken[0]!.age, SPOKEN - 1)

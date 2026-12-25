@@ -91,8 +91,8 @@ export function touching(bench: Bench, id: number, finger: Finger): { stance: St
   return stance && { stance, at: trackWall(bench.lens, stance, finger.x, finger.y) }
 }
 
-export function contactOf(s: Stance, at: WallPoint, radius: number, element: Element, finger: Finger): Contact {
-  return { vessel: s.vessel.id, angle: at.angle, v: at.v, radius: radius * s.vessel.height, pressure: finger.pressure, element }
+export function contactOf(s: Stance, at: WallPoint, radius: number, element: Element, finger: Finger, clay?: ClayId): Contact {
+  return { vessel: s.vessel.id, angle: at.angle, v: at.v, radius: radius * s.vessel.height, pressure: finger.pressure, element, clay }
 }
 
 /** Remembers a band of one clay, so that a mark can be tried again and again within one stroke. */

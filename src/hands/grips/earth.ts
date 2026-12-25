@@ -98,7 +98,7 @@ export function laying(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       const before = pen
       pen = ease(pen, f.alt ? at.v : snapV(stance.vessel, workshop.world, at.v), 30, dt)
       if (Math.abs(pen - before) < 1e-5) pen = before
-      shown.contact = { ...contactOf(stance, at, brush(bench.lens, stance, at.depth, PEN_PX, 0.012), 'earth', f), v: pen }
+      shown.contact = { ...contactOf(stance, at, brush(bench.lens, stance, at.depth, PEN_PX, 0.012), 'earth', f, clay), v: pen }
       shown.words = wordsFor(layingDeed(mark))
 
       if (at.over > 10) {
@@ -200,7 +200,7 @@ export function rolling(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       const now = touching(bench, id, f)
       if (!now) return
       roll(clamp(first + Math.round((f.x - finger.x) / 24), 1, steps), f)
-      shown.contact = { ...contactOf(now.stance, now.at, brush(bench.lens, now.stance, now.at.depth, PEN_PX, 0.012), 'earth', f), v }
+      shown.contact = { ...contactOf(now.stance, now.at, brush(bench.lens, now.stance, now.at.depth, PEN_PX, 0.012), 'earth', f, clay), v }
     },
     end() {
       sound.release(id)
@@ -250,7 +250,7 @@ export function chattering(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       if (!now) return
       const { stance, at } = now
       motion.add(f.x, f.y, f.t)
-      shown.contact = contactOf(stance, at, brush(bench.lens, stance, at.depth, PEN_PX, 0.012), 'earth', f)
+      shown.contact = contactOf(stance, at, brush(bench.lens, stance, at.depth, PEN_PX, 0.012), 'earth', f, clay)
       sound.touch(id, clay, at.v, f.pressure)
       if (motion.reach <= SLOP) return
       const [vx, vy] = motion.velocity(f.t)

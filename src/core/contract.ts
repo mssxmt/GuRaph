@@ -407,6 +407,8 @@ export interface Contact {
   radius: number
   pressure: number
   element: Element
+  /** What the finger is leaving on the wall. */
+  clay?: ClayId
   /** Whose finger this is, when it is not the player's. */
   by?: string
 }
@@ -440,6 +442,8 @@ export interface Engraving {
   size: number
   align: 'left' | 'center' | 'right'
   alpha: number
+  /** From which side it reads upright, in turns like Camera.yaw. 0 when left out. */
+  yaw?: number
 }
 
 /** A pulse travelling outwards over the floor. Vessels answer when it reaches them. */

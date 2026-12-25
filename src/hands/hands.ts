@@ -368,7 +368,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
     },
     beholdAll() {
       rig.behold(
-        workshop.world.vessels.map((v) => ({ x: v.x, z: v.z, radius: footprintOf(v).radius, height: v.height })),
+        workshop.world.vessels.map((v) => ({ x: v.x, z: v.z, radius: footprintOf(v).radius, girth: Math.max(...v.profile), height: v.height })),
         size.width / size.height,
       )
     },
