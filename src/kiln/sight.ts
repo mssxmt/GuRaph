@@ -111,6 +111,9 @@ async function scan(app: App, source: Source, overlay: HTMLCanvasElement | null,
   sound.ignite(pot.id, true)
   hands.beholdAll()
 
+  /** By its number alone it could be another one: a vessel raised in its place, or one of the piece that has been opened since. */
+  const isThere = (): boolean => workshop.vessel(pot.id) === pot
+
   const since = performance.now()
   const helper = hire()
   const glass = new OffscreenCanvas(ROWS, ROWS)
@@ -150,7 +153,7 @@ async function scan(app: App, source: Source, overlay: HTMLCanvasElement | null,
   let written = NaN
   const finder = overlay && createFinder(app, overlay, video, mirrored, track.label)
   const leave = app.onFrame((_, { time, runtime }) => {
-    if (!workshop.vessel(pot.id)) return void end()
+    if (!isThere()) return void end()
     if (!looking && time - looked > EVERY && video.readyState >= 2) void look(time)
     const wheel = runtime.vessels.get(pot.id)
     if (!wheel) return
@@ -170,7 +173,6 @@ async function scan(app: App, source: Source, overlay: HTMLCanvasElement | null,
     if (wheel && !hands.watching) finder?.draw(pot, wheel.phase, sight, delay)
   })
   const unsubscribe = workshop.subscribe(({ kind }) => {
-    // Another piece lies on the floor, and its vessels have the same numbers. Nothing of this may reach them.
     if (kind === 'reset') end()
   })
   const end = (): string => {
@@ -181,7 +183,7 @@ async function scan(app: App, source: Source, overlay: HTMLCanvasElement | null,
     close()
     over()
     if (wrote) return '見えたものを刻みました'
-    if (workshop.vessel(pot.id)) workshop.sink(pot.id)
+    if (isThere()) workshop.sink(pot.id)
     return '線が見つかりませんでした'
   }
   track.addEventListener('ended', () => app.menu.remark(end()))
