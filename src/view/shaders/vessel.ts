@@ -723,6 +723,18 @@ void main() {
   shining = mix(shining, vec3(1., .42, .095) * (lg * (.035 + .22 * leaf) * (1. + 1.6 * hot) + (1. - glow) * night * (.03 + .10 * leaf)), s.gold);
   keep *= (1. - cover) * (1. - s.gold) * (1. - clamp(max3(F), 0., 1.));
 
+  // Water on the wall is a skin that never stops running down. It darkens the clay and mirrors whatever is around. Drops
+  // would say more plainly that it is wet, but drops of glass are notes here.
+  float wet = uPlain == 0 ? smoothstep(.12, 1., V2[i].z) * (1. - hot) : 0.;
+  if (wet > .003) {
+    vec4 run = texture(uGas, m * vec3(1.5, .30, 1.5) + vec3(0., TIME * .016, 0.)), fine = texture(uGas, m * vec3(5.2, .8, 5.2) + vec3(0., TIME * .045, 0.));
+    vec3 tilt = (run.gbr - .5) * .22 + (fine.gbr - .5) * .07;
+    N = normalize(N + (tilt - Nw * dot(tilt, Nw)) * wet);
+    rough = mix(rough, .03, .85 * wet);
+    color *= 1. - .30 * wet;
+    shining *= 1. - .30 * wet * day;
+    F += (1. - F) * (.016 + .30 * f5) * wet;
+  }
   rough = max(rough, calm(N));
 
   vec3 R = reflect(-V, N);
@@ -763,6 +775,7 @@ void main() {
 
   color += fire.light * (1. - cover);
   keep *= 1. - min(max3(fire.light) * 1.5, 1.);
+
 
   // ---- what a hand can do here
   if (uPlain == 0) {
