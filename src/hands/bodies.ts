@@ -17,6 +17,8 @@ export interface Bodies {
   carry(id: number, lift: number, rate?: number): void
   /** Let go in mid-air with this upward speed. Reports the speed it lands with. */
   toss(id: number, up: number, landed: (speed: number) => void): void
+  /** Comes down from this high above its place and docks, braked by the ring it is going to float on. */
+  arrive(id: number, from: number): void
   /** In someone's hand or in the air. */
   aloft(id: number): boolean
   forget(id: number): void
@@ -25,6 +27,8 @@ export interface Bodies {
 
 export const GRAVITY = 15
 const BEND_LIMIT = 0.42
+/** The ring holds harder the closer it gets: always the same share of the way in the same time. */
+const DOCKING_RATE = 1.9
 const TICK = 1 / 240
 
 interface Spring {
@@ -38,7 +42,7 @@ interface Body {
   squash: Spring
   lift: number
   rise: number
-  mode: 'standing' | 'carried' | 'falling'
+  mode: 'standing' | 'carried' | 'falling' | 'docking'
   carryTo: number
   carryRate: number
   landed: ((speed: number) => void) | null
@@ -107,6 +111,12 @@ export function createBodies(): Bodies {
       b.rise = up
       b.landed = landed
     },
+    arrive(id, from) {
+      const b = of(id)
+      b.mode = 'docking'
+      b.lift = from
+      b.landed = null
+    },
     aloft(id) {
       const b = bodies.get(id)
       return b !== undefined && b.mode !== 'standing'
@@ -129,6 +139,13 @@ export function createBodies(): Bodies {
             const next = ease(b.lift, b.carryTo, b.carryRate, h)
             b.rise = (next - b.lift) / h
             b.lift = next
+          } else if (b.mode === 'docking') {
+            b.lift = ease(b.lift, 0, DOCKING_RATE, h)
+            if (b.lift < 0.012) {
+              b.mode = 'standing'
+              b.lift = 0
+              b.squash.v += 0.5
+            }
           } else if (b.mode === 'falling') {
             // Out of the floor it is pushed, not dropped.
             if (b.lift < 0) b.rise = Math.max(b.rise, 1.2)

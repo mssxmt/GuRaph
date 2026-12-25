@@ -226,6 +226,10 @@ export async function createApp(parts: Parts): Promise<App> {
   addEventListener('resize', fit)
   fit()
 
+  const stillness = matchMedia('(prefers-reduced-motion: reduce)')
+  /** One after the other: first those that already sound, then those the fire has yet to reach. */
+  const arrive = ({ vessels }: World): void =>
+    [...vessels].sort((a, b) => Number(b.kindled) - Number(a.kindled)).forEach((v, i) => hands.bodies.arrive(v.id, 4 * 1.55 ** i))
   let worked = notes.read('worked', true)
   workshop.subscribe(({ kind }) => {
     if (kind !== 'reset') app.worked = true
@@ -253,6 +257,7 @@ export async function createApp(parts: Parts): Promise<App> {
       hands.lose()
       app.worked = false
       workshop.load(world)
+      if (!stillness.matches) arrive(workshop.world)
       hands.beholdAll()
     },
   }
