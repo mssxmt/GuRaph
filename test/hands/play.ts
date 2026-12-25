@@ -6,7 +6,7 @@
  *
  * Without names everything is played. Exits 1 when something did not do what it should, or the page complained.
  */
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { type Page, chromium } from 'playwright-core'
 import type { World } from '../../src/core/contract.ts'
 import type { App } from '../../src/app/app.ts'
@@ -48,7 +48,7 @@ class Player {
   picture = async (name: string): Promise<void> => void (await this.page.screenshot({ path: `${out}/${name}.png` }))
   world = <T>(look: (world: World) => T): Promise<T> =>
     this.page.evaluate(`(${look.toString()})(window.guraph.workshop.world)`) as Promise<T>
-  app = <T>(look: (app: App) => T): Promise<T> => this.page.evaluate(`(${look.toString()})(window.guraph)`) as Promise<T>
+  app = <T>(look: (app: App) => T | Promise<T>): Promise<T> => this.page.evaluate(`(${look.toString()})(window.guraph)`) as Promise<T>
   see = (p: Vec3): Promise<Point> => this.page.evaluate((q) => window.guraph.hands.lens.spot(q), p)
   wall = (id: number, v: number, aside = 0): Promise<Point> =>
     this.page.evaluate(([i, h, dx]) => {
@@ -536,6 +536,76 @@ scene('目次と保存', 'first', async (p, check) => {
   await p.page.reload({ waitUntil: 'load' })
   await p.page.waitForFunction('window.guraph')
   check('開き直すと続きから', (await p.world((w) => w.vessels[0]?.name)) === '試し', await p.world((w) => w.vessels.map((v) => v.name)))
+})
+
+scene('ファイル', 'two', async (p, check) => {
+  const { page } = p
+  const title = page.getByRole('button', { name: 'GuRaph', exact: true })
+  const names = (): Promise<string[]> => p.world((w) => w.vessels.map((v) => v.name))
+  const drop = (name: string, text: string): Promise<void> =>
+    page.evaluate(([n, t]) => {
+      const carried = new DataTransfer()
+      carried.items.add(new File([t!], n!))
+      document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: 700, clientY: 500, dataTransfer: carried }))
+    }, [name, text])
+
+  await title.click()
+  await p.wait(0.5)
+  const [saved] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '作品のファイル' }).click()])
+  const path = `${out}/${saved.suggestedFilename()}`
+  await saved.saveAs(path)
+  const text = readFileSync(path, 'utf8')
+  check('作品をファイルにできる', path.endsWith('.guraph') && text.length > 100, path)
+  await page.keyboard.press('Escape')
+
+  await p.app((a) => a.open({ ...a.workshop.world, vessels: [], links: [] }))
+  await title.click()
+  await p.wait(0.5)
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: '読み込む' }).click()])
+  await chooser.setFiles(path)
+  await p.wait(1)
+  check('選んで読み込める', (await names()).join() === '一,二', await names())
+
+  await p.app((a) => a.open({ ...a.workshop.world, vessels: [], links: [] }))
+  await drop('作品.guraph', text)
+  await p.wait(1)
+  check('落としても読み込める', (await names()).join() === '一,二', await names())
+
+  await drop('壊れた.guraph', '{"format":"guraph"')
+  await p.wait(0.4)
+  const remark = await page.evaluate(() => document.body.innerText)
+  check('壊れたファイルでは、いまの作品が残る', (await names()).join() === '一,二', await names())
+  check('壊れていることを言葉で伝える', /ファイル|読み|作品では/.test(remark), remark.slice(-120))
+  complaints.splice(0, complaints.length, ...complaints.filter((c) => !c.startsWith('ファイル: ')))
+})
+
+scene('音なし', 'first', async (p, check) => {
+  const loudest = (): Promise<number> =>
+    p.app(async (a) => {
+      const node = a.sound.output!
+      const ear = node.context.createAnalyser()
+      node.connect(ear)
+      let top = 0
+      const heard = new Float32Array(ear.fftSize)
+      for (let i = 0; i < 40; i++) {
+        await new Promise((next) => setTimeout(next, 25))
+        ear.getFloatTimeDomainData(heard)
+        for (const x of heard) top = Math.max(top, Math.abs(x))
+      }
+      return top
+    })
+  await p.wait(1)
+  await p.tap(await p.mouth(1))
+  await p.wait(1)
+  const loud = await loudest()
+  check('ふだんは口に触れると鳴る', loud > 0.01, loud)
+  await p.page.goto(`${url}?mute`, { waitUntil: 'load' })
+  await p.page.waitForFunction('window.guraph')
+  await p.wait(1)
+  await p.tap(await p.mouth(1))
+  await p.wait(1)
+  check('?mute を付けると、触れても何も鳴らない', (await loudest()) === 0, await loudest())
+  check('それでもろくろは回る', (await p.app((a) => a.frame.runtime.beat)) > 0)
 })
 
 const only = args.filter((a) => !a.startsWith('--'))
