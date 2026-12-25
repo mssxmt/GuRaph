@@ -6,6 +6,15 @@ const KINDS = [
   'video/mp4;codecs=avc1.640034,mp4a.40.2', 'video/mp4;codecs=avc1.64002A,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm',
 ]
 
+/** The room is drawn no larger than this, and encoders refuse much more: on a very large screen nothing would be recorded at all. */
+const LONGEST = 2560
+
+/** The shape of the screen in a size that every encoder takes: whole pairs of lines, and not too many. */
+export function filmSize(width: number, height: number): [number, number] {
+  const k = Math.min(1, LONGEST / Math.max(width, height))
+  return [2 * Math.round((width * k) / 2), 2 * Math.round((height * k) / 2)]
+}
+
 export interface Recording {
   /** Seconds since it began. */
   readonly seconds: number
@@ -24,10 +33,9 @@ export async function startRecording(app: App, overlay: HTMLCanvasElement | null
 
   const { canvas } = app
   const paper = document.createElement('canvas')
-  // Encoders want whole pairs of lines.
-  paper.width = canvas.width & ~1
-  paper.height = canvas.height & ~1
+  ;[paper.width, paper.height] = filmSize(canvas.width, canvas.height)
   const pen = paper.getContext('2d', { alpha: false })!
+  pen.imageSmoothingQuality = 'medium'
   const put = (layer: HTMLCanvasElement): void => {
     // The window may change its shape on the way, the film cannot.
     const k = Math.min(paper.width / canvas.width, paper.height / canvas.height)
