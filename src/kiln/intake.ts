@@ -12,6 +12,8 @@ import { RATE } from './length.ts'
 
 /** Bytes. More than this is neither a loop nor a picture. */
 const LARGEST = 3e8
+/** Seconds. Of what lasts longer only so much is opened: enough for a loop, however late it begins. */
+const LONG = 600
 /** Milliseconds after which silence would look like nothing is happening. */
 const PATIENCE = 500
 
@@ -97,14 +99,30 @@ export function settle(app: App, vessel: Vessel | null, at: Hit, relief: Relief,
 
 /** The beginning of the sound, and no more of it than fits around a wall: an hour of music would be a gigabyte. */
 async function decode(file: File, seconds: number): Promise<Sound> {
-  const bytes = await file.arrayBuffer()
-  const buffer = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(bytes).catch(() => {
+  const open = async (part: Blob): Promise<AudioBuffer> => new OfflineAudioContext(1, 1, RATE).decodeAudioData(await part.arrayBuffer())
+  const whole = await lengthOf(file)
+  // Most files can be cut anywhere. Those that keep their table of contents at the end have to be opened as they are.
+  const buffer = await (whole > LONG ? open(file.slice(0, Math.ceil((file.size * LONG) / whole))).catch(() => open(file)) : open(file)).catch(() => {
     throw new Error('この音は開けませんでした')
   })
   const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, i) => buffer.getChannelData(i))
   const begins = Math.min(...channels.map((c) => c.findIndex((x) => Math.abs(x) > 1e-3)).map((i) => (i < 0 ? Infinity : i)))
   const [left, right = null] = channels.map((c) => c.slice(0, begins + seconds * RATE)) as [Float32Array, Float32Array?]
   return { left, right, rate: RATE }
+}
+
+/** Seconds, or NaN for what an element cannot play. Decoding alone would tell, but only once all of it lies in memory. */
+function lengthOf(file: File): Promise<number> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file)
+    const probe = new Audio()
+    probe.preload = 'metadata'
+    probe.onloadedmetadata = probe.onerror = () => {
+      URL.revokeObjectURL(url)
+      resolve(probe.duration)
+    }
+    probe.src = url
+  })
 }
 
 /** An element instead of `createImageBitmap`: only that one can draw SVG, and it turns photographs the right way up. */
