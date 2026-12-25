@@ -19,6 +19,7 @@ import {
   EMBER_START, FAR, HEAD_FLOATS, HISTORY, HISTORY_RATE, LAMP_H, LAMP_LARGE, LAMP_W, NEAR, SCENE_FLOATS, TEETH_W, TOUCH_START,
 } from './shaders/common.ts'
 import { FILM_FRAG, FILM_VERT } from './shaders/film.ts'
+import { CORONA, STAR_R } from './shaders/matter.ts'
 import { GROUND_FRAG, SCREEN_VERT } from './shaders/ground.ts'
 import { MOUND_FRAG, MOUND_SHEET, MOUND_VERT } from './shaders/mound.ts'
 import { AIR_FRAG, DEVELOP_FRAG, DOWN_FRAG, FINISH_FRAG, UP_FRAG } from './shaders/post.ts'
@@ -47,24 +48,26 @@ const SPECTRUM_DRAFT = [
   [0.7, 0.04, 0.18, 0.88],
 ] as const
 const WHITE = [[0, 1, 1, 1]] as const
+/** Bodies one can look through, and those in which lightning is seen as it is instead of by the light it throws on the wall. */
+const SEE_THROUGH = [true, false, false, false, true, true] as const
 /** Milliseconds a vessel has to be left alone before its light is worked out in full. */
 const REST_BEFORE_FULL = 160
+/** Clays that throw their light as lines and rings instead of as an image of the mark. */
+const CLEAR_CLAYS = [0, 3] as const
 
 /** Fixed texture units, so that no pass has to re-bind what another one needs. */
 const UNIT = {
-/** Clays that throw their light as lines and rings instead of as an image of the mark. */
-const CLEAR_CLAYS = [0, 3] as const
   fieldA: 0, fieldB: 1, profile: 2, rays: 3, lamp: 4, gas: 5, history: 6, mirror: 7, depth: 8, scene: 9, air: 10, image: 11, bloom: 12, work: 13, letters: 14, teeth: 15,
 } as const
 
 interface Slot {
   layer: number
   field: Dirty | null
+  /** Clay one can see through has been put on it. */
+  clear: boolean
   shape: boolean
   /** Which pass the map of light still needs, and from when on (0: at once, there is nothing to show yet). */
   lamp: 'done' | 'draft' | 'full'
-  /** Clay one can see through has been put on it. */
-  clear: boolean
   due: number
   tuning: string
   needles: Needles
@@ -114,7 +117,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   const samplers: Record<string, number> = {
     uFieldA: UNIT.fieldA, uFieldB: UNIT.fieldB, uProfile: UNIT.profile, uRays: UNIT.rays, uLamp: UNIT.lamp, uGas: UNIT.gas,
     uHistory: UNIT.history, uMirrorImage: UNIT.mirror, uDepth: UNIT.depth, uScene: UNIT.scene, uAir: UNIT.air, uImage: UNIT.image,
-    uBloom: UNIT.bloom, uSource: UNIT.work, uLetters: UNIT.letters, uTeeth: UNIT.teeth,
+    uBloom: UNIT.bloom, uSource: UNIT.work, uLetters: UNIT.letters, uTeeth: UNIT.teeth, uBehind: UNIT.scene,
   }
   /** Compiles one more program and points its samplers at the fixed units. */
   const program = (name: string, vertex: string, fragment: string): Program => {
@@ -285,7 +288,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   let paper: readonly [width: number, height: number] = [0, 0]
   let css: [number, number, number] = [canvas.clientWidth || 1, canvas.clientHeight || 1, 1]
   let quality = 1
-  let targets: { main: Target; resolved: Target; mirror: Target; air: Target; image: Target; bloom: Target[] } | null = null
+  let targets: { main: Target; behind: Target; resolved: Target; mirror: Target; air: Target; image: Target; bloom: Target[] } | null = null
 
   function allocate(): void {
     const [w, h, dpr] = css
@@ -301,7 +304,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     if (targets && nw === width && nh === height) return
     width = nw
     height = nh
-    if (targets) for (const t of [targets.main, targets.resolved, targets.mirror, targets.air, targets.image, ...targets.bloom]) t.dispose()
+    if (targets) for (const t of [targets.main, targets.behind, targets.resolved, targets.mirror, targets.air, targets.image, ...targets.bloom]) t.dispose()
     gl.activeTexture(gl.TEXTURE0 + UNIT.work)
     const hw = Math.max(1, nw >> 1)
     const hh = Math.max(1, nh >> 1)
@@ -310,6 +313,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
       bloom.push(createTarget(gl, { width: Math.max(2, nw >> i), height: Math.max(2, nh >> i), format: gl.R11F_G11F_B10F }))
     targets = {
       main: createTarget(gl, { width: nw, height: nh, format: gl.RGBA16F, samples: 4, depth: 'buffer' }),
+      behind: createTarget(gl, { width: nw, height: nh, format: gl.RGBA16F }),
       resolved: createTarget(gl, { width: nw, height: nh, format: gl.RGBA16F, depth: 'texture', filter: gl.NEAREST }),
       mirror: createTarget(gl, { width: hw, height: hh, format: gl.RGBA16F, levels: 7, depth: 'buffer' }),
       air: createTarget(gl, { width: Math.max(1, nw >> 2), height: Math.max(1, nh >> 2), format: gl.R11F_G11F_B10F }),
@@ -404,11 +408,11 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   }
 
   function uploadField(slot: Slot, vessel: Vessel, dirty: Dirty): void {
+    slot.clear = (slot.clear && dirty !== WHOLE) || holdsAny(vessel.field, CLEAR_CLAYS, dirty)
     for (const r of splitDirty(dirty)) {
       bind(r.set === 0 ? UNIT.fieldA : UNIT.fieldB, gl.TEXTURE_2D_ARRAY, fields[r.set])
       gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, r.col0, r.row0, slot.layer, r.cols, r.rows, 1, gl.RGBA, gl.FLOAT, packLayers(vessel.field, r))
     }
-    slot.clear = (slot.clear && dirty !== WHOLE) || holdsAny(vessel.field, CLEAR_CLAYS, dirty)
   }
 
   function bakeLamp(index: number, slot: Slot, quality: 'draft' | 'full'): void {
@@ -665,8 +669,8 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
         if (needles.strike[i]! > 0.42 && glow > 0.2 && night > 0.05 && arcs.length < 32)
           arcs.push({ vessel: vessel.id, tooth: i, color: [r, g, b], born: time, seed: Math.floor(time * 977) + i * 13, strength: needles.strike[i]! * glow })
       }
-      if (glow > 0.003)
-        glows.push(core[0], core[1], core[2], 0.25 * (0.9 + 0.12 * (run?.level ?? 0)), glow, glow, glow, 1, heat, slot.layer * 0.173 + 0.1, run?.level ?? 0, 0.0)
+      if (glow > 0.003 || night > 0)
+        glows.push(core[0], core[1], core[2], STAR_R * CORONA, glow, here * Math.max(glow, night), 0, 1, heat, slot.layer * 0.173 + 0.1, run?.level ?? 0, 0)
     }
     for (let k = arcs.length - 1; k >= 0; k--) {
       const arc = arcs[k]!
@@ -709,7 +713,8 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
       const radius = Math.hypot(to[0] - from[0], to[2] - from[2])
       // `|| 1`: straight above the star there is no horizontal line of sight, and one NaN would spread through the bloom.
       const facing = ((to[0] - from[0]) * (eye[0] - from[0]) + (to[2] - from[2]) * (eye[2] - from[2])) / (radius * Math.hypot(eye[0] - from[0], eye[2] - from[2]) || 1)
-      const depth = (t: number): number => radius * (Math.sqrt(1 - t * t * (1 - facing * facing)) - t * facing)
+      const murky = SEE_THROUGH[actor.vessel.body] ? 0.06 : 1
+      const depth = (t: number): number => murky * radius * (Math.sqrt(1 - t * t * (1 - facing * facing)) - t * facing)
       const steps = 9
       last = point(0)
       for (let j = 1; j <= steps; j++) {
@@ -723,15 +728,17 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     }
   }
 
-  function drawVessels(actors: Actor[], eye: Vec3, plain: boolean): void {
+  const away = (a: Actor, eye: Vec3): number => Math.hypot(a.at.x - eye[0], a.at.z - eye[2])
+  const seeThrough = (a: Actor): boolean => SEE_THROUGH[a.vessel.body]!
+
+  function drawVessels(actors: readonly Actor[], which: readonly Actor[], eye: Vec3, plain: boolean): void {
     const p = programs.vessel
     p.use()
     p.i('uPlain', plain ? 1 : 0)
-    const order = actors.map((a, i) => ({ i, d: Math.hypot(a.at.x - eye[0], a.at.z - eye[2]) })).sort((a, b) => a.d - b.d)
-    for (const { i, d } of order) {
-      if (actors[i]!.slot.presence < 0.002) continue
-      const mesh = !plain && d < 5 ? fine : coarse
-      p.i('uIndex', i)
+    for (const a of which) {
+      if (a.slot.presence < 0.002) continue
+      const mesh = !plain && away(a, eye) < 5 ? fine : coarse
+      p.i('uIndex', actors.indexOf(a))
       gl.bindVertexArray(mesh.vao)
       gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0)
     }
@@ -768,6 +775,9 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
         slot.lamp = 'done'
       }
     })
+    const fromNear = [...actors].sort((a, b) => away(a, eye) - away(b, eye))
+    const clear = fromNear.filter(seeThrough).reverse()
+
     // mirror image of everything above the floor
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, mirrorBuffer)
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.mirror.framebuffer)
@@ -778,7 +788,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     gl.clear(gl.DEPTH_BUFFER_BIT)
     gl.enable(gl.CULL_FACE)
     gl.frontFace(gl.CW)
-    drawVessels(actors, eye, true)
+    drawVessels(actors, fromNear, eye, true)
     gl.frontFace(gl.CCW)
     gl.disable(gl.CULL_FACE)
     programs.sky.use()
@@ -791,21 +801,32 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     gl.viewport(0, 0, width, height)
     gl.clear(gl.DEPTH_BUFFER_BIT)
     gl.enable(gl.CULL_FACE)
-    drawVessels(actors, eye, false)
+    drawVessels(actors, fromNear.filter((a) => !seeThrough(a)), eye, false)
     gl.disable(gl.CULL_FACE)
     programs.post.use()
     gl.bindVertexArray(postVao)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SIDES + 1) * 2, posts.count)
     programs.ground.use()
     fullscreen()
+    gl.enable(gl.BLEND)
+    if (clear.length) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.main.framebuffer)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.behind.framebuffer)
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
+      bind(UNIT.scene, gl.TEXTURE_2D, t.behind.color)
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      gl.enable(gl.CULL_FACE)
+      drawVessels(actors, clear, eye, false)
+      gl.disable(gl.CULL_FACE)
+    }
     if (frame.mound) {
-      gl.enable(gl.BLEND)
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
       programs.mound.use()
       gl.bindVertexArray(hill.vao)
       gl.drawElements(gl.TRIANGLES, hill.count, gl.UNSIGNED_INT, 0)
-      gl.disable(gl.BLEND)
     }
+    gl.disable(gl.BLEND)
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.main.framebuffer)
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.resolved.framebuffer)
     gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST)

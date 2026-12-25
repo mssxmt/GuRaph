@@ -1,4 +1,5 @@
 import { COMMON } from './common.ts'
+import { STAR } from './matter.ts'
 
 /** Posts and the collars that mark their teeth: small instanced cylinders. */
 export const POST_VERT = /* glsl */ `
@@ -121,7 +122,7 @@ void main() {
 export const GLOW_VERT = /* glsl */ `
 ${COMMON}
 layout(location = 0) in vec4 aPlace;  // xyz, radius
-layout(location = 1) in vec4 aColor;  // rgb, kind: 0 spark, 1 star
+layout(location = 1) in vec4 aColor;  // rgb, kind: 0 spark, 1 star; a star has its glow and its presence in r and g
 layout(location = 2) in vec4 aMore;   // heat, seed, level, through
 out vec2 vAt;
 flat out vec4 vColor;
@@ -141,6 +142,7 @@ export const GLOW_FRAG = /* glsl */ `
 ${COMMON}
 uniform highp sampler2D uDepth;
 uniform sampler3D uGas;
+${STAR}
 in vec2 vAt;
 flat in vec4 vColor;
 flat in vec4 vMore;
@@ -156,31 +158,7 @@ void main() {
   if (vColor.a < .5) {
     c = vColor.rgb * (exp(-r * r * 90.) * 9. + exp(-r * r * 14.) * .8 + .035 / (r * r * 12. + .12) * sq(1. - r));
   } else {
-    // photosphere at a third of the quad, corona beyond it
-    float heat = vMore.x, level = vMore.z;
-    const float R = .30;
-    float s = r / R;
-    vec3 hot = mix(vec3(1., .93, .82), vec3(1., .74, .46), heat);
-    float a = atan(vAt.y, vAt.x) / TAU;
-    vec3 streaks = texture(uGas, vec3(a * 2., vMore.y, TIME * .021 - r * .16)).rga;
-    float flames = pow(streaks.y, 3.) * 1.5 + .45;
-    c = hot * .55 * exp(-(s - 1.) * mix(2.6, 1.7, heat)) * flames * step(1., s) * sq(1. - r) * (1. + level * 1.5);
-    float lick = smoothstep(.62 - heat * .3, .95, streaks.x + .25 * heat) * exp(-(s - 1.) * 2.2) * heat;
-    c += vec3(1., .22, .05) * lick * 5. * step(.97, s) * (1. - r);
-    if (s < 1.02) {
-      float z = sqrt(max(1. - s * s, 0.));
-      vec3 n = vec3(vAt / R, z);
-      vec4 cell = texture(uGas, n * .34 + vec3(0., TIME * .010, vMore.y));
-      vec4 fine = texture(uGas, n * 1.3 + (cell.gbr - .5) * .22 + vec3(TIME * .013, 0., vMore.y));
-      // granules: bright where plasma rises, ember-coloured lanes where it sinks; the limb is cooler as on the sun
-      float granule = smoothstep(.36, .80, cell.a * .42 + fine.a * .62);
-      float lanes = pow(clamp(fine.g * 1.1, 0., 1.), 4.);
-      float limb = pow(z, .5);
-      vec3 face = mix(hot * vec3(1., .44, .16) * .9, hot * 3.4, granule * (.35 + .65 * limb)) * (.30 + .70 * limb);
-      face += hot * lanes * 2.2 * limb + hot * level * 1.6;
-      c = mix(c, face, smoothstep(1.02, .97, s));
-    }
-    c *= vColor.rgb;
+    c = starFace(vAt * CORONA, vColor.r, vMore.x, vMore.y, vMore.z).rgb * vColor.g;
   }
   oColor = vec4(c * open, 0.);
 }
