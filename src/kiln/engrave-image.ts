@@ -17,18 +17,16 @@ const [TALL, BROAD] = [0.86, 0.92]
 const COVER = 0.085
 /** What stands out less than this is paper, not drawing. An edge stands out by a ninth of its step in lightness. */
 const PAPER = 0.009
-/** Column that faces the room as long as nothing turns. */
-const FRONT = 0.25
 /** A new vessel for a picture is straight, or the picture would bulge, and turns slowly enough for its lines to be told apart. */
-const [STRAIGHT, SLOW] = [[0.5, 0.58, 0.62, 0.63, 0.62, 0.58, 0.54, 0.56], 16]
+const STRAIGHT = [0.5, 0.58, 0.62, 0.63, 0.62, 0.58, 0.54, 0.56]
+export const SLOW = 16
 
 /**
  * A picture on a wall is played like a score, so what is taken from it are its lines: a filled area would be all the
  * notes of its height at once, for as long as it is broad. Thickness is how clearly something stands out from what lies
- * around it, and the colour of every line decides for one of the clays. Its middle goes to column `u`, or where it can be
- * seen as long as the wheel stands still.
+ * around it, and the colour of every line decides for one of the clays. Its middle goes to column `u` of the turn.
  */
-export function engravePicture(picture: Picture, wall: Pick<Wall, 'height' | 'vessel'>, u: number | null = null): Relief | null {
+export function engravePicture(picture: Picture, wall: Pick<Wall, 'height' | 'vessel'>, u: number): Relief | null {
   const { width: w, height: h } = picture
   if (w < 2 || h < 2) return null
   const radii = Float32Array.from(wall.vessel?.profile ?? STRAIGHT)
@@ -37,12 +35,15 @@ export function engravePicture(picture: Picture, wall: Pick<Wall, 'height' | 've
   const tall = Math.min(TALL, (BROAD * around * h) / w)
   const share = (tall * w) / h / around
   const [rows, cols] = [tall * ROWS, share * COLS]
-  const [foot, left] = [(ROWS - rows) / 2, ((u ?? Math.max(FRONT, share / 2)) - share / 2) * COLS]
+  const foot = (ROWS - rows) / 2
+  // On a wall of its own it begins on a beat, near enough to where it was wanted.
+  const left = (wall.vessel ? u - share / 2 : Math.round((u - share / 2) * SLOW) / SLOW) * COLS
 
   const colours = labOf(picture)
-  const lines = linesOf(colours, w, h, (COVER * ROWS * COLS * w * h) / (rows * cols))
-  if (!lines) return null
-  const clays = claysOf(colours, lines, w, h)
+  const drawn = linesOf(colours, w, h, (COVER * ROWS * COLS * w * h) / (rows * cols))
+  if (!drawn) return null
+  const { lines } = drawn
+  const clays = claysOf(colours, drawn, w, h)
 
   const planes = new Map<ClayId, Float32Array<ArrayBuffer>>()
   const reach = Math.max(0, Math.round(h / rows / 2 - 0.5))
@@ -126,13 +127,20 @@ function labOf({ data, width, height }: Picture): Lab {
 /** From the stroke of a pen to that of a broad brush: standard deviations in rows of the picture. */
 const NIBS = [1.1, 2, 3.6] as const
 
-/** How clearly every point stands out as part of a line, 0 … 1, for no more than about `room` points. */
-function linesOf({ l, paper }: Lab, w: number, h: number, room: number): Float32Array | null {
+interface Drawing {
+  /** How clearly every point stands out as part of a line, 0 … 1. */
+  lines: Float32Array
+  /** Drawn in the dark on something bright. */
+  ink: boolean
+}
+
+/** The lines of a picture, for no more than about `room` points. */
+function linesOf({ l, paper }: Lab, w: number, h: number, room: number): Drawing | null {
   const blurred = [...NIBS.flatMap((s) => [s, 1.6 * s])].map((s) => gauss(l, w, h, s))
   const differences = NIBS.map((_, i) => blurred[2 * i]!.map((v, k) => v - blurred[2 * i + 1]![k]!))
-  const sign = (paper === null ? isInk(l, differences[0]!) : paper === 1) ? -1 : 1
+  const ink = paper === null ? isInk(l, differences[0]!) : paper === 1
   const out = new Float32Array(w * h)
-  for (const d of differences) for (let i = 0; i < out.length; i++) out[i] = Math.max(out[i]!, sign * d[i]!)
+  for (const d of differences) for (let i = 0; i < out.length; i++) out[i] = Math.max(out[i]!, ink ? -d[i]! : d[i]!)
 
   const strong = out.toSorted()
   // The water rises until no more is above it than there is room for. Lines get thinner that way, but none of them breaks off.
@@ -148,7 +156,7 @@ function linesOf({ l, paper }: Lab, w: number, h: number, room: number): Float32
     const full = Math.max(1.2 * least, above[Math.floor(0.9 * (above.length - 1))]!)
     const lines = new Float32Array(w * h)
     for (const { cells } of kept) for (const i of cells) lines[i] = 0.35 + 0.65 * smoothstep(least, full, out[i]!)
-    return lines
+    return { lines, ink }
   }
 }
 
@@ -225,11 +233,11 @@ const LIGHTNESS = 0.55
 const VIVID = 0.13
 
 /** For every point of a line the clay that looks most like it. Neighbours agree, or it would be a mosaic. */
-function claysOf({ l, a, b }: Pick<Lab, 'l' | 'a' | 'b'>, lines: Float32Array, w: number, h: number): Int8Array {
-  // The colour of a line is that of its middle. Along its edges and at its ends it is mixed with whatever is beside it.
-  const middle = lines.map((v) => v ** 4)
-  const weight = gauss(middle, w, h, 1.8)
-  const soft = [l, a, b].map((x) => gauss(x.map((v, i) => v * middle[i]!), w, h, 1.8).map((v, i) => v / (weight[i]! + 1e-9))) as [Float32Array, Float32Array, Float32Array]
+function claysOf({ l, a, b }: Lab, { lines, ink }: Drawing, w: number, h: number): Int8Array {
+  // The colour of a line is that of its middle. Along its edges and at its ends it is mixed with the paper.
+  const pure = lines.map((v, i) => (v * (ink ? 1 - l[i]! : l[i]!)) ** 4)
+  const weight = gauss(pure, w, h, 2.6)
+  const soft = [l, a, b].map((x) => gauss(x.map((v, i) => v * pure[i]!), w, h, 2.6).map((v, i) => v / (weight[i]! + 1e-12))) as [Float32Array, Float32Array, Float32Array]
   const chroma: number[] = []
   for (let i = 0; i < lines.length; i++) if (lines[i]! > 0) chroma.push(Math.hypot(soft[1][i]!, soft[2][i]!))
   // Photographs are paler than glaze. Their strongest colours count as full ones, but grey stays grey.

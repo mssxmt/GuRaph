@@ -19,7 +19,7 @@ function paint(width: number, height: number, at: (x: number, y: number) => Rgb 
 const bar = (on: Rgb, paper: Rgb, y0 = 126, y1 = 131): Picture => paint(256, 256, (x, y) => (x > 60 && x < 196 && y >= y0 && y < y1 ? on : paper))
 const GIRTH = 0.6
 const VESSEL = { beats: 4, profile: new Float32Array(64).fill(GIRTH), bare: true }
-const engrave = (picture: Picture, u: number | null = null): Relief | null => engravePicture(picture, { height: 2, vessel: VESSEL }, u)
+const engrave = (picture: Picture, u = 0.5): Relief | null => engravePicture(picture, { height: 2, vessel: VESSEL }, u)
 const clays = (r: Relief): ClayId[] => r.planes.map((p) => p.clay)
 
 /** Where there is anything: edges in rows and columns, and the share of the wall. */
@@ -77,10 +77,13 @@ describe('engraving a picture', () => {
     expect(only(2).right).toBeLessThan(only(1).left)
     expect(only(2).low).toBeGreaterThan(only(1).high)
   })
-  test('it faces the room while nothing turns, or goes where it was put', () => {
-    const middle = (r: Relief): number => (reach(r).left + reach(r).right) / 2 / COLS
-    expect(middle(engrave(bar(WHITE, BLACK))!)).toBeCloseTo(0.25, 1)
-    expect(middle(engrave(bar(WHITE, BLACK), 0.7)!)).toBeCloseTo(0.7, 1)
+  test('it goes where it was put, or begins on the beat next to it when the vessel is its own', () => {
+    const whole = paint(256, 256, (_, y) => (y > 120 && y < 126 ? WHITE : BLACK))
+    const at = reach(engrave(whole, 0.63)!)
+    expect((at.left + at.right) / 2 / COLS).toBeCloseTo(0.63, 2)
+    const own = reach(engravePicture(whole, { height: 2, vessel: null }, 0.63)!)
+    expect(own.left % (COLS / 16)).toBeLessThan(2)
+    expect(Math.abs((own.left + own.right) / 2 / COLS - 0.63)).toBeLessThan(0.5 / 16 + 0.01)
   })
   test('a very broad picture goes once around and no further', () => {
     const r = engrave(paint(1400, 100, (x, y) => (Math.abs(y - 50 - 20 * Math.sin(x / 60)) < 2 ? WHITE : BLACK)))!
@@ -118,6 +121,6 @@ describe('engraving a picture', () => {
   })
   test('a new vessel is made to measure, one that is there is left as it is', () => {
     expect(engrave(bar(WHITE, BLACK))).not.toHaveProperty('beats')
-    expect(engravePicture(bar(WHITE, BLACK), { height: 2, vessel: null })).toMatchObject({ beats: 16 })
+    expect(engravePicture(bar(WHITE, BLACK), { height: 2, vessel: null }, 0.5)).toMatchObject({ beats: 16 })
   })
 })

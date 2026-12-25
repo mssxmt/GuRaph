@@ -1,9 +1,11 @@
 import type { App } from '../app/app.ts'
 import type { Vessel } from '../core/contract.ts'
+import { columnAt, eyeOf } from '../core/geometry.ts'
+import { TAU } from '../core/math.ts'
 import { LIMITS } from '../core/workshop.ts'
 import type { Hit } from '../hands/pick.ts'
 import type { Sound } from './engrave-audio.ts'
-import { FINE, type Picture } from './engrave-image.ts'
+import { FINE, type Picture, SLOW } from './engrave-image.ts'
 import { type Relief, type Wall, nameOf, press, vesselAt, wallOf } from './engrave.ts'
 import { type Helper, hire } from './hire.ts'
 import { RATE } from './length.ts'
@@ -20,7 +22,7 @@ interface Craft {
   busy: string
   /** What is said when there is nothing in it. */
   empty: string
-  work(file: File, wall: Wall, at: Hit, helper: Helper): Promise<(Relief & { remark?: string }) | null>
+  work(file: File, wall: Wall, at: Hit, helper: Helper, app: App): Promise<(Relief & { remark?: string }) | null>
 }
 
 const SOUNDS: Craft = {
@@ -37,8 +39,8 @@ const PICTURES: Craft = {
   takes: ({ type }) => type.startsWith('image/'),
   busy: '見ています',
   empty: '線が見つかりませんでした',
-  // On a wall that is there already it goes where it was dropped.
-  work: async (file, wall, at, helper) => helper.ask('picture', { picture: await see(file), wall, u: at.kind === 'vessel' ? at.u : null }),
+  // On a wall that is there already it goes where it was dropped, on a new one where it can be seen.
+  work: async (file, wall, at, helper, app) => helper.ask('picture', { picture: await see(file), wall, u: at.kind === 'vessel' ? at.u : facing(app, at) }),
 }
 const CRAFTS: readonly Craft[] = [PICTURES, SOUNDS]
 
@@ -52,7 +54,7 @@ export function plugIntake(app: App): void {
     const helper = hire()
     try {
       const { world } = app.workshop
-      const relief = await craft.work(file, wallOf(world, vesselAt(world, at)), at, helper)
+      const relief = await craft.work(file, wallOf(world, vesselAt(world, at)), at, helper, app)
       if (!relief) throw new Error(craft.empty)
       // Looked for again: while it was being worked on, the vessel may have been moved, marked or sunk.
       if (!settle(app, vesselAt(world, at), at, relief, nameOf(file.name))) throw new Error('これ以上は置けません')
@@ -63,6 +65,13 @@ export function plugIntake(app: App): void {
     }
     return true
   })
+}
+
+/** The column of a new vessel that will be turned towards the camera. All wheels turn, whether they burn or not. */
+function facing({ camera, frame: { runtime } }: App, at: Hit): number {
+  const [x, , z] = eyeOf(camera)
+  const [fromX, fromZ] = at.kind === 'ground' ? [at.x, at.z] : [0, 0]
+  return columnAt(Math.atan2(x - fromX, z - fromZ) / TAU, 0.5, 0, runtime.beat / SLOW)
 }
 
 /** Puts it into the room and, if anything burns there, sets it going. */

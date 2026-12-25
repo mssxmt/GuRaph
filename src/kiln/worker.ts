@@ -27,7 +27,7 @@ const works = {
   stems: bakeStems,
   forms: bakeForms,
   sound: ({ sound, wall }: { sound: Sound; wall: Wall }, note: Note) => engraveSound(sound, wall, note),
-  picture: ({ picture, wall, u }: { picture: Picture; wall: Wall; u: number | null }) => engravePicture(picture, wall, u),
+  picture: ({ picture, wall, u }: { picture: Picture; wall: Wall; u: number }) => engravePicture(picture, wall, u),
 }
 export type Works = typeof works
 export type Order<K extends keyof Works> = Parameters<Works[K]>[0]
