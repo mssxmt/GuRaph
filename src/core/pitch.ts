@@ -43,26 +43,33 @@ export interface Teeth {
   v: Float32Array
 }
 
-/** The comb's teeth: every scale degree that the wall is tall enough to reach, low to high. */
+/**
+ * The comb's teeth: every degree of the world's scale that this wall reaches, low to high.
+ * Shifting a vessel moves the wall past the teeth, never the teeth themselves: whatever is done to
+ * a single vessel, it stays in tune with the others.
+ */
 export function teethOf(vessel: Pick<Vessel, 'height' | 'shift'>, world: Pick<World, 'scale' | 'root'>): Teeth {
   const spec = scaleSpec(world.scale)
+  const foot = vessel.shift * 100
   const span = octaves(vessel.height) * 1200
+  const ceiling = 1200 * Math.log2(TOP_HZ / FOOT_HZ)
+  const key = world.root * 100
   const cents: number[] = []
   if (spec.cents.length === 0) {
-    for (let n = 1; n <= MAX_TEETH * 2; n++) cents.push(world.root * 100 + 1200 * Math.log2(n))
+    for (let n = 1; n <= 512; n++) cents.push(key + 1200 * Math.log2(n))
   } else {
-    for (let k = -1; k * spec.period < span + 1200; k++)
-      for (const c of spec.cents) cents.push(world.root * 100 + k * spec.period + c)
+    const first = Math.floor((foot - key) / spec.period) - 1
+    for (let k = first; key + k * spec.period <= foot + span; k++)
+      for (const c of spec.cents) cents.push(key + k * spec.period + c)
   }
   const kept = cents
-    .filter((c) => c >= -1e-6 && c <= span + 1e-6)
-    .filter((c) => FOOT_HZ * 2 ** ((c + vessel.shift * 100) / 1200) <= TOP_HZ)
+    .filter((c) => c >= foot - 1e-6 && c <= Math.min(foot + span, ceiling) + 1e-6)
     .sort((a, b) => a - b)
     .slice(0, MAX_TEETH)
   const teeth: Teeth = { n: kept.length, hz: new Float32Array(kept.length), v: new Float32Array(kept.length) }
   kept.forEach((c, i) => {
-    teeth.v[i] = Math.max(0, c / span)
-    teeth.hz[i] = FOOT_HZ * 2 ** ((c + vessel.shift * 100) / 1200)
+    teeth.v[i] = clamp((c - foot) / span, 0, 1)
+    teeth.hz[i] = FOOT_HZ * 2 ** (c / 1200)
   })
   return teeth
 }

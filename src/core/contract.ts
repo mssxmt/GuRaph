@@ -91,7 +91,7 @@ export interface Vessel {
   speed: number
   /** Phase offset in turns. */
   offset: number
-  /** Transposition in semitones. */
+  /** Semitones the foot is raised above C1. The comb keeps to the world's scale, so marks stay in key. */
   shift: number
   /** 0..1 — reverb send, longer tails, wet sheen. */
   wet: number
@@ -373,6 +373,8 @@ export interface SoundHost {
   release(id: number): void
   /** Rap on the wall: the body answers with its own resonance. */
   knock(id: number, v: number, force: number): void
+  /** A scan has reached the vessel: everything on its wall answers once, foot to rim, like a sonar echo. */
+  ping(id: number, force: number): void
   setVolume(volume: number): void
   /** For recording a performance. Null until running. */
   readonly output: AudioNode | null
@@ -436,6 +438,20 @@ export interface Engraving {
   alpha: number
 }
 
+/** A pulse travelling outwards over the floor. Vessels answer when it reaches them. */
+export interface Scan {
+  x: number
+  z: number
+  /** World units from the origin to the wave front. */
+  radius: number
+  /** 1 when sent, 0 when spent. */
+  strength: number
+}
+/** World units a scan travels per second. */
+export const SCAN_SPEED = 5
+/** Seconds the scan line takes to climb a vessel from foot to rim. */
+export const SCAN_CLIMB = 0.7
+
 export interface FrameState {
   /** Seconds since the page opened. */
   time: number
@@ -453,6 +469,7 @@ export interface FrameState {
   mound: { x: number; z: number; height: number; clay: ClayId } | null
   /** Vessels off the ground: metres above it, and a jelly-like lateral bend in world units at the rim. */
   poses: Map<number, { lift: number; bendX: number; bendZ: number; squash: number }>
+  scans: Scan[]
   tiles: Tile[]
   engravings: Engraving[]
 }
