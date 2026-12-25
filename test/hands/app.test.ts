@@ -16,7 +16,7 @@ describe('部屋の暗さ', () => {
   test('火がなければ軌道の縁に浮かび、燃える器が増えるほど宇宙へ出ていく', () => {
     const world = { dusk: null }
     expect(duskWanted(world, fires())).toBe(AT_REST)
-    expect(duskWanted(world, fires(1))).toBeGreaterThan(AT_REST + 0.05)
+    expect(duskWanted(world, fires(1))).toBeGreaterThan(0.9)
     expect(duskWanted(world, fires(1, 1, 1))).toBeGreaterThan(duskWanted(world, fires(1)))
     expect(duskWanted(world, fires(0.2))).toBeLessThan(duskWanted(world, fires(0.8)))
   })

@@ -4,14 +4,14 @@ import type { Runtime, World } from '../core/contract.ts'
 export const AT_REST = 0.66
 
 /**
- * Darkness the room is heading for: what the player asked for, or what the fires ask for. Each one carries the floor
- * further out, but only looking on goes all the way: with the last of the air the shapes one works on would go as well.
+ * Darkness the room is heading for: what the player asked for, or what the fires ask for. The first one carries the
+ * floor almost out of the air, every further one a little more; looking on goes all the way.
  */
 export function duskWanted(world: Pick<World, 'dusk'>, runtime: Pick<Runtime, 'vessels'>, watching = false): number {
   if (world.dusk !== null) return world.dusk
   let fire = 0
   for (const v of runtime.vessels.values()) fire += v.glow
-  return AT_REST + (1 - AT_REST) * (1 - Math.exp(-(watching ? 4 : 0.35) * fire))
+  return AT_REST + (1 - AT_REST) * (1 - Math.exp(-(watching ? 4 : 1.6) * fire))
 }
 
 export interface Dusk {
