@@ -1,6 +1,7 @@
-import { CLAY_SPECS } from '../../core/contract.ts'
+import { CLAY_SPECS, SHARD_COLS, SHARD_ROWS } from '../../core/contract.ts'
 import { BLOCK, PART } from '../mesh.ts'
-import { COMMON, LAMPS, WALLS, vec3 } from './common.ts'
+import { MEND } from '../shards.ts'
+import { COMMON, LAMPS, WALLS, float, vec3 } from './common.ts'
 import { LEVELS, WELLS } from './ground.ts'
 import { HEAT } from './heat.ts'
 import { MATTER, STAR } from './matter.ts'
@@ -270,6 +271,13 @@ float thicknessAt(vec2 uv, float layer) {
 ${WITHIN}
 #endif
 
+uniform vec4 uBroken; // the last blow: u, v; seconds since; force, 0 when all is healed
+#ifdef SHARDS
+in vec2 vAt;
+flat in vec4 vShares;
+flat in vec3 vEye; // where the eye is for somebody who sits on the shard
+#endif
+
 void main() {
   int i = uIndex;
   int part = int(vG.w + .5);
@@ -281,7 +289,20 @@ void main() {
   float turn = angleOf(u, v, twist, phase);
   float ang = turn * TAU;
   vec3 er = vec3(sin(ang), 0., cos(ang)), ea = vec3(cos(ang), 0., -sin(ang));
+#ifdef SHARDS
+  // The cut runs where half of the clay belongs to somebody else.
+  vec2 low = mix(vShares.xz, vShares.yw, vAt.x);
+  float mine = mix(low.x, low.y, vAt.y);
+  if (mine < .5) discard;
+  vec2 steep = vec2(mix(vShares.y - vShares.x, vShares.w - vShares.z, vAt.y) * ${float(SHARD_COLS)} / (TAU * w.x), (low.y - low.x) * ${float(SHARD_ROWS)} / H);
+  float cut = (mine - .5) / max(length(steep), 1.);
+  // White-hot as it breaks, a dull line while it hangs there, and bright again as it closes.
+  float ardour = 9. * exp(-uBroken.z * 11.) + .55 + 2.6 * smoothstep(.42, .84, uBroken.z);
+  vec3 fresh = mix(vec3(1., .46, .10), vec3(1., .74, .40), clamp(ardour * .16, 0., 1.)) * ardour * (exp(-sq(cut / .0065)) + .10 * exp(-cut / .022));
+  vec3 V = vEye - vP;
+#else
   vec3 V = uEye.xyz - vP;
+#endif
   float away = length(V);
   V /= away;
   float pixel = uMisc.x * away;
@@ -446,6 +467,9 @@ void main() {
       color = mix(color, mix(drawn * night, vec3(.045, .085, .13) * a, day), ray) + PULSE * climbing(i, height, pixel) * .5 * night;
       keep = mix(keep, 1. - a, ray);
     }
+#ifdef SHARDS
+    color += fresh;
+#endif
     color = squash(max(color, 0.));
     oColor = vec4(color, 1. - keep * (1. - max3(color)));
     return;
@@ -763,6 +787,17 @@ void main() {
     keep = mix(keep, through_ * (1. - a), ray);
     color = mix(color, vec3(.045, .085, .13), min(line_ * .5, .9) * day) + PULSE * line_ * night;
     keep *= 1. - min(line_, 1.);
+  }
+
+  // Gold that has only just been laid is still hot, and a light runs through all of it, away from the blow.
+  if (uBroken.w > 0.) {
+#ifdef SHARDS
+    color += fresh + vec3(1., .50, .13) * s.gold * ardour * .35;
+    keep *= 1. - min(max3(fresh), 1.);
+#else
+    float since = uBroken.z - ${float(MEND)}, run = abs(fract(u - uBroken.x + .5) - .5) * TAU * w.x + abs(v - uBroken.y) * H;
+    color += vec3(1., .50, .13) * s.gold * (2.2 * exp(-since * 2.3) + 6. * exp(-sq((run - since * 2.8) / .11)) * exp(-since * .7));
+#endif
   }
 
   color = squash(max(color, 0.));

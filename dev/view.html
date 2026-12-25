@@ -19,6 +19,7 @@
       ?gust=-0.6  wind that presses every belly in
       ?tiles=earth,0,line  the tray with this in hand   ?over=2  pointer above the third tile
       ?touch=1,0.02,0.6,0.2,0.5,hand[,AI];…   fingers: vessel, world angle, v, radius, pressure, element, whose
+      ?shatter=3,0.8,0.3    a blow, and how many seconds after it: vessel, force, seconds, u, v, seed
       ?hover=1,rim          where a hand is about to touch   ?mound=1.6,2,1.2,2  scooped up: x, z, height, clay
       ?embers=1,0.4;…  fires under way: link, share of the way (moves with play and warm)   ?streams=2,0.6;…  link, level
       ?draft=fire,1,x,z,x,z,…  or  water|wind,1,x,y,z[,target]   an edge that still hangs from the finger
@@ -33,6 +34,7 @@
       import { createRig } from '/src/hands/rig.ts'
       import { createTray } from '/src/hands/tray.ts'
       import { PIECES } from '/src/pieces/index.ts'
+      import { shatter } from '/src/core/tools/shatter.ts'
       import { createView } from '/src/view/view.ts'
 
       const query = new URLSearchParams(location.search)
@@ -157,6 +159,14 @@
         if (i < frames) beat += (step * world.bpm) / 60
       }
       beat = target
+      if (query.has('shatter')) {
+        const [id, force, seconds, bu = 0.05, bv = 0.6, seed = 7] = query.get('shatter').split(',').map(Number)
+        const vessel = world.vessels.find((v) => v.id === id)
+        const { map, count } = shatter(vessel.field, { u: bu, v: bv }, force, seed, 24)
+        for (const f of listeners) f({ kind: 'shatter', info: { id, force, u: bu, v: bv, map, count } })
+        const steps = Math.max(1, Math.round(seconds * 60))
+        for (let i = 0; i < steps; i++) { beat += (seconds / steps * world.bpm) / 60; draw(seconds / steps) }
+      }
       window.view = view
       window.world = world
       // Mean milliseconds per frame with the GPU kept busy. A timer query on an idle machine reads a throttled clock.
