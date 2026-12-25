@@ -173,3 +173,52 @@ test('a voice that goes on lights the vessel again when its fire has gone out', 
   await sing(0.5)
   expect(pot.kindled).toBe(true)
 })
+
+describe('of what a keyboard says besides its notes', () => {
+  async function knobs() {
+    const studio = openStudio()
+    const pot = studio.raise('甲')
+    studio.workshop.heat(pot.id, 0.5)
+    await studio.choose('鍵盤で刻む')
+    return {
+      ...studio, pot,
+      async turn(knob: number, ...values: number[]): Promise<void> {
+        for (const at of values) {
+          studio.say(0xb0, knob, at)
+          await studio.pass(0.05)
+        }
+      },
+    }
+  }
+
+  test('a knob that is turned gets the first quality that is left, as soon as it moves', async () => {
+    const { pot, remarks, turn } = await knobs()
+    await turn(74, 60, 61, 80)
+    expect(pot.heat).toBeCloseTo(80 / 127)
+    await turn(71, 0, 1, 127)
+    expect(pot).toMatchObject({ heat: 80 / 127, wet: 1 })
+    expect(remarks.slice(1)).toEqual(['このつまみは「熱」です', 'このつまみは「濡れ」です'])
+  })
+
+  test.each<[string, number[]]>([
+    ['one single value, however often', [100, 100, 100]],
+    ['all and nothing, as a switch does', [127, 0, 127, 0]],
+  ])('nothing is changed by %s, and it takes no quality away from a knob', async (_, values) => {
+    const { pot, turn } = await knobs()
+    const before = { ...pot }
+    for (const knob of [7, 10, 11, 91, 93]) await turn(knob, ...values)
+    expect(pot).toEqual(before)
+    await turn(74, 60, 61)
+    expect(pot.heat).toBeCloseTo(61 / 127)
+  })
+
+  test('nothing is changed by going from one of its sounds to the next, where it says how loud each of them is', async () => {
+    const { pot, pass, turn } = await knobs()
+    const before = { ...pot }
+    for (const loud of [100, 90, 110]) {
+      await turn(7, loud)
+      await pass(1.5)
+    }
+    expect(pot).toEqual(before)
+  })
+})
