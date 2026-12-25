@@ -56,21 +56,25 @@ export function createFinder(app: App, overlay: HTMLCanvasElement, video: HTMLVi
   return {
     draw(pot, phase, sight, delay) {
       const { lens } = app.hands
+      // It hangs on the same glass as the measurements, which have stretched it over the picture already.
+      const { size } = app.trace
+      const [width, height] = [innerWidth / size, innerHeight / size]
       const lift = app.frame.poses.get(pot.id)?.lift ?? 0
       const on = (v: number): { x: number; y: number; depth: number } => {
         const [x, y, z] = wallPoint(pot, COMB_ANGLE, v, phase)
-        return lens.spot([x, y + lift, z])
+        const spot = lens.spot([x, y + lift, z])
+        return { x: spot.x / size, y: spot.y / size, depth: spot.depth }
       }
       const [top, foot] = [on(heightOf(0)), on(heightOf(1))]
       const seen = Math.min(top.depth, foot.depth) > 0.05
       const shape = clamp((sight ?? { width: video.videoWidth, height: video.videoHeight }).width / (sight?.height ?? video.videoHeight), 0.5, 2.2)
-      const beside = seen ? Math.min(top.x, foot.x) - APART : innerWidth / 2
-      const w = Math.min(shape * clamp(seen ? foot.y - top.y : 0, TALL[0], Math.min(TALL[1], 0.6 * innerHeight)), Math.max(NARROW, beside - EDGE))
+      const beside = seen ? Math.min(top.x, foot.x) - APART : width / 2
+      const w = Math.min(shape * clamp(seen ? foot.y - top.y : 0, TALL[0], Math.min(TALL[1], 0.6 * height)), Math.max(NARROW, beside - EDGE))
       const h = w / shape
-      const x = clamp(beside - w, EDGE, innerWidth - EDGE - w)
-      const y = clamp((seen ? (top.y + foot.y) / 2 : innerHeight / 2) - h / 2, 86, Math.max(86, innerHeight - h - 60))
+      const x = clamp(beside - w, EDGE, width - EDGE - w)
+      const y = clamp((seen ? (top.y + foot.y) / 2 : height / 2) - h / 2, 86, Math.max(86, height - h - 60))
       const at = frac(phase)
-      const scale = overlay.width / innerWidth
+      const scale = overlay.width / width
 
       const pw = Math.min(1100, Math.round(w * scale))
       const ph = Math.round(pw / shape)

@@ -1,4 +1,5 @@
 import type { Camera, Contact, Engraving, FrameState, SoundHost, View, Workshop, World } from '../core/contract.ts'
+import { letterScale } from '../core/glass.ts'
 import { clamp } from '../core/math.ts'
 import { Packed, packWorld, unpackWorld } from '../core/pack.ts'
 import { createWorkshop, emptyWorld } from '../core/workshop.ts'
@@ -261,11 +262,12 @@ export async function createApp(parts: Parts): Promise<App> {
     gauge.read(frame.dt, width, height)
     trace.draw(frame, width, height, dpr, gauge.at)
     for (const coat of varnish) coat()
-    const nightAt = (x: number, y: number): number => inkOver(gauge.at(x, y))
-    whisper.draw(hands.whisper, width, height, { figures: trace.density > 0, ring: ringOf(hands.contact), nightAt })
+    const { size } = trace
+    const nightAt = (x: number, y: number): number => inkOver(gauge.at(x * size, y * size))
+    const { x, y } = hands.whisper
+    whisper.draw({ ...hands.whisper, x: x / size, y: y / size }, width / size, height / size, { figures: trace.density > 0, ring: ringOf(hands.contact) / size, nightAt })
 
-    const overTile = !hands.working && frame.tiles.some((t) => t.hover > 0.5 && t.alpha > 0.3 && within(t))
-    const wanted = hands.watching ? 'none' : overTile ? 'pointer' : cursorFor(hands.held, hands.working)
+    const wanted = hands.watching ? 'none' : hands.tray.over ? 'pointer' : cursorFor(hands.held, hands.working)
     if (wanted !== cursor) stage.style.cursor = cursor = wanted
     // Grey on grey cannot be read: the words change over quickly while the room passes through dusk.
     const ink = nightAt(70, 60).toFixed(2)
@@ -282,15 +284,13 @@ export async function createApp(parts: Parts): Promise<App> {
     const { depth } = hands.lens.spot(wallOf(stance, contact.angle, contact.v))
     return Math.max(7, contact.radius * hands.lens.scale(Math.max(0.05, depth)))
   }
-  const within = (t: FrameState['tiles'][number]): boolean => {
-    const { x, y } = hands.whisper
-    return x >= t.x - 6 && x <= t.x + t.w + 6 && y >= t.y - 6 && y <= t.y + t.h + 6
-  }
 
   function fit(): void {
     width = innerWidth
     height = innerHeight
     dpr = devicePixelRatio
+    trace.size = letterScale(width, height)
+    words.style.setProperty('--size', trace.size.toFixed(4))
     view.resize(width, height, dpr)
     hands.resize(width, height)
   }

@@ -47,7 +47,8 @@ export function createWhisper(root: HTMLElement): WhisperLine {
       if (words.textContent !== w.words || figures.textContent !== digits) {
         words.textContent = w.words
         figures.textContent = digits
-        wide = Math.ceil(text.getBoundingClientRect().width)
+        // Not the box on the screen: that one is stretched along with everything written on the glass.
+        wide = text.offsetWidth + 1
       }
       // Above the finger the measuring layer writes its own figures as soon as clay is touched.
       const below = ring > 0 ? w.y < height - 90 : w.y < 70

@@ -15,6 +15,8 @@ import { beats, clock, decibels, hertz, noteName } from './units.ts'
 export interface Trace {
   /** 0 nothing but what is touched or scanned · 1 what sounds · 2 everything that is known. */
   density: number
+  /** How many times larger than on a small screen everything is written and drawn, wherever it stands. */
+  size: number
   /** `behind` tells how bright the picture under this layer is at a point; without it the time of day has to do. */
   draw(frame: FrameState, cssWidth: number, cssHeight: number, dpr: number, behind?: (x: number, y: number) => number): void
 }
@@ -82,9 +84,13 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
 
   const trace: Trace = {
     density: 1,
-    draw(frame, width, height, dpr, behind) {
-      const w = Math.round(width * dpr)
-      const h = Math.round(height * dpr)
+    size: 1,
+    draw(frame, cssWidth, cssHeight, pixels, behind) {
+      const { size } = trace
+      const w = Math.round(cssWidth * pixels)
+      const h = Math.round(cssHeight * pixels)
+      // Everything below is laid out on a smaller sheet of glass, which is then stretched over the picture.
+      const [width, height, dpr] = [cssWidth / size, cssHeight / size, pixels * size]
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w
         canvas.height = h
@@ -94,14 +100,14 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       pen.lineWidth = 1
       pen.textBaseline = 'alphabetic'
       const byTheClock = 1 - smoothstep(0.25, 0.6, frame.dusk)
-      quill.brightness = behind ?? (() => byTheClock)
+      quill.brightness = behind ? (x, y) => behind(x * size, y * size) : () => byTheClock
 
       const spot = lens(frame.camera, width, height)
       for (const s of ear.follow(frame.runtime, workshop)) remember(s, frame)
       for (const id of memory.keys()) if (!workshop.vessel(id)) memory.delete(id)
       listenForEchoes(frame)
 
-      taken = frame.tiles.filter((t) => t.alpha > 0.1).map((t): Rect => [t.x - 8, t.y - 8, t.x + t.w + 8, t.y + t.h + 8])
+      taken = frame.tiles.filter((t) => t.alpha > 0.1).map((t): Rect => [t.x / size - 8, t.y / size - 8, (t.x + t.w) / size + 8, (t.y + t.h) / size + 8])
       if (trace.density > 0) {
         const arriving = new Map<number, number>()
         for (const link of workshop.world.links) edge(link, frame, spot, arriving)

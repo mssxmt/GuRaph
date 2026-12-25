@@ -35,12 +35,46 @@ describe('道具の板', () => {
     }
   })
 
+  test('広い画面では板も大きくなり、画面の下に収まったまま、近づけば起きる', () => {
+    const wide = { width: 3360, height: 1890 }
+    const [small, large] = [createTray(), createTray()]
+    run(small, 1.5)
+    run(large, 1.5, wide)
+    const [a, b] = [small, large].map((t) => t.tiles.filter((x) => x.face.kind === 'element'))
+    expect(b![0]!.w / a![0]!.w).toBeGreaterThan(1.3)
+    expect(Math.max(...b!.map((t) => t.y + t.h))).toBeLessThan(1890)
+    run(large, 6, wide)
+    const rest = large.tiles[0]!.y
+    run(large, 1, { ...wide, pointer: { x: 1680, y: 1890 - 170 } })
+    expect(large.tiles[0]!.y).toBeLessThan(rest - 40)
+  })
+
   test('見えている板を押すと、その面が返る', () => {
     const tray = createTray()
     run(tray, 1.5)
     const fire = tray.tiles.find((t) => t.glyph === '火')!
-    expect(tray.faceAt(fire.x + fire.w / 2, fire.y + fire.h / 2)).toEqual({ kind: 'element', element: 'fire' })
-    expect(tray.faceAt(800, 500)).toBeNull()
+    expect(tray.tileAt(fire.x + fire.w / 2, fire.y + fire.h / 2)?.face).toEqual({ kind: 'element', element: 'fire' })
+    expect(tray.tileAt(800, 500)).toBeNull()
+  })
+
+  test.each([[1600, 1000], [3360, 1890], [390, 844]])('%i×%i でも、隣り合う二枚のあいだに床は覗かない', (width, height) => {
+    const tray = createTray()
+    run(tray, 1.5, { width, height })
+    const row = tray.tiles.filter((t) => t.face.kind === 'element')
+    const y = row[0]!.y + row[0]!.h / 2
+    for (let x = row[0]!.x; x < row[5]!.x + row[5]!.w; x++) expect(tray.tileAt(x, y)).not.toBeNull()
+  })
+
+  test('名前を書き始める高さは、板が浮き上がっても隣の板と揃っている', () => {
+    const tray = createTray()
+    const pointer = { x: 0, y: 960 }
+    run(tray, 1.5)
+    const [water, fire] = ['水', '火'].map((glyph) => tray.tiles.find((t) => t.glyph === glyph)!)
+    const before = tray.tileAt(water!.x + 9, water!.y + 40)!.brow
+    pointer.x = fire!.x + fire!.w / 2
+    run(tray, 1, { pointer, held: held({ element: 'fire' }) })
+    expect(tray.tiles.find((t) => t.glyph === '火')!.y).toBeLessThan(fire!.y - 8)
+    expect(tray.tileAt(pointer.x, pointer.y)!.brow).toBeCloseTo(before, 0)
   })
 
   test('土を持つと、その上に土六枚と跡四枚が現れ、手放すと消える', () => {

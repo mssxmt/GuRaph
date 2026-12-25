@@ -335,8 +335,8 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       if (grip) return
       if (button === 'pan') return void (grip = panning(finger))
       if (button === 'look' || watching) return void (grip = looking(bench, finger))
-      const face = tray.faceAt(finger.x, finger.y)
-      if (face) return hands.take(face)
+      const tile = tray.tileAt(finger.x, finger.y)
+      if (tile) return hands.take(tile.face)
       guarded(() => {
         // Something may have vanished since the last frame, and what is not there cannot be taken hold of.
         survey()
@@ -507,8 +507,8 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
         const finger = { ...pointer, t: now }
         guarded(() => work(finger, dt))
       }
-      const face = pointer && !grip && !watching ? tray.faceAt(pointer.x, pointer.y) : null
-      hit = pointer && !grip && !face && !watching ? pick(lens, scene, pointer.x, pointer.y) : null
+      const tile = pointer && !grip && !watching ? tray.tileAt(pointer.x, pointer.y) : null
+      hit = pointer && !grip && !tile && !watching ? pick(lens, scene, pointer.x, pointer.y) : null
       if (probing !== null) {
         probing += dt
         scans.charge(...scanFrom(), probing)
@@ -524,7 +524,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
         const left = ease(mound.height, 0, 11, dt)
         mound = born || left < 0.015 ? null : { ...mound, height: left }
       }
-      speak(dt, face)
+      speak(dt, tile)
     },
   }
 
@@ -546,10 +546,10 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
     return top
   }
 
-  function speak(dt: number, face: TileFace | null): void {
+  function speak(dt: number, tile: ReturnType<Tray['tileAt']>): void {
     if (pointer) {
       whisper.x = pointer.x
-      whisper.y = pointer.y
+      whisper.y = tile?.brow ?? pointer.y
     }
     let words = ''
     let figures = ''
@@ -566,8 +566,8 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       lingering -= dt
       ;({ words, figures } = whisper)
       wanted = 1
-    } else if (face) {
-      ;[words, figures] = nameOf(face)
+    } else if (tile) {
+      ;[words, figures] = nameOf(tile.face)
       wanted = 1
     } else if (hit && pointer) {
       const id = 'id' in hit ? hit.id : 0

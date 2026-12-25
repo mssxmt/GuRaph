@@ -1,4 +1,5 @@
 import type { FrameState, View, Workshop } from '../core/contract.ts'
+import { letterScale } from '../core/glass.ts'
 import { clamp } from '../core/math.ts'
 import { type Director, createDirector } from '../hands/director.ts'
 import type { Trace } from '../trace/trace.ts'
@@ -69,6 +70,7 @@ function show(app: App, { createView, createTrace }: Means, seat: Window, left: 
   let [width, height, dpr] = [1, 1, 1]
   const fit = (): void => {
     ;[width, height, dpr] = [Math.max(1, seat.innerWidth), Math.max(1, seat.innerHeight), seat.devicePixelRatio]
+    trace.size = letterScale(width, height)
     view.resize(width, height, dpr)
   }
   fit()
