@@ -413,6 +413,26 @@ export function createTouch(room: Room, ghost: Ghost): Touch {
       return `ちぎりました。\n${vesselInWords(made, world, sound.runtime())}`
     },
 
+    async copy(a) {
+      const v = find(a.vessel)
+      const [fx, fz] = freeSpot(world, v.beats)
+      let twin: Vessel | null = null
+      await perform('hand', [{
+        after: 0.15, at: { vessel: v.id, u: 0, v: 0.05 },
+        run() {
+          twin = workshop.copy(v.id, (a.x as number | undefined) ?? fx, (a.z as number | undefined) ?? fz)
+          if (!twin) return
+          if (a.name) workshop.rename(twin.id, a.name as string)
+          const lit = (a.lit as boolean | undefined) ?? v.kindled
+          workshop.kindle(twin.id, lit)
+          if (lit) sound.ignite(twin.id, true)
+        },
+      }], 0.3)
+      const made = twin as Vessel | null
+      if (!made) throw new Error('これ以上は置けません。sink で一つ床に還すか、merge で重ねてください')
+      return `写しました。\n${vesselInWords(made, world, sound.runtime())}`
+    },
+
     async merge(a) {
       const [into, other] = [find(a.into), find(a.other)]
       if (into === other) throw new Error('同じ器どうしは重ねられません')

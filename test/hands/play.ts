@@ -271,6 +271,31 @@ scene('手 投げる', 'one', async (p, check) => {
   check('元の場所に戻る', Math.abs(await p.world((w) => w.vessels[0]!.x)) < 0.15, await p.world((w) => w.vessels[0]!.x))
 })
 
+scene('手 写す', 'one', async (p, check) => {
+  await p.app((a) => {
+    for (let i = 0; i < 5; i++) a.workshop.lay(1, i % 2 ? 1 : 5, { u: i / 5, v: 0.3 + i * 0.1 }, { u: i / 5 + 0.12, v: 0.3 + i * 0.1 }, { amount: 0.9 })
+  })
+  await p.key('1')
+  await p.tap(await p.mouth(1))
+  await p.page.keyboard.down('Alt')
+  await p.go(await p.wall(1, 0.03))
+  await p.wait(0.6)
+  const words = await p.app((a) => a.hands.whisper.words)
+  check('⌥ で写せることが、触る前に分かる', words.includes('写す'), words)
+  await p.down(await p.wall(1, 0.03))
+  await p.by(150, 0, 0.3)
+  await p.picture('17a-copying')
+  await p.by(230, 0, 0.4)
+  await p.up()
+  await p.page.keyboard.up('Alt')
+  await p.wait(0.5)
+  await p.picture('17b-copied')
+  check('同じ器が二つになる', (await p.world((w) => w.vessels.length)) === 2)
+  check('写しもすぐ鳴る', await p.app((a) => a.frame.runtime.vessels.get(2)!.burning))
+  await p.key('z')
+  check('一手で戻る', (await p.world((w) => w.vessels.length)) === 1)
+})
+
 scene('手 重ねる', 'two', async (p, check) => {
   await p.key('1')
   await p.down(await p.wall(1, 0.03))

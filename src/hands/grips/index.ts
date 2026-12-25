@@ -3,7 +3,7 @@ import type { Hit } from '../pick.ts'
 import { chattering, laying, rolling, scooping } from './earth.ts'
 import { linking, thickening } from './edges.ts'
 import { dimming, flaming, toggleFire } from './fire.ts'
-import { carrying, kneading, leaning, shaping, sliding, widening, wringing } from './hand.ts'
+import { carrying, copying, kneading, leaning, shaping, sliding, widening, wringing } from './hand.ts'
 import { looking, resting, tapping } from './look.ts'
 import { severing, scraping, sinking } from './void.ts'
 import { smoothing, wetting } from './water.ts'
@@ -56,16 +56,17 @@ function onVessel(bench: Bench, hit: VesselHit, finger: Finger): Grip {
   }
   // The disc belongs to the wheel, not to the wall: it is what one picks a vessel up by.
   const onDisc = zone === 'foot' && hit.point[1] <= 0
+  const lifting = (): Grip => (finger.alt ? copying : carrying)(bench, id, finger)
   switch (held.element) {
     case 'hand':
-      if (zone === 'foot') return finger.shift ? leaning(bench, id, finger) : carrying(bench, id, finger)
+      if (zone === 'foot') return finger.shift ? leaning(bench, id, finger) : lifting()
       if (zone === 'rim') return wringing(bench, hit, finger)
       return hit.edge ? shaping(bench, hit) : kneading(bench, hit, finger)
     case 'earth':
-      if (onDisc) return carrying(bench, id, finger)
+      if (onDisc) return lifting()
       return held.mark === 'rope' ? rolling(bench, hit, finger) : held.mark === 'chatter' ? chattering(bench, hit, finger) : laying(bench, hit, finger)
     case 'water':
-      return onDisc ? carrying(bench, id, finger) : zone === 'rim' ? linking(bench, 'water', id, finger) : smoothing(bench, hit, finger)
+      return onDisc ? lifting() : zone === 'rim' ? linking(bench, 'water', id, finger) : smoothing(bench, hit, finger)
     case 'fire':
       return flaming(bench, hit, finger)
     case 'wind':

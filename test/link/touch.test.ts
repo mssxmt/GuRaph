@@ -34,6 +34,7 @@ describe('one instruction', () => {
       ['world', { bpm: 70, scale: 'miyako', space: 0.9, dusk: 1, title: '夜半' }],
       ['move', { vessel: 3, x: 4, z: 2 }],
       ['tear', { vessel: 1, at: 2, pitch: 'E5' }],
+      ['copy', { vessel: 1, name: '写し' }],
       ['merge', { into: 1, other: 2 }],
       ['sink', { vessel: 3 }],
     ]

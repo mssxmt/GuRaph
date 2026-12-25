@@ -115,7 +115,7 @@ export function laying(bench: Bench, hit: VesselHit, finger: Finger): Grip {
           bodies.nudge(id, -rx * at.side * 3, -rz * at.side * 3, 1)
           if (piece) {
             joinFire(bench, piece.id)
-            return carrying(bench, piece.id, f, commit, true)
+            return carrying(bench, piece.id, f, commit, { deed: 'tear' })
           }
           commit()
           return idle

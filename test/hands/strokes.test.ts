@@ -169,6 +169,41 @@ describe('手', () => {
     expect(s.open()).toBe(0)
   })
 
+  test('⌥ を押しながら足を引くと、同じ器がもう一つ付いてくる', () => {
+    const w = world(jar(1, -1.7, 0))
+    dab(w.vessels[0]!.field, 0, 0.3, 0.5, 0.9, 0.03)
+    const s = createStage(w)
+    s.hold('hand')
+    s.press(s.floor(-1.7, 0.7), { alt: true })
+    s.slide(s.floor(1.9, 0.7), 0.6)
+    s.wait(0.3)
+    s.lift()
+    const [first, twin] = s.workshop.world.vessels
+    expect(first!.x).toBeCloseTo(-1.7, 6)
+    expect(twin!.x).toBeCloseTo(1.9, 1)
+    expect(Buffer.from(twin!.field.buffer).equals(Buffer.from(first!.field.buffer))).toBe(true)
+    expect(s.open()).toBe(0)
+    s.workshop.undo()
+    expect(s.workshop.world.vessels.map((v) => v.id)).toEqual([1])
+  })
+
+  test('写しを元の器の上で放すか、⌥ を押して触れただけなら、何も起きなかったことになる', () => {
+    const s = createStage(world(jar(1, -1.7, 0)))
+    s.hold('hand')
+    const { profile } = structuredClone(s.workshop.vessel(1)!)
+    s.press(s.floor(-1.7, 0.7), { alt: true })
+    s.slide(s.floor(-1.5, 0.75), 0.3)
+    s.wait(0.2)
+    expect(s.workshop.world.vessels).toHaveLength(2)
+    s.lift()
+    s.press(s.floor(-1.7, 0.7), { alt: true })
+    s.lift()
+    expect(s.workshop.world.vessels.map((v) => v.id)).toEqual([1])
+    expect(s.workshop.vessel(1)!.profile).toEqual(profile)
+    expect(s.open()).toBe(0)
+    expect(s.workshop.undo()).toBe(false)
+  })
+
   test('櫛を上へずらすと歯の段ごとに高くなり、叩くと世界の音階が替わる', () => {
     const s = createStage()
     s.hold('hand')
