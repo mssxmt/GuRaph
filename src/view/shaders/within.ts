@@ -184,8 +184,8 @@ void scored(int i, Place p, vec3 core, vec3 star, float hot, float seed, float w
 
   // ---- the lines of the scale run around like those of a stave, brightest where the comb reads
   vec3 tooth = toothAt(p.uv.y, layer);
-  float thin = max(px * .7, .0011), reading = exp(-sq((fract(p.turn - COMB_ANGLE + .5) - .5) / .022));
-  float stave = exp(-sq((p.uv.y - tooth.r) * p.slope / thin)) * min(1., .0020 / thin) * mix(.40, 1., tooth.g) * smoothstep(2.5, 7., tooth.b * p.slope / px);
+  float foot = max(px, length(vec2(dFdx(vG.y), dFdy(vG.y))) * p.slope), thin = max(foot * .7, .0011), reading = exp(-sq((fract(p.turn - COMB_ANGLE + .5) - .5) / .022));
+  float stave = exp(-sq((p.uv.y - tooth.r) * p.slope / thin)) * min(1., .0020 / thin) * mix(.40, 1., tooth.g) * smoothstep(2.5, 7., tooth.b * p.slope / foot);
   skin += (vec3(.55, .72, 1.) * night * .020 + star * .050 * fall) * stave * (1. + 6. * reading) * (1. - .7 * hot) * whole;
   skin *= 1. - .5 * stave * day * whole;
 

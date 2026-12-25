@@ -456,9 +456,10 @@ void main() {
   float hv = s.slope.y;
   float total = s.a.x + s.a.y + s.a.z + s.a.w + s.b.x + s.b.y;
   float cover = smoothstep(.02, .30, total);
-  // the ceramic keeps its print lines; the beads are fire-polished
+  // The ceramic keeps its print lines; the beads are fire-polished, and so is clear glass, all but a trace of them: a line
+  // that is mirrored in ribs comes apart into a zigzag.
   float bulge = fract(py) - .5;
-  hv += -sin(bulge * TAU) * .022 * H * seen * (1. - cover) * (1. - s.gold);
+  hv += -sin(bulge * TAU) * (bodyId == 0 ? .002 : .022) * H * seen * (1. - cover) * (1. - s.gold);
   vec2 slope = s.slope;
   vec3 N = normalize(cross(Xu + er * slope.x, Xv + er * hv));
   N = normalize(mix(N, Nw, .72 * s.gold)); // a seam only a few columns wide would sparkle like foil
@@ -729,8 +730,9 @@ void main() {
     // The teeth of the comb, ruled into the wall as hairlines. Always drawn they would turn the vessel into a gauge, so
     // they only come up where the comb reads and where a hand is.
     vec3 tooth = toothAt(v, layer);
-    float up = length(Xv), hair = max(pixel * .62, .0013);
-    float rule = exp(-sq((v - tooth.r) * up / hair)) * min(1., .0022 / hair) * mix(.5, 1., tooth.g) * smoothstep(2.5, 6., tooth.b * up / pixel);
+    // A pixel's own size is not enough here: next to a silhouette the wall runs through many teeth within one of them.
+    float up = length(Xv), foot = max(pixel, length(vec2(dFdx(vG.y), dFdy(vG.y))) * up), hair = max(foot * .62, .0013);
+    float rule = exp(-sq((v - tooth.r) * up / hair)) * min(1., .0022 / hair) * mix(.5, 1., tooth.g) * smoothstep(2.5, 6., tooth.b * up / foot);
     float asked = .05 + .42 * exp(-sq((fract(turn - COMB_ANGLE + .5) - .5) / .035)) + .55 * V7[i].z * (.25 + .75 * smoothstep(.25, .9, nv));
     vec3 fl = vec3(0), ft = vec3(1);
     if (FINGERS > 0) {
