@@ -4,7 +4,7 @@ import { clamp } from '../core/math.ts'
 import type { Floor } from './desk.ts'
 import { SLOW, STRAIGHT } from './engrave-image.ts'
 import { type Sight, columnsOf } from './engrave-sight.ts'
-import { isBare, press } from './engrave.ts'
+import { asItIs, isBare, press } from './engrave.ts'
 import { hire } from './hire.ts'
 import { clock } from './length.ts'
 import { createFinder } from './viewfinder.ts'
@@ -115,6 +115,7 @@ async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLC
     close()
     throw new Error('これ以上は置けません')
   }
+  const isUnused = asItIs(workshop, pot)
   scanned.add(pot)
   sound.ignite(pot.id, true)
   hands.beholdAll()
@@ -220,7 +221,7 @@ async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLC
     over()
     // Hands may have been on it as well, and what they put there lately is all there is of it.
     const isEmpty = isThere() && isBare(pot)
-    if (isEmpty) workshop.sink(pot.id)
+    if (isUnused()) workshop.sink(pot.id)
     return wrote && !isEmpty ? '見えたものを刻みました' : '線が見つかりませんでした'
   }
   track.addEventListener('ended', () => app.menu.remark(end()))

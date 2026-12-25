@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { COLS, type Vessel, type World } from '../../src/core/contract.ts'
+import { COLS, type Vessel, type Workshop, type World } from '../../src/core/contract.ts'
 import { createWorkshop, emptyWorld } from '../../src/core/workshop.ts'
 import { CHUNK } from '../../src/kiln/engrave-voice.ts'
 import type { Listener } from '../../src/kiln/microphone.ts'
@@ -178,6 +178,17 @@ describe('while a camera writes a wall', () => {
   test('and has seen nothing, the vessel stays all the same if there is something else on its wall in the end', async () => {
     const { workshop, names, press, pot } = await scanning()
     workshop.lay(pot.id, 1, { u: 0.5, v: 0.5 }, { u: 0.6, v: 0.5 })
+    await press('KeyC')
+    expect(names()).toEqual(['眼'])
+  })
+
+  test.each<[string, (w: Workshop, id: number) => void]>([
+    ['given it another shape', (w, id) => w.setTwist(id, 0.3)],
+    ['tied it to itself', (w, id) => void w.trail(id, id)],
+    ['carried it elsewhere', (w, id) => w.move(id, 3, 3)],
+  ])('and has seen nothing, the vessel stays all the same if a hand has %s', async (_, deed) => {
+    const { workshop, names, press, pot } = await scanning()
+    deed(workshop, pot.id)
     await press('KeyC')
     expect(names()).toEqual(['眼'])
   })
