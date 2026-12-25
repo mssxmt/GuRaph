@@ -54,8 +54,10 @@ export class Master {
       sum += hl * hl + hr * hr
     }
     const now = sum / (2 * BLOCK)
-    if (!(now < 1e6)) this.reset(L, R)
-    else if (now > 1e-6) this.power += (now - this.power) * (1 - Math.exp(-BLOCK / (this.rate * (now > this.power ? 0.9 : 3.5))))
+    // Whatever broke is still in some filter or in the reverb, and would keep everything silent for as long as this
+    // engine lives. An exception ends it, and the host seats another.
+    if (!(now < 1e6)) throw new Error('the sound is no longer a number')
+    if (now > 1e-6) this.power += (now - this.power) * (1 - Math.exp(-BLOCK / (this.rate * (now > this.power ? 0.9 : 3.5))))
     const aim = this.leaning && this.power > 1e-7 ? clamp((AIM / Math.sqrt(this.power)) ** PULL, 0.3, 2) : 1
     const lean = this.lean + (aim - this.lean) * (1 - Math.exp(-BLOCK / (this.rate * 1.2)))
     const target = this.volume * lean
@@ -95,13 +97,5 @@ export class Master {
     delayL.copyWithin(0, BLOCK)
     delayR.copyWithin(0, BLOCK)
     this.level = Math.max(loudest, this.level * Math.exp(-BLOCK / (this.rate * 0.18)))
-  }
-
-  /** Should never happen; if it does, one block of silence is better than a dead performance. */
-  private reset(L: Float32Array, R: Float32Array): void {
-    L.fill(0)
-    R.fill(0)
-    this.power = 0
-    this.dcL = this.dcR = this.pdL = this.pdR = this.lowL = this.lowR = 0
   }
 }
