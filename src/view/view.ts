@@ -769,34 +769,34 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, film?:
   interface Late { program: Program; practise: (() => void)[]; ready: boolean }
   let late: { within: Late; shards: Late; breaks: Late } | null = null
   let pictures = 0
-  function fetch(t: NonNullable<typeof targets>): void {
+  function fetch(): void {
     if (!late) {
       if (!film && ++pictures < 3) return
       late = {
-        within: lately(program('within', VESSEL_VERT, WITHIN_FRAG), () => gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_INT, 0), mirrorMesh.vao),
-        shards: lately(program('shards', SHARDS_VERT, SHARDS_FRAG), () => gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 1), fractures.sample.vao),
-        breaks: lately(program('breaks', BREAK_VERT, BREAK_FRAG), () => gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 1), fractures.sample.vao),
+        within: lately(program('within', VESSEL_VERT, WITHIN_FRAG), () => gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_INT, 0), mirrorMesh.vao, false),
+        shards: lately(program('shards', SHARDS_VERT, SHARDS_FRAG), () => gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 1), fractures.sample.vao, true),
+        breaks: lately(program('breaks', BREAK_VERT, BREAK_FRAG), () => gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 1), fractures.sample.vao, true),
       }
     }
     // One step a frame, as each of them stops the picture for a moment on the first day. A film waits: it has no second first frame.
     for (;;) {
       const next = Object.values(late).find((l) => !l.ready && (film || l.program.ready))
       if (!next) return
-      gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
       next.practise.shift()!()
       next.ready = next.practise.length === 0
       if (!film) return
     }
   }
-  function lately(p: Program, draw: () => void, vao: WebGLVertexArrayObject): Late {
-    const once = (blend: boolean) => (): void => {
+  function lately(p: Program, draw: () => void, vao: WebGLVertexArrayObject, mirrored: boolean): Late {
+    const once = (target: 'main' | 'mirror', blend: boolean) => (): void => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, targets![target].framebuffer)
       if (blend) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA) }
       p.use()
       gl.bindVertexArray(vao)
       draw()
       gl.disable(gl.BLEND)
     }
-    return { program: p, practise: [once(false), once(true)], ready: false }
+    return { program: p, practise: [once('main', false), once('main', true), ...(mirrored ? [once('mirror', false)] : [])], ready: false }
   }
 
   /**
@@ -844,7 +844,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, film?:
     allocate()
     const t = targets!
     if (!rehearsed) rehearse(t)
-    fetch(t)
+    fetch()
     timer.poll()
     const actors = gather(frame)
     remember(actors, frame.dt)

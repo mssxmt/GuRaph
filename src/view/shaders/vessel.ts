@@ -191,7 +191,17 @@ ${HEAT}
 ${PULSE}
 ${PROBE}
 uniform int uIndex;
+#ifdef SHARDS
+// Nobody looks through a shard for long. What a whole wall shows of the room behind it is left out, and with that a good
+// part of what there is to compile.
+const int uPlain = 1;
+#undef PROBED
+#define PROBED(i) false
+#undef FINGERS
+#define FINGERS 0
+#else
 uniform int uPlain;
+#endif
 in vec3 vP;
 in vec4 vG;
 out vec4 oColor;
@@ -296,9 +306,6 @@ void main() {
   if (mine < .5) discard;
   vec2 steep = vec2(mix(vShares.y - vShares.x, vShares.w - vShares.z, vAt.y) * ${float(SHARD_COLS)} / (TAU * w.x), (low.y - low.x) * ${float(SHARD_ROWS)} / H);
   float cut = (mine - .5) / max(length(steep), 1.);
-  // White-hot as it breaks, a dull line while it hangs there, and bright again as it closes.
-  float ardour = 9. * exp(-uBroken.z * 11.) + .55 + 2.6 * smoothstep(.42, .84, uBroken.z);
-  vec3 fresh = mix(vec3(1., .46, .10), vec3(1., .74, .40), clamp(ardour * .16, 0., 1.)) * ardour * (exp(-sq(cut / .0065)) + .10 * exp(-cut / .022));
   vec3 V = vEye - vP;
 #else
   vec3 V = uEye.xyz - vP;
@@ -307,6 +314,12 @@ void main() {
   V /= away;
   float pixel = uMisc.x * away;
   float day = uMood.y;
+#ifdef SHARDS
+  // White-hot as it breaks, a dull line while it hangs there, and bright again as it closes. Never thinner than a pixel:
+  // multisampling does not smooth what is discarded, and from afar the line fell apart into dots.
+  float ardour = 9. * exp(-uBroken.z * 11.) + .55 + 2.6 * smoothstep(.42, .84, uBroken.z);
+  vec3 fresh = mix(vec3(1., .46, .10), vec3(1., .74, .40), clamp(ardour * .16, 0., 1.)) * ardour * (exp(-sq(cut / max(.0065, pixel * 1.3))) + .10 * exp(-cut / .022));
+#endif
   vec3 core = corePos(i);
   vec3 fromCore = vP - core;
   float dw = length(fromCore);
