@@ -77,6 +77,8 @@ export class Pot {
   coolIn = 0
   coolCount = 0
   breath = 0
+  /** Energy it has put into the room since it was raised, for whoever has to weigh the vessels against each other. */
+  given = 0
   gainL = 0
   gainR = 0
   send = 0

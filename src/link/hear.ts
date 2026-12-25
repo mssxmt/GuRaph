@@ -1,6 +1,5 @@
 import { ENGINE_LATENCY, Engine, type EngineEvent } from '../audio/engine.ts'
 import { mirror } from '../audio/messages.ts'
-import { blendShots, stillRuntime } from '../audio/snapshot.ts'
 import type { World } from '../core/contract.ts'
 import { clamp } from '../core/math.ts'
 import { noteName } from '../trace/units.ts'
@@ -12,11 +11,10 @@ export interface Take {
   right: Float32Array
   rate: number
   events: EngineEvent[]
-  /** Mean power of each vessel over the whole take, before the master. */
-  power: Map<number, number>
+  /** Energy each vessel put into the room, before the master. What was poured away counts for the one it was poured into. */
+  given: Map<number, number>
 }
 
-const CHUNK = 2048
 const RATE = 48000
 
 export function perform(world: World, seconds: number): Take {
@@ -26,17 +24,8 @@ export function perform(world: World, seconds: number): Take {
   engine.process(new Float32Array(ENGINE_LATENCY), new Float32Array(ENGINE_LATENCY))
   const n = Math.round(seconds * RATE)
   const [left, right] = [new Float32Array(n), new Float32Array(n)]
-  const runtime = stillRuntime()
-  const power = new Map<number, number>()
-  let count = 0
-  for (let at = 0; at < n; at += CHUNK, count++) {
-    engine.process(left.subarray(at, at + CHUNK), right.subarray(at, at + CHUNK))
-    const shot = engine.snapshot()
-    blendShots(shot, shot, 1, runtime)
-    for (const [id, v] of runtime.vessels) power.set(id, (power.get(id) ?? 0) + v.level * v.level)
-  }
-  for (const [id, sum] of power) power.set(id, sum / Math.max(1, count))
-  return { left, right, rate: RATE, events: engine.drain(), power }
+  engine.process(left, right)
+  return { left, right, rate: RATE, events: engine.drain(), given: engine.given() }
 }
 
 /** ITU-R BS.1770 at 48 kHz: a shelf for the head, a high-pass for how little deep notes count. */
@@ -77,8 +66,10 @@ export interface Heard {
   /** Share of the power per band, summing to 1. */
   bands: number[]
   centroid: number
-  /** 0 a pure tone … 1 white noise. */
+  /** 0 a pure tone … 1 white noise. Distortion alone does not raise it: what it adds is harmonics, not noise. */
   roughness: number
+  /** 0 a single partial … 1 every twelfth of an octave filled alike. */
+  fullness: number
   /** 0 mono … 1 the sides have nothing in common. */
   width: number
   onsetsPerBeat: number
@@ -117,14 +108,18 @@ export function measure(take: Take, bpm: number): Heard {
   const mono = left.map((l, i) => (l + right[i]!) / 2)
   const size = 4096
   const bands = new Float64Array(BANDS.length)
-  let [weight, sum, flat, flatWeight] = [0, 0, 0, 0]
+  const steps12 = Math.floor(12 * Math.log2(12000 / 100))
+  let [weight, sum, flat, flatWeight, full, fullWeight] = [0, 0, 0, 0, 0, 0]
   const looks = Math.min(160, Math.max(8, Math.floor(n / size)))
   for (let k = 0; k < looks; k++) {
     const s = spectrumAt(mono, ((k + 0.5) / looks) * n, size)
     let [logs, powers, count] = [0, 0, 0]
+    const fine = new Float64Array(steps12)
     for (let i = 1; i < s.length; i++) {
       const hz = (i * rate) / size
       const p = s[i]! ** 2
+      const step = Math.floor(12 * Math.log2(hz / 100))
+      if (step >= 0 && step < steps12) fine[step]! += p
       const band = BANDS.findIndex(([, lo, hi]) => hz >= lo && hz < hi)
       if (band >= 0) bands[band]! += p
       // Ears weigh octaves, not hertz.
@@ -140,15 +135,31 @@ export function measure(take: Take, bpm: number): Heard {
     }
     flat += (Math.exp(logs / count) / (powers / count)) * powers
     flatWeight += powers
+    const amplitude = Math.sqrt(fine.reduce((a, b) => a + b, 0))
+    full += spread(fine) * amplitude
+    fullWeight += amplitude
   }
   const total = bands.reduce((a, b) => a + b, 0) || 1
 
   return {
     loudness, peakDb: 20 * Math.log10(peak + 1e-9), bars, bands: Array.from(bands, (b) => b / total),
     centroid: weight > 0 ? 2 ** (sum / weight) : 0, roughness: flatWeight > 0 ? Math.sqrt(flat / flatWeight) : 0,
+    fullness: fullWeight > 0 ? full / fullWeight : 0,
     width: clamp(1 - lr / Math.sqrt(ll * rr + 1e-12), 0, 1),
     onsetsPerBeat: onsets(mono, rate) / ((n / rate) * (bpm / 60)), notes: heardNotes(mono, rate),
   }
+}
+
+/** Entropy of the amplitudes, as a share of the most there could be. */
+function spread(powers: Float64Array): number {
+  const sum = powers.reduce((a, p) => a + Math.sqrt(p), 0)
+  if (sum <= 0) return 0
+  let entropy = 0
+  for (const p of powers) {
+    const share = Math.sqrt(p) / sum
+    if (share > 0) entropy -= share * Math.log(share)
+  }
+  return entropy / Math.log(powers.length)
 }
 
 /** Moments at which the spectrum suddenly gains energy. */
@@ -221,12 +232,17 @@ export function inWords(world: World, take: Take, heard: Heard): string {
     `音量  ${signed(heard.loudness)} LUFS  最大 ${signed(heard.peakDb)} dB  小節ごとの幅 ${(Math.max(...real) - Math.min(...real)).toFixed(1)} dB`,
     `流れ  ${sparkline(heard.bars)}（一文字が 4 拍）`,
     `帯域  ${BANDS.map(([name, lo], i) => `${name}(${lo < 1000 ? lo : `${lo / 1000}k`}〜) ${signed(db(heard.bands[i]!), 0)}`).join('  ')}  dB`,
-    `質感  ${heard.centroid < 260 ? '暗い' : heard.centroid < 700 ? '落ち着いた明るさ' : heard.centroid < 1600 ? '明るい' : 'とても明るい'}（重心 ${Math.round(heard.centroid)} Hz）  ${heard.roughness < 0.12 ? '澄んでいる' : heard.roughness < 0.3 ? '少しざらつく' : 'ざらざらしている'}（${heard.roughness.toFixed(2)}）  左右の広がり ${heard.width.toFixed(2)}  打点 ${heard.onsetsPerBeat.toFixed(1)} 回/拍`,
+    `質感  ${heard.centroid < 150 ? '暗い' : heard.centroid < 420 ? '落ち着いた明るさ' : heard.centroid < 1200 ? '明るい' : 'とても明るい'}（重心 ${Math.round(heard.centroid)} Hz）  ${heard.fullness < 0.6 ? '隙間が多い' : heard.fullness < 0.8 ? '倍音が厚い' : '隙間なく詰まっている'}（${heard.fullness.toFixed(2)}）  ${heard.roughness < 0.08 ? '澄んでいる' : heard.roughness < 0.25 ? '少しざらつく' : 'ざらざらしている'}（${heard.roughness.toFixed(2)}）  左右の広がり ${heard.width.toFixed(2)}  打点 ${heard.onsetsPerBeat.toFixed(1)} 回/拍`,
     `音名  ${heard.notes.join(' ') || '—'}`,
   )
-  const strongest = Math.max(...take.power.values(), 1e-12)
-  const shares = [...take.power].sort((a, b) => b[1] - a[1])
-  if (shares.length > 1) lines.push(`器    ${shares.map(([id, p]) => `${who(id)} ${p < 1e-9 ? '無音' : `${signed(db(p / strongest), 0)} dB`}`).join('  ')}（いちばん大きい器を 0 として）`)
+  const strongest = Math.max(...take.given.values(), 1e-12)
+  const shares = [...take.given].sort((a, b) => b[1] - a[1])
+  const share = ([id, p]: [number, number]): string => {
+    if (p > strongest * 1e-7) return `${who(id)} ${signed(db(p / strongest), 0)} dB`
+    const into = world.links.find((l) => l.kind === 'water' && l.from === id)
+    return into ? `${who(id)} は #${into.to} を通して鳴る` : `${who(id)} 無音`
+  }
+  if (shares.length > 1) lines.push(`器    ${shares.map(share).join('  ')}（いちばん大きい器を 0 として）`)
   const fire = take.events.flatMap((e) => {
     const at = `${e.beat.toFixed(0)} 拍`
     if (e.kind === 'ignite') return [`${at} ${who(e.id)} が燃える`]
@@ -253,7 +269,7 @@ function advise(world: World, take: Take, h: Heard): string[] {
   if (rumble + low < 0.02) said.push('低い支えがありません。意図でなければ、熔銅か黒曜を低い所に少し置くと落ち着きます')
   if (high + air > 0.4) said.push('高い音が強く、耳に刺さります。高い所の盛りを薄くするか、輪郭の口元を細くしてください')
   if (h.onsetsPerBeat > 9) said.push('打点が詰まりすぎて、一つ一つが聞こえません。間を空けると、残した音が際立ちます')
-  const shares = [...take.power].sort((a, b) => b[1] - a[1])
+  const shares = [...take.given].sort((a, b) => b[1] - a[1])
   const [first, second] = shares
   if (first && second && first[1] > second[1] * 16 && second[1] > 0) said.push(`#${first[0]} だけが飛び抜けて大きく、ほかの器が隠れています`)
   const real = h.bars.filter((b) => b > -70)

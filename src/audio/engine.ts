@@ -160,6 +160,11 @@ export class Engine {
     return this.stage.events.splice(0)
   }
 
+  /** Energy each vessel has put into the room so far. The meters of the snapshot are for the eye and saturate. */
+  given(): Map<number, number> {
+    return new Map(this.pots.map((p) => [p.id, p.given]))
+  }
+
   snapshot(time = this.stage.time): Float64Array {
     const { stage } = this
     const dt = BLOCK / this.rate
@@ -497,6 +502,7 @@ export class Engine {
     let sum = 0
     let low = 0
     let high = 0
+    let given = 0
     let { lpL, lpH } = pot
     for (let i = 0; i < BLOCK; i++) {
       gl += sl
@@ -506,8 +512,11 @@ export class Engine {
       const r = busR[i]!
       nextL[i] = l
       nextR[i] = r
-      mixL[i]! += l * gl
-      mixR[i]! += r * gr
+      const heardL = l * gl
+      const heardR = r * gr
+      mixL[i]! += heardL
+      mixR[i]! += heardR
+      given += heardL * heardL + heardR * heardR
       sendL[i]! += (l * 0.8 + r * 0.2) * gs
       sendR[i]! += (r * 0.8 + l * 0.2) * gs
       const m = (l + r) * 0.5
@@ -522,6 +531,7 @@ export class Engine {
     pot.send = toSend * girth
     pot.lpL = lpL
     pot.lpH = lpH
+    pot.given += given
     const meter = (was: number, power: number, gain: number): number => {
       const now = Math.min(1, Math.sqrt(power / BLOCK) * gain)
       return now > was ? was + (now - was) * 0.35 : was * 0.991
