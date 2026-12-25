@@ -1,6 +1,17 @@
 import type { Camera } from '../core/contract.ts'
 import { eyeOf } from '../core/geometry.ts'
 import { TAU, type Vec3, add, clamp, dot, ease, lerp, normalize, scale, sub, turnDelta } from '../core/math.ts'
+import { createLens } from './lens.ts'
+
+/** A vessel as the camera has to make room for it: the wheel lies on the floor, the wall stands within it. */
+export interface Bulk {
+  x: number
+  z: number
+  /** Of the wheel. */
+  radius: number
+  girth: number
+  height: number
+}
 
 export interface Rig {
   /** What is drawn. The same object for ever, so others may hold on to it. */
@@ -15,7 +26,7 @@ export interface Rig {
   release(): void
   /** Turn around this point from now on, without changing the picture. */
   pivot(p: Vec3): void
-  behold(things: readonly { x: number; z: number; radius: number; height: number }[], aspect: number): void
+  behold(things: readonly Bulk[], aspect: number): void
   glide(to: Partial<Camera>, seconds?: number): void
   wander(on: boolean): void
   resize(height: number): void
@@ -32,6 +43,9 @@ const NEAREST = 0.14
 const FOLLOW_RATE = 22
 const FRICTION = 3.4
 const TURNS_PER_PIXEL = 0.00052
+/** Shares of the picture the vessels may fill. Names stand to the right of them, the tray lies below, the sky answers above. */
+const ROOM = { left: 0.11, right: 0.85, top: 0.24, bottom: 0.82 } as const
+const CLOSEST = 5.2
 
 export const HOME: Readonly<Camera> = { target: [0, 0.92, 0], yaw: -0.035, pitch: 0.052, distance: 7.4, fov: 0.095 }
 
@@ -120,21 +134,34 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
     },
     behold(things, aspect) {
       if (!things.length) return rig.glide(HOME)
-      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
-      for (const t of things) {
-        x0 = Math.min(x0, t.x - t.radius)
-        x1 = Math.max(x1, t.x + t.radius)
-        z0 = Math.min(z0, t.z - t.radius)
-        z1 = Math.max(z1, t.z + t.radius)
+      const outline = things.flatMap((t) =>
+        [[0, t.radius], [t.height, t.girth]].flatMap(([y, r]) =>
+          Array.from({ length: 8 }, (_, i): Vec3 => [t.x + r! * Math.cos((i / 8) * TAU), y!, t.z + r! * Math.sin((i / 8) * TAU)]),
+        ),
+      )
+      const mean = (f: (t: Bulk) => number): number => things.reduce((sum, t) => sum + f(t), 0) / things.length
+      const to: Camera = { ...copy(goal), target: [mean((t) => t.x), 0.85, mean((t) => t.z)], pitch: clamp(camera.pitch, 0.055, 0.09), distance: 12 }
+      // A sphere around everything would leave most of the picture empty: vessels stand side by side on a floor seen
+      // at a low angle. What counts is where they come to lie in the picture, and that has no closed form.
+      for (let round = 0; round < 14; round++) {
+        const lens = createLens(to, aspect, 1)
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+        for (const p of outline) {
+          const s = lens.spot(p)
+          x0 = Math.min(x0, s.x / aspect)
+          x1 = Math.max(x1, s.x / aspect)
+          y0 = Math.min(y0, s.y)
+          y1 = Math.max(y1, s.y)
+        }
+        const aside = ((x0 + x1 - ROOM.left - ROOM.right) / 2) * aspect
+        const below = (y0 + y1 - ROOM.top - ROOM.bottom) / 2
+        const unit = 1 / lens.scale(to.distance)
+        const away: Vec3 = [-Math.sin(to.yaw * TAU), 0, -Math.cos(to.yaw * TAU)]
+        to.target = add(to.target, add(scale(lens.right, aside * unit), scale(away, (-below * unit) / Math.sin(to.pitch * TAU))))
+        const tight = Math.max((x1 - x0) / (ROOM.right - ROOM.left), (y1 - y0) / (ROOM.bottom - ROOM.top))
+        to.distance = clamp(to.distance * tight, CLOSEST, DISTANCE_MAX)
       }
-      const target: Vec3 = [(x0 + x1) / 2, 0.85, (z0 + z1) / 2]
-      let reach = 0
-      for (const t of things)
-        for (const y of [0, t.height]) reach = Math.max(reach, Math.hypot(t.x - target[0], y - target[1], t.z - target[2]) + t.radius)
-      const half = (goal.fov * TAU) / 2
-      const narrow = Math.min(half, Math.atan(Math.tan(half) * aspect))
-      const distance = clamp((reach * 1.12) / Math.sin(narrow), 5.2, DISTANCE_MAX)
-      rig.glide({ target, distance, pitch: clamp(camera.pitch, 0.055, 0.09) })
+      rig.glide(to)
     },
     glide(to, seconds = 1.15) {
       const end = copy({ ...goal, ...to })

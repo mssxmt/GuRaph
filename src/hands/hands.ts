@@ -368,7 +368,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
     },
     beholdAll() {
       rig.behold(
-        workshop.world.vessels.map((v) => ({ x: v.x, z: v.z, radius: footprintOf(v).radius, height: v.height })),
+        workshop.world.vessels.map((v) => ({ x: v.x, z: v.z, radius: footprintOf(v).radius, girth: Math.max(...v.profile), height: v.height })),
         size.width / size.height,
       )
     },
@@ -456,7 +456,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       rested = here === place ? rested + dt : 0
       place = here
       const burning = runtime.vessels.get(id)?.burning ?? false
-      words = hintAt(held, hit, burning, uses, guiding)?.words ?? ''
+      words = hintAt(held, hit, burning, uses, guiding, pointer)?.words ?? ''
       figures = figuresAt(hit, held, workshop.world, runtime, lens)
       wanted = rested > HESITATION && hit.kind !== 'sky' ? 1 : 0
     }

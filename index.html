@@ -168,6 +168,29 @@
         letter-spacing: 0;
         opacity: 0.7;
       }
+      .menu li button.scale { position: relative; display: block; width: 216px; height: 58px; padding: 0; touch-action: none; }
+      .menu li button.scale::before { display: none; }
+      .scale svg { display: block; width: 216px; height: 34px; margin-top: 2px; overflow: visible; }
+      .scale path { fill: none; stroke: var(--ink); stroke-width: 0.7; stroke-linejoin: round; opacity: 0.72; transition: opacity 0.3s; }
+      .scale:hover path, .scale:focus-visible path { opacity: 1; }
+      .scale::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: -2px;
+        width: 0.5px;
+        height: 42px;
+        background: var(--ink);
+        transform: translateX(calc(var(--at) * 216px));
+      }
+      .scale span {
+        position: absolute;
+        left: calc(var(--at) * 216px);
+        top: 43px;
+        white-space: nowrap;
+        transform: translateX(calc(var(--at) * -100%));
+        font-size: 11px;
+      }
       .menu [aria-busy]::before { width: 16px; margin-right: -0.2em; animation: busy 1.1s ease-in-out infinite alternate; }
       @keyframes busy { from { opacity: 0.2; } }
       @media (prefers-reduced-motion: reduce) {

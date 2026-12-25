@@ -10,7 +10,7 @@ const breath = (peak: number, crest = 0.5) => (t: number): number =>
  * place. Two choirs share one fire: while the first sings of D the second is cold, and the other way round.
  */
 export function calm(): World {
-  const k = new Kit({ title: '凪', bpm: 56, scale: 'just', root: 2, space: 0.88, seed: 20 })
+  const k = Kit.fresh({ title: '凪', bpm: 56, scale: 'just', root: 2, space: 0.88, seed: 20 })
 
   const ground = k.vessel({
     name: '凪', at: [0.2, -2.9], body: 'copper', beats: 32, height: 1.7, outline: [0.42, 0.66, 0.8, 0.74, 0.56, 0.5], wet: 0.72, heat: 0.02, lit: true,

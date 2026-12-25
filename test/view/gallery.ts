@@ -1,7 +1,7 @@
 /**
  * Takes a set of pictures of dev/view.html in one muted headless Chrome.
  *
- *   node test/view/gallery.ts <out-dir> name="dusk=1&beat=3.2" other="dusk=0" [--size 1600x1000] [--port 4640]
+ *   node test/view/gallery.ts <out-dir> name="dusk=1&beat=3.2" other="dusk=0" [--size 1600x1000] [--dpr 1] [--port 4640]
  *
  * With no names it takes the standard set. Exits 1 when a page logged an error.
  */
@@ -35,7 +35,7 @@ const browser = await chromium.launch({
 })
 let failed = false
 try {
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 })
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: Number(flags.get('dpr') ?? 1) })
   page.on('pageerror', (e) => { failed = true; console.error(`pageerror: ${e.message}`) })
   page.on('console', (m) => {
     if (m.type() === 'error' || m.type() === 'warning') { failed ||= m.type() === 'error'; console.error(`${m.type()}: ${m.text()}`) }

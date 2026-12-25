@@ -108,20 +108,35 @@ describe('視点', () => {
     expect(Math.abs(rig.camera.yaw - held)).toBeLessThan(0.002)
   })
 
-  test('全体を見渡すと、すべての器が画面に収まる', () => {
-    const rig = createRig(H)
-    const things = [{ x: -5, z: -3, radius: 1.2, height: 2 }, { x: 4, z: 2, radius: 1, height: 3 }, { x: 0, z: 0, radius: 1, height: 1 }]
-    rig.behold(things, W / H)
-    settle(rig, 3)
-    const lens = lensOf(rig)
-    for (const t of things)
-      for (const [dx, y] of [[-t.radius, 0], [t.radius, 0], [-t.radius, t.height], [t.radius, t.height]] as const) {
-        const s = lens.spot([t.x + dx, y, t.z])
-        expect(s.x).toBeGreaterThan(0)
-        expect(s.x).toBeLessThan(W)
-        expect(s.y).toBeGreaterThan(0)
-        expect(s.y).toBeLessThan(H)
-      }
+  test('全体を見渡すと、すべての器が画面いっぱいに、試料の列にかからず収まる', () => {
+    const crowd = [
+      { x: -5, z: -3, radius: 1.2, girth: 0.8, height: 2 },
+      { x: 4, z: 2, radius: 1, girth: 0.9, height: 3 },
+      { x: 0, z: 0, radius: 1, girth: 0.5, height: 1 },
+    ]
+    const row = [-6, -2, 2, 6].map((x) => ({ x, z: 0, radius: 1.4, girth: 0.7, height: 1.6 }))
+    const column = [-6, -2, 2, 6].map((z) => ({ x: 0, z, radius: 1.4, girth: 0.7, height: 1.6 }))
+    for (const things of [crowd, row, column])
+      for (const width of [W, H * 0.8, H * 2.4])
+        for (const yaw of [0, 0.3]) {
+          const rig = createRig(H)
+          rig.glide({ yaw }, 0.1)
+          settle(rig, 0.5)
+          rig.behold(things, width / H)
+          settle(rig, 3)
+          const lens = createLens(rig.camera, width, H)
+          const at = things.flatMap((t) =>
+            [[t.radius, 0], [t.girth, t.height]].flatMap(([r, y]) =>
+              [[r!, 0], [-r!, 0], [0, r!], [0, -r!]].map(([dx, dz]) => lens.spot([t.x + dx!, y!, t.z + dz!])),
+            ),
+          )
+          const [xs, ys] = [at.map((s) => s.x / width), at.map((s) => s.y / H)]
+          expect(Math.min(...xs)).toBeGreaterThan(0.08)
+          expect(Math.max(...xs)).toBeLessThan(0.88)
+          expect(Math.min(...ys)).toBeGreaterThan(0.2)
+          expect(Math.max(...ys)).toBeLessThan(0.85)
+          expect(Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))).toBeGreaterThan(0.5)
+        }
   })
 
   test('滑っていく視点は静かに動き出し、行き先でぴたりと止まる', () => {

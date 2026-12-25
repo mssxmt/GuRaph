@@ -1,8 +1,9 @@
 import {
-  CLAYS, CLAY_SPECS, COLS, type ClayId, type Element, type LinkKind, ROWS, type ScaleId, type SoundHost, type Vessel, type Workshop, type Zone,
+  CLAYS, CLAY_SPECS, COLS, type ClayId, type Element, type LinkKind, ROWS, type ScaleId, type SoundHost, type Vessel, type Workshop, type World, type Zone,
 } from '../core/contract.ts'
 import { packWorld } from '../core/pack.ts'
 import { octaves, teethOf } from '../core/pitch.ts'
+import { grow, sow } from '../grow/grow.ts'
 import { noteName } from '../trace/units.ts'
 import { check, toolSpec } from './catalog.ts'
 import { type Act, type Gesture, type Ghost } from './ghost.ts'
@@ -16,6 +17,8 @@ export interface Room {
   sound: Pick<SoundHost, 'runtime' | 'running' | 'ignite' | 'play' | 'stop'>
   /** Etch a few words into the floor. */
   say(text: string, x: number, z: number): void
+  /** Put another piece on the floor and let it play. */
+  open(world: World): Promise<void>
   /** Show that somebody is looking at this place. */
   glance(x: number, z: number): void
   /** What is on the screen right now, as base64 JPEG. */
@@ -291,6 +294,19 @@ export function createTouch(room: Room, ghost: Ghost): Touch {
       return `形を変えました。\n${vesselInWords(v, world, sound.runtime())}`
     },
 
+    async grow(a) {
+      const seed = (a.seed as number | undefined) ?? Math.floor(Math.random() * 2 ** 31)
+      const mood = a.mood as number
+      if (a.vessel === undefined) {
+        await room.open(grow(seed, mood))
+        return `種 ${seed} から「${world.title}」が生えました。${silentStill()}\n${worldInWords(world, sound.runtime())}`
+      }
+      const v = find(a.vessel)
+      const around = slide(undefined, 10, 0.8, () => {}).map((act, i) => ({ ...act, at: { vessel: v.id, u: (i + 1) / 10.001, v: 0.15 + 0.07 * i } }))
+      await perform('earth', [...around, { after: 0, run: () => sow(workshop, v, seed, mood) }])
+      return `種 ${seed} から書き直しました。\n${vesselInWords(v, world, sound.runtime())}`
+    },
+
     async knead(a) {
       const v = find(a.vessel)
       const how = a.how as 'smooth' | 'scrape' | 'push' | 'fold' | 'shatter'
@@ -395,6 +411,26 @@ export function createTouch(room: Room, ghost: Ghost): Touch {
       const made = piece as Vessel | null
       if (!made) throw new Error('これ以上は置けません')
       return `ちぎりました。\n${vesselInWords(made, world, sound.runtime())}`
+    },
+
+    async copy(a) {
+      const v = find(a.vessel)
+      const [fx, fz] = freeSpot(world, v.beats)
+      let twin: Vessel | null = null
+      await perform('hand', [{
+        after: 0.15, at: { vessel: v.id, u: 0, v: 0.05 },
+        run() {
+          twin = workshop.copy(v.id, (a.x as number | undefined) ?? fx, (a.z as number | undefined) ?? fz)
+          if (!twin) return
+          if (a.name) workshop.rename(twin.id, a.name as string)
+          const lit = (a.lit as boolean | undefined) ?? v.kindled
+          workshop.kindle(twin.id, lit)
+          if (lit) sound.ignite(twin.id, true)
+        },
+      }], 0.3)
+      const made = twin as Vessel | null
+      if (!made) throw new Error('これ以上は置けません。sink で一つ床に還すか、merge で重ねてください')
+      return `写しました。\n${vesselInWords(made, world, sound.runtime())}`
     },
 
     async merge(a) {

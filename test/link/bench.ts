@@ -14,6 +14,7 @@ export function bench(world: World = emptyWorld(5)) {
     workshop,
     sound: { running: true, runtime: () => runtime, ignite: (id, on) => void lit.set(id, on), play: () => {}, stop: () => {} },
     say: (text) => void said.push(text),
+    open: async (piece) => workshop.load(piece),
     glance: () => {},
     picture: async () => null,
   }

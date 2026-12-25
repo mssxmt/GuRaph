@@ -200,11 +200,14 @@ export function wringing(bench: Bench, hit: VesselHit, finger: Finger): Grip {
 const FLING = 1000
 const CALM = 420
 
+/** Where the vessel in the hand came from, when it did not stand on the floor before. */
+type Origin = { deed: 'tear' } | { deed: 'copy'; of: number } | null
+
 /** Carrying a vessel over the floor, onto another one, or up into the air and letting it fall. */
-export function carrying(bench: Bench, id: number, finger: Finger, commit = openStep(bench.workshop), torn = false): Grip {
+export function carrying(bench: Bench, id: number, finger: Finger, commit = openStep(bench.workshop), origin: Origin = null): Grip {
   const { workshop, sound, bodies } = bench
   const motion = createMotion(finger.x, finger.y, finger.t)
-  const shown: Partial<Shown> = { over: { vessel: id, zone: 'foot' }, words: wordsFor(torn ? 'tear' : 'move') }
+  const shown: Partial<Shown> = { over: { vessel: id, zone: 'foot' }, words: wordsFor(origin?.deed ?? 'move') }
   const first = workshop.vessel(id)!
   const floor = bench.lens.floor(finger.x, finger.y)
   const offset = floor ? [first.x - floor[0], first.z - floor[1]] as const : [0, 0] as const
@@ -213,6 +216,8 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
   let airborne = false
 
   const depthOf = (x: number, z: number): number => bench.lens.spot([x, HOVER, z]).depth
+  /** Put back where it was taken from, a copy has never been. */
+  const home = (under: number | null): boolean => origin?.deed === 'copy' && under === origin.of
 
   function land(speed: number): void {
     const vessel = workshop.vessel(id)
@@ -246,7 +251,7 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
       if (!vessel) return
       const { lens } = bench
       motion.add(f.x, f.y, f.t)
-      if (motion.reach <= SLOP && !torn) return
+      if (motion.reach <= SLOP && !origin) return
       const [vx, vy] = motion.velocity(f.t, 0.07)
       if (!airborne && -vy > FLING && -vy > 1.4 * Math.abs(vx)) {
         // Going up the picture also means going away over the floor. Take back what the flick has already moved.
@@ -275,20 +280,22 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
       if (Math.abs(dx) + Math.abs(dz) > 1e-5) workshop.move(id, spot.x, spot.z)
       onto = spot.onto
       const under = onto === null ? undefined : workshop.vessel(onto)
-      bodies.carry(id, under ? under.height + 0.16 : torn ? 0.3 : 0.07)
+      bodies.carry(id, under ? under.height + 0.16 : origin ? 0.3 : 0.07)
       // Jelly: the rim trails behind.
       if (dt > 0) bodies.pull(id, (-dx / dt) * 0.045, (-dz / dt) * 0.045)
       if (Math.hypot(vx, vy) < CALM) calm = { x: spot.x, z: spot.z, px: f.x, py: f.y }
-      shown.words = under ? wordsFor('merge') : wordsFor(torn ? 'tear' : 'move')
+      shown.words = under && !home(onto) ? wordsFor('merge') : wordsFor(origin?.deed ?? 'move')
       shown.figures = under ? `${vessel.name} + ${under.name}` : `x ${signed(spot.x, 2)}  z ${signed(spot.z, 2)}`
     },
     end(f) {
       const vessel = workshop.vessel(id)
       if (!vessel) return commit()
-      if (isTap(motion, f.t) && !torn) {
+      if (isTap(motion, f.t) && !origin) {
         bodies.loosen(id)
         sound.knock(id, 0.04, 0.5 + 0.5 * f.pressure)
         bench.did('knock')
+      } else if (home(onto)) {
+        workshop.sink(id)
       } else if (airborne) {
         const up = -motion.velocity(f.t, 0.07)[1] / bench.lens.scale(depthOf(vessel.x, vessel.z))
         return bodies.toss(id, clamp(up, 0, 8), land)
@@ -300,7 +307,7 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
         bench.did('merge')
       } else {
         bodies.loosen(id)
-        bench.did(torn ? 'tear' : 'move')
+        bench.did(origin?.deed ?? 'move')
       }
       commit()
     },
@@ -309,6 +316,37 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
       if (airborne) sound.hold(id, false)
       commit()
     },
+  }
+}
+
+/** Pulls a second one out of a vessel. Nothing is made before the hand moves, or a mere touch would leave a twin behind. */
+export function copying(bench: Bench, id: number, finger: Finger): Grip {
+  const motion = createMotion(finger.x, finger.y, finger.t)
+  let carried: Grip | null = null
+  return {
+    get shown() {
+      return carried?.shown ?? { over: { vessel: id, zone: 'foot' }, words: wordsFor('copy') }
+    },
+    get vessel() {
+      return carried?.vessel ?? id
+    },
+    step(f, dt) {
+      motion.add(f.x, f.y, f.t)
+      if (!carried && motion.reach > SLOP) {
+        const { workshop } = bench
+        const { x, z } = workshop.vessel(id)!
+        const commit = openStep(workshop)
+        const twin = workshop.copy(id, x, z)
+        if (twin && isBurning(bench, id)) setAlight(bench, twin.id, true)
+        carried = twin ? carrying(bench, twin.id, finger, commit, { deed: 'copy', of: id }) : carrying(bench, id, finger, commit)
+      }
+      carried?.step(f, dt)
+    },
+    end(f) {
+      if (carried) carried.end(f)
+      else bench.sound.knock(id, 0.04, 0.5 + 0.5 * f.pressure)
+    },
+    cancel: () => carried?.cancel(),
   }
 }
 

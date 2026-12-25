@@ -97,14 +97,8 @@ void main() {
 }
 `
 
-export const FINISH_FRAG = /* glsl */ `
-${COMMON}
-uniform sampler2D uImage;
-uniform sampler2D uBloom;
-uniform float uBloomGain;
-in vec2 vUv;
-out vec4 oColor;
-
+/** From light to print. Needs COMMON. */
+export const FILM = /* glsl */ `
 // AgX by Troy Sobotka, polynomial fit by Benjamin Wrensch: saturated lights walk to white the way film does
 // instead of clipping to a primary.
 vec3 agx(vec3 c) {
@@ -120,21 +114,39 @@ vec3 agxOut(vec3 c) {
               -.0980208811401368, 1.15190312990417, -.0980434501171241,
               -.0990297440797205, -.0989611768448433, 1.15107367264116) * c;
 }
-void main() {
-  vec3 c = texelFetch(uImage, ivec2(gl_FragCoord.xy), 0).rgb;
-  c += (textureLod(uBloom, vUv, 0.).rgb) * uBloomGain;
-  vec2 q = (vUv - .5) * vec2(uSize.x / uSize.y, 1.);
-  c *= 1. - mix(.10, .30, uMood.x) * smoothstep(.25, 1.15, length(q));
+// at: position in the picture, 0..1
+vec3 printed(vec3 c, vec2 at) {
+  vec2 q = (at - .5) * vec2(uSize.x / uSize.y, 1.);
+  float night = uMood.x;
+  c *= 1. - mix(.10, .30, night) * smoothstep(.25, 1.15, length(q));
   c = agx(c * uRoom.z);
   float l = luma(c);
-  float night = uMood.x;
   c = max(l + (c - l) * mix(1.25, 1.55, night), 0.);
   c = pow(c, vec3(mix(1.30, 1.34, night)));
   c = agxOut(c);
   // film has a floor and a ceiling: the white room must reach paper white, space must reach black
-  c = (c - mix(.030, .036, night)) / mix(.80, .90, night);
+  return (c - mix(.030, .036, night)) / mix(.80, .90, night);
+}
+`
+
+/** Reads the developed picture. The canvas may be finer than the picture, so that letters stay sharp on large screens. */
+export const PICTURE = /* glsl */ `
+uniform sampler2D uImage;
+uniform sampler2D uBloom;
+uniform float uBloomGain;
+vec3 pictureAt(vec2 at) { return textureLod(uImage, at, 0.).rgb + textureLod(uBloom, at, 0.).rgb * uBloomGain; }
+`
+
+export const FINISH_FRAG = /* glsl */ `
+${COMMON}
+${FILM}
+${PICTURE}
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  vec3 c = printed(pictureAt(vUv), vUv);
   float grain = hash12(gl_FragCoord.xy + fract(TIME) * 211.) + hash12(gl_FragCoord.yx + 37. + fract(TIME) * 97.) - 1.;
-  c += grain * mix(.006, .010, night) * (1. - .6 * luma(clamp(c, 0., 1.)));
+  c += grain * mix(.006, .010, uMood.x) * (1. - .6 * luma(clamp(c, 0., 1.)));
   oColor = vec4(clamp(c, 0., 1.), 1.);
 }
 `

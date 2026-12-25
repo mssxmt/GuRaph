@@ -90,6 +90,30 @@ describe('器の柔らかさ', () => {
     }
   })
 
+  test('降りてくる器は、近づくほどゆっくりになり、床を突き抜けずに収まる', () => {
+    const b = createBodies()
+    b.arrive(1, 6)
+    b.step(FRAME)
+    let last = b.poseOf(1).lift
+    let speed = Infinity
+    let frames = 0
+    while (b.aloft(1) && frames++ < 600) {
+      b.step(FRAME)
+      const { lift } = b.poseOf(1)
+      expect(lift).toBeGreaterThanOrEqual(0)
+      // The last centimetre is taken in one step.
+      if (b.aloft(1)) {
+        expect(last - lift).toBeLessThanOrEqual(speed + 1e-6)
+        speed = last - lift
+      }
+      last = lift
+    }
+    expect(frames * FRAME).toBeGreaterThan(2)
+    expect(frames * FRAME).toBeLessThan(5)
+    for (let i = 0; i < 180; i++) b.step(FRAME)
+    expect(b.poses.size).toBe(0)
+  })
+
   test('放り投げると弧を描いて落ち、投げた速さで床に当たり、一度だけ知らせる', () => {
     const b = createBodies()
     const speeds: number[] = []

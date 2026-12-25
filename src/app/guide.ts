@@ -63,7 +63,7 @@ export function createGuide(finished: boolean): Guide {
       if (current >= 0 && !written.some((w) => w.lesson === current)) {
         // Let the last one fade before the next one is cut.
         const place = written.length === 0 && waited > 0.8 ? placeFor(current, world, yaw) : null
-        if (place) written.push({ lesson: current, yaw, engraving: { ...place, text: LESSONS[current]!, size: 0.085, align: 'center', alpha: 0 } })
+        if (place) written.push({ lesson: current, yaw, engraving: { ...place, text: LESSONS[current]!, size: 0.085, align: 'center', alpha: 0, yaw } })
       }
       for (const w of written) {
         if (w.lesson === current) {

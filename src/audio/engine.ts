@@ -25,6 +25,8 @@ const GLASS_LIKE = [1, 1.506, 2.271, 3.02]
 const SEAM = [1, 1.471, 2.093, 3.36]
 const WALL = [1, 1.583, 2.241, 2.917]
 const TAP = [1, 1.83, 2.6, 0]
+/** Seconds a vessel that was taken away takes to go under. */
+const SINKING = 0.25
 
 /** The whole instrument as one function from messages to samples. Knows nothing of browsers. */
 export class Engine {
@@ -34,6 +36,8 @@ export class Engine {
   private readonly reverb: Reverb
   readonly master: Master
   private readonly pots: Pot[] = []
+  /** Taken away, but still fading: cutting them off would leave a crack in the sound. */
+  private readonly sunken: Pot[] = []
   private readonly env = new Float32Array(BLOCK)
   private readonly zero = new Float32Array(BLOCK)
   private readonly path = new Float64Array(BLOCK + 1)
@@ -58,7 +62,7 @@ export class Engine {
     switch (m.kind) {
       case 'reset':
         stage.clear()
-        this.pots.length = 0
+        for (const pot of this.pots.splice(0)) this.drown(pot)
         this.streams.clear()
         return
       case 'world':
@@ -81,7 +85,7 @@ export class Engine {
         return
       case 'sunk': {
         const i = this.pots.findIndex((p) => p.id === m.id)
-        if (i >= 0) this.pots.splice(i, 1)
+        if (i >= 0) this.drown(this.pots.splice(i, 1)[0]!)
         stage.remove(m.id)
         return
       }
@@ -189,6 +193,21 @@ export class Engine {
     return undefined
   }
 
+  /** The stage lets go of the wheel. It stands still, nothing on it is struck any more, and what rings goes under. */
+  private drown(pot: Pot): void {
+    const { wheel, finger } = pot
+    wheel.from = wheel.to
+    wheel.turnsFrom = wheel.turns
+    wheel.burning = false
+    wheel.sungFrom = wheel.sungTo = wheel.cooling = 0
+    finger.clay = finger.tooth = -1
+    pot.echo = -1
+    pot.inL.fill(0)
+    pot.inR.fill(0)
+    pot.sinking = Math.ceil((SINKING * this.rate) / BLOCK)
+    this.sunken.push(pot)
+  }
+
   private step(): void {
     const { stage, pots, mixL, mixR, sendL, sendR } = this
     this.air.tick()
@@ -200,6 +219,11 @@ export class Engine {
     sendL.fill(0)
     sendR.fill(0)
     for (const pot of pots) this.sing(pot)
+    for (let s = this.sunken.length - 1; s >= 0; s--) {
+      const pot = this.sunken[s]!
+      this.sing(pot)
+      if (--pot.sinking === 0) this.sunken.splice(s, 1)
+    }
     for (const pot of pots) {
       const { outL, outR } = pot
       pot.outL = pot.nextL
@@ -496,9 +520,15 @@ export class Engine {
     let gl = pot.gainL
     let gr = pot.gainR
     let gs = pot.send
-    const sl = (toL * girth - gl) / BLOCK
-    const sr = (toR * girth - gr) / BLOCK
-    const ss = (toSend * girth - gs) / BLOCK
+    // Going under starts from where the vessel was heard last. Its water is cut already, and by its own place it would
+    // come up once more before it goes.
+    const under = (pot.sinking - 1) / pot.sinking
+    const endL = pot.sinking > 0 ? gl * under : toL * girth
+    const endR = pot.sinking > 0 ? gr * under : toR * girth
+    const endS = pot.sinking > 0 ? gs * under : toSend * girth
+    const sl = (endL - gl) / BLOCK
+    const sr = (endR - gr) / BLOCK
+    const ss = (endS - gs) / BLOCK
     let sum = 0
     let low = 0
     let high = 0
@@ -528,9 +558,9 @@ export class Engine {
       low += lpL * lpL
       high += (m - lpH) * (m - lpH)
     }
-    pot.gainL = toL * girth
-    pot.gainR = toR * girth
-    pot.send = toSend * girth
+    pot.gainL = endL
+    pot.gainR = endR
+    pot.send = endS
     pot.lpL = lpL
     pot.lpH = lpH
     pot.deepL = deepL

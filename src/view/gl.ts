@@ -145,6 +145,48 @@ export function createTarget(gl: GL, o: TargetOptions): Target {
   }
 }
 
+/** Instances gathered anew every frame. */
+export class Batch {
+  data: Float32Array
+  count = 0
+  readonly stride: number
+  readonly buffer: WebGLBuffer
+  constructor(gl: GL, stride: number, capacity: number) {
+    this.stride = stride
+    this.data = new Float32Array(stride * capacity)
+    this.buffer = gl.createBuffer()
+  }
+  push(...values: number[]): void {
+    const o = this.count * this.stride
+    if (o + this.stride > this.data.length) {
+      const bigger = new Float32Array(this.data.length * 2)
+      bigger.set(this.data)
+      this.data = bigger
+    }
+    this.data.set(values, o)
+    this.count++
+  }
+  upload(gl: GL): void {
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
+    gl.bufferData(gl.ARRAY_BUFFER, this.data.subarray(0, this.count * this.stride), gl.DYNAMIC_DRAW)
+  }
+}
+
+/** A vertex array whose attributes advance once per instance. */
+export function instanced(gl: GL, batch: Batch, sizes: readonly number[], first = 0, vao = gl.createVertexArray()): WebGLVertexArrayObject {
+  gl.bindVertexArray(vao)
+  gl.bindBuffer(gl.ARRAY_BUFFER, batch.buffer)
+  let offset = 0
+  sizes.forEach((size, k) => {
+    gl.enableVertexAttribArray(first + k)
+    gl.vertexAttribPointer(first + k, size, gl.FLOAT, false, batch.stride * 4, offset * 4)
+    gl.vertexAttribDivisor(first + k, 1)
+    offset += size
+  })
+  gl.bindVertexArray(null)
+  return vao
+}
+
 /** Results arrive a few frames late; querying synchronously would stall the pipeline it is supposed to measure. */
 export class GpuTimer {
   private readonly gl: GL

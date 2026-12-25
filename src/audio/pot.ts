@@ -76,6 +76,8 @@ export class Pot {
   echoForce = 0
   coolIn = 0
   coolCount = 0
+  /** Blocks until a vessel that was taken away can no longer be heard. 0 while it stands on the floor. */
+  sinking = 0
   breath = 0
   /**
    * Energy it has put into the room since it was raised, for whoever has to weigh the vessels against each other.
