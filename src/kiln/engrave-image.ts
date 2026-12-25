@@ -80,11 +80,27 @@ export interface Lines {
   clays: Int8Array
 }
 
+/** How a picture is looked at. */
+export interface Gaze {
+  /** From the stroke of a pen to that of a broad brush: standard deviations in rows of the picture. */
+  nibs: readonly number[]
+  /** How much a colour stands out, compared to lightness. */
+  vivid: number
+  /** Rows around a point that decide what it takes to stand out there. 0: the same everywhere. */
+  near: number
+}
+export const DRAWING: Gaze = { nibs: [1.1, 2, 3.6], vivid: 0, near: 0 }
+/**
+ * A room is lit unevenly: beside a sheet of paper under a lamp nothing else would count. And a red pen is hardly lighter
+ * than the desk it lies on.
+ */
+export const CAMERA: Gaze = { nibs: [0.9, 1.5, 2.6], vivid: 1.3, near: 14 }
+
 /** Its clearest lines, as many as fit into `room` points. */
-export function linesIn(picture: Picture, room: number): Lines | null {
+export function linesIn(picture: Picture, room: number, gaze = DRAWING): Lines | null {
   const { width: w, height: h } = picture
   const colours = labOf(picture)
-  const drawn = linesOf(colours, w, h, room)
+  const drawn = linesOf(colours, w, h, room, gaze)
   return drawn && { lines: drawn.lines, clays: claysOf(colours, drawn, w, h) }
 }
 
@@ -138,9 +154,6 @@ function labOf({ data, width, height }: Picture): Lab {
 // Lines
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** From the stroke of a pen to that of a broad brush: standard deviations in rows of the picture. */
-const NIBS = [1.1, 2, 3.6] as const
-
 interface Drawing {
   /** How clearly every point stands out as part of a line, 0 … 1. */
   lines: Float32Array
@@ -149,12 +162,19 @@ interface Drawing {
 }
 
 /** The lines of a picture, for no more than about `room` points. */
-function linesOf({ l, paper }: Lab, w: number, h: number, room: number): Drawing | null {
-  const blurred = [...NIBS.flatMap((s) => [s, 1.6 * s])].map((s) => gauss(l, w, h, s))
-  const differences = NIBS.map((_, i) => blurred[2 * i]!.map((v, k) => v - blurred[2 * i + 1]![k]!))
-  const ink = paper === null ? isInk(l, differences[0]!) : paper === 1
-  const out = new Float32Array(w * h)
-  for (const d of differences) for (let i = 0; i < out.length; i++) out[i] = Math.max(out[i]!, ink ? -d[i]! : d[i]!)
+function linesOf({ l, a, b, paper }: Lab, w: number, h: number, room: number, { nibs, vivid, near }: Gaze): Drawing | null {
+  const against = (x: Float32Array, s: number): Float32Array => {
+    const [fine, broad] = [gauss(x, w, h, s), gauss(x, w, h, 1.6 * s)]
+    return fine.map((v, k) => v - broad[k]!)
+  }
+  const ink = paper === null ? isInk(l, against(l, nibs[0]!)) : paper === 1
+  const seen = vivid > 0 ? l.map((v, i) => v + (ink ? -vivid : vivid) * Math.hypot(a[i]!, b[i]!)) : l
+  let out = new Float32Array(w * h)
+  for (const s of nibs) {
+    const d = against(seen, s)
+    for (let i = 0; i < out.length; i++) out[i] = Math.max(out[i]!, ink ? -d[i]! : d[i]!)
+  }
+  if (near > 0) out = evened(out, w, h, near)
 
   const strong = out.toSorted()
   // The water rises until no more is above it than there is room for. Lines get thinner that way, but none of them breaks off.
@@ -173,6 +193,19 @@ function linesOf({ l, paper }: Lab, w: number, h: number, room: number): Drawing
     for (const { cells } of kept) for (const i of cells) lines[i] = 0.35 + 0.65 * smoothstep(least, full, out[i]!)
     return { lines, ink }
   }
+}
+
+/** Everything measured by what is usual around it, and of what is broad only its ridge. */
+function evened(x: Float32Array, w: number, h: number, near: number): Float32Array<ArrayBuffer> {
+  const clear = x.map((v) => Math.max(0, v - PAPER))
+  const usual = gauss(clear, w, h, near)
+  const mean = usual.reduce((sum, v) => sum + v, 0) / usual.length + 1e-6
+  return clear.map((v, i) => {
+    const y = Math.floor(i / w)
+    let top = v
+    for (let j = Math.max(0, y - 2); j <= Math.min(h - 1, y + 2); j++) top = Math.max(top, clear[j * w + (i % w)]!)
+    return v < 0.72 * top ? 0 : (PAPER * v) / (0.5 * (usual[i]! + mean))
+  })
 }
 
 /** Dark lines on bright paper, or light in the dark? Most of what is photographed is seen by its light. */
