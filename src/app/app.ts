@@ -108,7 +108,7 @@ export async function createApp(parts: Parts): Promise<App> {
   const sound = parts.createSoundHost()
   sound.attach(workshop)
   if (wishes.has('mute')) sound.setVolume(0)
-  const view = parts.createView(stage, workshop)
+  let view = parts.createView(stage, workshop)
   const trace = parts.createTrace(parts.trace, workshop)
   trace.density = notes.read('density', 1)
 
@@ -124,7 +124,7 @@ export async function createApp(parts: Parts): Promise<App> {
   const guide = createGuide(notes.read('guided', false))
   const dusk = createDusk(workshop.world.dusk ?? AT_REST)
   const governor = createGovernor()
-  const gauge = createGauge(stage, 1 - dusk.value)
+  let gauge = createGauge(stage, 1 - dusk.value)
   const keeper = createKeeper(workshop, async () => shelf.write(PIECE, await packWorld(workshop.world)))
 
   const contacts: Contact[] = []
@@ -231,6 +231,20 @@ export async function createApp(parts: Parts): Promise<App> {
   addEventListener('resize', fit)
   fit()
 
+  // A driver that restarts or a machine that wakes up can take everything on the graphics card away. The browser gives
+  // it back only to a page that says here that it will draw again, and gives it back empty.
+  stage.addEventListener('webglcontextlost', (event) => {
+    event.preventDefault()
+    view.dispose()
+    menu.remark('描画が途切れました。戻らなければ、ページを読み込み直してください')
+  })
+  stage.addEventListener('webglcontextrestored', () => {
+    view = parts.createView(stage, workshop)
+    gauge = createGauge(stage, gauge.at(width / 2, height / 2))
+    fit()
+    menu.remark('描画が戻りました')
+  })
+
   /** One after the other: first those that already sound, then those the fire has yet to reach. */
   const arrive = ({ vessels }: World): void =>
     [...vessels].sort((a, b) => Number(b.kindled) - Number(a.kindled)).forEach((v, i) => hands.bodies.arrive(v.id, 4 * 1.55 ** i))
@@ -240,7 +254,10 @@ export async function createApp(parts: Parts): Promise<App> {
   })
 
   const app: App = {
-    workshop, sound, view, trace, hands, camera: hands.rig.camera, menu, canvas: stage, frame, contacts, engravings, receivers, keys,
+    workshop, sound, trace, hands, camera: hands.rig.camera, menu, canvas: stage, frame, contacts, engravings, receivers, keys,
+    get view() {
+      return view
+    },
     get touching() {
       return hands.touching
     },
