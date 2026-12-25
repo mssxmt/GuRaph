@@ -467,6 +467,14 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     const tooth = ear.tooth(vessel.id, c.v)
     const u = frac(c.angle - COMB_ANGLE - (vessel.twist + now.gust.twist) * (c.v - 0.5) + now.phase)
     const side = p.x + 170 > width ? -1 : 1
+    const align: CanvasTextAlign = side === 1 ? 'left' : 'right'
+    // A chord has a finger every few pixels: everything there is to say about each of them would lie on top of the next.
+    if (frame.contacts.some((other) => other !== c && other.vessel === c.vessel && other.by === c.by)) {
+      inkFor(p.x + (r + 24) * side, p.y)
+      pen.fillStyle = ink(1)
+      if (tooth) write(noteName(tooth.hz), p.x + (r + 10) * side, p.y + 3.5, 10, align)
+      return
+    }
     const x = p.x + (r + 30) * side
     const y = p.y - r - 16
     pen.strokeStyle = ink(0.5)
@@ -474,7 +482,6 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     pen.moveTo(p.x + r * 0.72 * side, p.y - r * 0.72)
     pen.lineTo(x - 5 * side, y - 3)
     pen.stroke()
-    const align: CanvasTextAlign = side === 1 ? 'left' : 'right'
     inkFor(x + 50 * side, y)
     pen.fillStyle = ink(1)
     if (tooth) write(`${noteName(tooth.hz)}  ${hertz(tooth.hz)} Hz`, x, y, 11, align)

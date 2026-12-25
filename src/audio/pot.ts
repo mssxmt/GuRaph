@@ -31,6 +31,9 @@ export const makeVoice = (air: Air, clay: number, hz: number, key: number): Voic
 /** A voice belongs to a pitch, not to a place on the wall, so it survives when the wall is stretched past it. */
 export const voiceKey = (hz: number): number => Math.round(Math.log2(hz) * 1200)
 
+/** Fingers of a hand, and after them those of somebody at a keyboard. */
+const [HAND, KEYS] = [5, 10]
+
 /** A finger on the wall. */
 export interface Touch {
   /** -1 while it is lifted. */
@@ -81,7 +84,7 @@ export class Pot {
   twistFrom = 0
   twistTo = 0
   girthTo = 1
-  readonly hand: readonly Touch[] = Array.from({ length: 5 }, () => ({ clay: -1, v: 0, tooth: -1, pressure: 0, fresh: false }))
+  readonly hand: readonly Touch[] = Array.from({ length: HAND + KEYS }, () => ({ clay: -1, v: 0, tooth: -1, pressure: 0, fresh: false }))
   /** Seconds since a scan touched the foot. Negative = none. */
   echo = -1
   echoForce = 0
@@ -171,7 +174,7 @@ export class Pot {
 
   /** One finger, or without a number the whole hand. */
   lift(finger?: number): void {
-    for (const [i, f] of this.hand.entries()) if (finger === undefined || finger === i) f.clay = f.tooth = -1
+    for (const [i, f] of this.hand.entries()) if (finger === undefined ? i < HAND : finger === i) f.clay = f.tooth = -1
   }
 
   /** The finger that presses hardest on one tooth of one clay. */
