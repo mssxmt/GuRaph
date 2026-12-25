@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'vitest'
-import { COLS, type ClayId, ROWS } from '../../src/core/contract.ts'
+import { COLS, type ClayId, PROFILE_N, ROWS } from '../../src/core/contract.ts'
 import { hzAt } from '../../src/core/pitch.ts'
 import { type Engraving, engraveSound } from '../../src/kiln/engrave-audio.ts'
 import { onsetsOf } from '../../src/kiln/listen.ts'
 import { roundTrip } from './again.ts'
 import { AH, EE, OO, RATE, hat, hiss, kick, pluck, put, silence, sine, sing, snare } from './sounds.ts'
 
-const WALL = { bpm: 120, height: 2, shift: 0, scale: 'chromatic', root: 0 } as const
+const WALL = { bpm: 120, height: 2, shift: 0, scale: 'chromatic', root: 0, vessel: null, open: false } as const
 const engrave = (sound: Float32Array, over = {}): Engraving | null => engraveSound({ left: sound, right: null, rate: RATE }, { ...WALL, ...over })
 const [GLASS, JADE, OBSIDIAN, SMOKE] = [0, 1, 3, 4] as const
 
@@ -155,8 +155,9 @@ describe('how long it gets', () => {
     expect(e.cut).toBe(true)
   })
   test('a wall that already carries marks keeps its own length', () => {
-    const e = engrave(marked(2), { beats: 8 })!
+    const e = engrave(marked(2), { vessel: { beats: 8, profile: new Float32Array(PROFILE_N).fill(0.6), bare: false } })!
     expect(e.beats).toBe(8)
+    expect(e.profile).toBeUndefined()
     expect(ridge(plane(e, OBSIDIAN)).subarray(520, 1000).every((x) => x < 0.05)).toBe(true)
   })
 })
@@ -174,11 +175,11 @@ describe('the scale a sound brings along', () => {
     expect(tuned([262, 294, 330, 349, 392, 440, 494, 523])).toEqual({ scale: 'dorian', root: 2 })
   })
   test('is not asked for in a room that has one', () => {
-    expect(tuned([220, 262], { open: false })).toBeNull()
+    expect(tuned([220, 262], { open: false })).toBeUndefined()
   })
   test('neither a sound without notes nor somebody speaking has one', () => {
-    expect(engrave(put(silence(1), snare(), 0), { open: true })!.tuning).toBeNull()
-    expect(engrave(speech(), { open: true })!.tuning).toBeNull()
+    expect(engrave(put(silence(1), snare(), 0), { open: true })!.tuning).toBeUndefined()
+    expect(engrave(speech(), { open: true })!.tuning).toBeUndefined()
   })
 })
 

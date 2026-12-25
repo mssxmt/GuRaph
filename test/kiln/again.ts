@@ -115,7 +115,7 @@ function correlation(a: number[], b: number[]): number {
 
 /** Engraves a sound, plays the wall and compares. The sound is stretched the way the wall stretches it. */
 export function roundTrip(sound: Float32Array, setting: Setting): { engraving: Engraving; back: Float32Array; original: Float32Array; likeness: Likeness } | null {
-  const engraving = engraveSound({ left: sound, right: null, rate: 48000 }, { ...setting, height: 2, shift: 0 })
+  const engraving = engraveSound({ left: sound, right: null, rate: 48000 }, { ...setting, height: 2, shift: 0, vessel: null, open: false })
   if (!engraving) return null
   const back = playBack(engraving, setting)
   const { from, seconds } = engraving

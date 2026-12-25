@@ -49,7 +49,7 @@ describe('something from outside, dropped into the room', () => {
     const pot = shop.raise(0, 0, 0)!
     shop.lay(pot.id, 0, { u: 0.5, v: 0.3 }, { u: 0.6, v: 0.3 })
     const before = { field: pot.field.slice(), profile: pot.profile.slice(), beats: pot.beats }
-    expect(wallOf(shop.world, pot)).toMatchObject({ beats: pot.beats, open: false })
+    expect(wallOf(shop.world, pot)).toMatchObject({ vessel: { beats: pot.beats, bare: false }, open: false })
     press(shop, pot, { kind: 'comb', id: pot.id, v: 0.5 }, relief())
     expect(pot.beats).toBe(before.beats)
     expect(pot.profile).toEqual(before.profile)

@@ -5,6 +5,7 @@ import { LIMITS } from '../core/workshop.ts'
 import {
   HOP, LASTS, type Looks, type Onset, STRIKES, VOWELS, type Voice, look, onsetsOf, separate, speechOf, voicesOf,
 } from './listen.ts'
+import type { Relief, Tuning, Wall } from './engrave.ts'
 
 export interface Sound {
   left: Float32Array
@@ -12,38 +13,14 @@ export interface Sound {
   rate: number
 }
 
-export interface Tuning {
-  scale: ScaleId
-  root: number
-}
-
-/** The wall a sound is written on. */
-export interface Wall extends Tuning {
-  bpm: number
-  height: number
-  shift: number
-  /** Set when the wall carries marks already: then it keeps its length and its silhouette. */
-  beats?: number
-  profile?: Float32Array
-  /** Nothing in the room is written yet, so the sound may bring its own scale. */
-  open?: boolean
-}
-
-export interface Engraving {
+/** A vessel without marks also gets a belly where the sound is strong, and a room without any the scale of its notes. */
+export interface Engraving extends Relief {
   beats: number
   /** Where in the sound the wall begins, and how many of its seconds go once around. */
   from: number
   seconds: number
-  /** Relief of the whole wall, one plane per clay that is used. */
-  planes: { clay: ClayId; data: Float32Array<ArrayBuffer> }[]
-  /** Radii for a wall without marks: where the sound is strong, it gets a belly. */
-  profile: number[] | null
-  /** What most of it is made of. */
-  body: ClayId
   /** The sound was longer than the longest loop. */
   cut: boolean
-  /** The scale that has the notes of the sound, if the room has none of its own yet. */
-  tuning: Tuning | null
 }
 
 const [GLASS, JADE, OBSIDIAN, SMOKE] = [0, 1, 3, 4] as const satisfies readonly ClayId[]
@@ -67,9 +44,9 @@ export function engraveSound(sound: Sound, wall: Wall, note: (share: number) => 
   if (notes.length + strokes.length + gusts.length === 0) return null
 
   // Speech passes through every pitch there is. A room with all twelve would be faithful to it and of no use to anything else.
-  const tuning = wall.open && !spoken ? tuningOf(notes) : null
-  const profile = wall.profile ? null : silhouette(x, rate, wall)
-  const board = new Board({ ...wall, ...tuning }, turn, HOP / rate, Float32Array.from(wall.profile ?? profile!))
+  const tuning = (wall.open && !spoken && tuningOf(notes)) || undefined
+  const profile = wall.vessel && !wall.vessel.bare ? undefined : silhouette(x, rate, wall)
+  const board = new Board({ ...wall, ...tuning }, turn, HOP / rate, Float32Array.from(profile ?? wall.vessel!.profile))
   board.write(notes, strokes, gusts)
   note(1)
   return { beats, from: part.from, seconds: turn, planes: board.planes(), profile, body: board.most(), cut, tuning }
@@ -129,7 +106,10 @@ const oddness = (beats: number): number => (beats % 8 === 0 ? 0 : beats % 4 === 
 function fit(part: { from: number; to: number }, whole: number, wall: Wall): { beats: number; turn: number; cut: boolean } {
   const beat = 60 / wall.bpm
   const long = part.to - part.from
-  if (wall.beats) return { beats: wall.beats, turn: wall.beats * beat, cut: long > 1.02 * wall.beats * beat }
+  if (wall.vessel && !wall.vessel.bare) {
+    const { beats } = wall.vessel
+    return { beats, turn: beats * beat, cut: long > 1.02 * beats * beat }
+  }
   const most = LIMITS.beats[1]
   // The rest at the end of a loop belongs to its rhythm.
   const isLoop = part.from < 0.05 && whole > 0.95 * beat && Math.abs(whole / beat - Math.round(whole / beat)) < 0.02

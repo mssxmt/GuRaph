@@ -2,12 +2,13 @@ import type { App } from '../app/app.ts'
 import type { Vessel } from '../core/contract.ts'
 import { LIMITS } from '../core/workshop.ts'
 import type { Hit } from '../hands/pick.ts'
-import type { Sound, Wall } from './engrave-audio.ts'
-import { type Relief, nameOf, press, vesselAt, wallOf } from './engrave.ts'
+import type { Sound } from './engrave-audio.ts'
+import { FINE, type Picture } from './engrave-image.ts'
+import { type Relief, type Wall, nameOf, press, vesselAt, wallOf } from './engrave.ts'
 import { type Helper, hire } from './hire.ts'
 import { RATE } from './length.ts'
 
-/** Bytes. More than this is no loop. */
+/** Bytes. More than this is neither a loop nor a picture. */
 const LARGEST = 3e8
 /** Milliseconds after which silence would look like nothing is happening. */
 const PATIENCE = 500
@@ -19,20 +20,27 @@ interface Craft {
   busy: string
   /** What is said when there is nothing in it. */
   empty: string
-  work(file: File, wall: Wall, helper: Helper): Promise<(Relief & { remark?: string }) | null>
+  work(file: File, wall: Wall, at: Hit, helper: Helper): Promise<(Relief & { remark?: string }) | null>
 }
 
 const SOUNDS: Craft = {
   takes: ({ type, name }) => /^(audio|video)\//.test(type) || /\.(wav|aiff?|caf|flac|mp3|m4a|aac|ogg|opus|weba)$/i.test(name),
   busy: '聴いています',
   empty: '音が見つかりませんでした',
-  async work(file, wall, helper) {
+  async work(file, wall, _at, helper) {
     const longest = (LIMITS.beats[1] * 60) / wall.bpm
     const engraving = await helper.ask('sound', { sound: await decode(file, 1.2 * longest + 1), wall })
     return engraving && { ...engraving, remark: engraving.cut ? `長いので、はじめの ${engraving.beats} 拍を刻みました` : undefined }
   },
 }
-const CRAFTS: readonly Craft[] = [SOUNDS]
+const PICTURES: Craft = {
+  takes: ({ type }) => type.startsWith('image/'),
+  busy: '見ています',
+  empty: '線が見つかりませんでした',
+  // On a wall that is there already it goes where it was dropped.
+  work: async (file, wall, at, helper) => helper.ask('picture', { picture: await see(file), wall, u: at.kind === 'vessel' ? at.u : null }),
+}
+const CRAFTS: readonly Craft[] = [PICTURES, SOUNDS]
 
 /** Files that are dropped into the room go into the wall they fall on, or raise a new one. */
 export function plugIntake(app: App): void {
@@ -44,7 +52,7 @@ export function plugIntake(app: App): void {
     const helper = hire()
     try {
       const { world } = app.workshop
-      const relief = await craft.work(file, wallOf(world, vesselAt(world, at)), helper)
+      const relief = await craft.work(file, wallOf(world, vesselAt(world, at)), at, helper)
       if (!relief) throw new Error(craft.empty)
       // Looked for again: while it was being worked on, the vessel may have been moved, marked or sunk.
       if (!settle(app, vesselAt(world, at), at, relief, nameOf(file.name))) throw new Error('これ以上は置けません')
@@ -86,4 +94,25 @@ async function decode(file: File, seconds: number): Promise<Sound> {
   const begins = Math.min(...channels.map((c) => c.findIndex((x) => Math.abs(x) > 1e-3)).map((i) => (i < 0 ? Infinity : i)))
   const [left, right = null] = channels.map((c) => c.slice(0, begins + seconds * RATE)) as [Float32Array, Float32Array?]
   return { left, right, rate: RATE }
+}
+
+/** An element instead of `createImageBitmap`: only that one can draw SVG, and it turns photographs the right way up. */
+async function see(file: File): Promise<Picture> {
+  const image = new Image()
+  const url = URL.createObjectURL(file)
+  try {
+    image.src = url
+    await image.decode()
+    const [high, broad] = [image.naturalHeight || FINE[0], image.naturalWidth || FINE[0]]
+    const scale = Math.min(FINE[0] / high, FINE[1] / broad)
+    const [width, height] = [Math.max(1, Math.round(broad * scale)), Math.max(1, Math.round(high * scale))]
+    const pen = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })!
+    pen.imageSmoothingQuality = 'high'
+    pen.drawImage(image, 0, 0, width, height)
+    return { data: pen.getImageData(0, 0, width, height).data, width, height }
+  } catch {
+    throw new Error('この絵は開けませんでした')
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }

@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { type Download, type Locator, type Page, chromium } from 'playwright-core'
 import type { Bench } from '../../dev/kiln.ts'
+import { toPng } from '../../server/png.ts'
 import { toWav } from '../../src/audio/wav.ts'
 import { hat, kick, put, silence, snare } from './sounds.ts'
 
@@ -290,6 +291,21 @@ function writeBeat(file: string, bpm: number): string {
   return file
 }
 
+/** A ring of orange with a green bar through it, on black: two colours, one of them round. */
+function writeRing(file: string): string {
+  const n = 300
+  const rgb = new Uint8Array(n * n * 3)
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const ring = Math.abs(Math.hypot(x - n / 2, y - n / 2) - 110) < 4
+      const bar = Math.abs(y - n / 2) < 4 && Math.abs(x - n / 2) < 70
+      rgb.set(bar ? [60, 220, 150] : ring ? [255, 110, 30] : [0, 0, 0], (y * n + x) * 3)
+    }
+  writeFileSync(file, toPng(rgb, n, n))
+  made.push(file)
+  return file
+}
+
 // ---- steps ------------------------------------------------------------------------------------------------------------
 
 const STEPS: Record<string, () => Promise<void>> = {
@@ -485,6 +501,28 @@ const STEPS: Record<string, () => Promise<void>> = {
     await page.waitForTimeout(600)
     const joined = await page.evaluate(() => [...window.guraph!.frame.runtime.vessels.values()].map((v) => v.burning))
     check('where something burns, a new one joins in', joined.length === 2 && joined.every(Boolean), joined)
+
+    // Pictures: on the floor, and where they are let go on a wall.
+    const ring = writeRing(`${OUT}/輪.png`)
+    const count = (await potsOf(page)).length
+    const { ms } = await drop(page, ring, 250, 640, 'image/png')
+    const drawn = (await potsOf(page)).at(-1)!
+    check('a picture on the floor becomes a vessel of its own, in the clays of its colours', (await potsOf(page)).length === count + 1 && drawn.name === '輪'
+      && drawn.fronts[1]!.length > 0 && drawn.fronts[2]!.length > 0 && [0, 3, 4, 5].every((c) => drawn.fronts[c]!.length === 0), `${drawn.beats} beats, ${ms} ms`)
+    await undo()
+    check('and is gone again in one step', (await potsOf(page)).length === count)
+    const [x, y] = [770, 420]
+    const under = await page.evaluate(([x, y]) => window.guraph!.hands.at(x!, y!), [x, y])
+    await drop(page, ring, x, y, 'image/png')
+    const span = await page.evaluate(() => {
+      const { field } = window.guraph!.workshop.world.vessels[0]!
+      const columns = Array.from({ length: 1024 }, (_, c) => c).filter((c) => Array.from({ length: 128 }, (_, r) => field[(2 * 128 + r) * 1024 + c]!).some((v) => v > 0.05))
+      const [re, im] = columns.reduce(([re, im], c) => [re! + Math.cos((c / 1024) * 2 * Math.PI), im! + Math.sin((c / 1024) * 2 * Math.PI)], [0, 0])
+      return ((Math.atan2(im!, re!) / (2 * Math.PI)) % 1 + 1) % 1
+    })
+    const off = under.kind === 'vessel' ? Math.abs(((span - under.u + 1.5) % 1) - 0.5) : 1
+    check('dropped on a vessel it goes where the pointer was', off < 0.03, `${(off * 360).toFixed(0)}° beside it`)
+    await undo()
 
     const [silent, broken, letter] = [`${OUT}/silence.wav`, `${OUT}/broken.mp3`, `${OUT}/letter.txt`]
     writeFileSync(silent, toWav(silence(1), silence(1), 48000))

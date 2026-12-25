@@ -1,17 +1,39 @@
-import { COLS, type ClayId, ROWS, type Vessel, type Workshop, type World } from '../core/contract.ts'
+import { COLS, type ClayId, ROWS, type ScaleId, type Vessel, type Workshop, type World } from '../core/contract.ts'
 import { wheelRadius } from '../core/geometry.ts'
 import { footprintOf, standing } from '../hands/grip.ts'
 import type { Hit } from '../hands/pick.ts'
 import { freeSpot } from '../link/paths.ts'
-import type { Tuning, Wall } from './engrave-audio.ts'
 
-/** What a sound or a picture has become: relief for the whole wall, and what a wall without marks takes on with it. */
+export interface Tuning {
+  scale: ScaleId
+  root: number
+}
+
+/** The wall something is to be written on. */
+export interface Wall extends Tuning {
+  bpm: number
+  height: number
+  shift: number
+  /** The vessel whose wall it is. Without one, a new one will be made to measure. */
+  vessel: {
+    beats: number
+    profile: Float32Array
+    /** It carries no marks yet, so it can still change its length and its silhouette. */
+    bare: boolean
+  } | null
+  /** Nothing in the room is written yet, so it may still be tuned. */
+  open: boolean
+}
+
+/** What a sound or a picture has become: relief for the whole wall, and what the vessel should be like to go with it. */
 export interface Relief {
-  planes: { clay: ClayId; data: Float32Array }[]
+  /** One plane per clay that is used. */
+  planes: { clay: ClayId; data: Float32Array<ArrayBuffer> }[]
+  /** What most of it is made of. */
   body: ClayId
-  beats: number
-  profile: number[] | null
-  tuning?: Tuning | null
+  beats?: number
+  profile?: number[]
+  tuning?: Tuning
 }
 
 /** A vessel of the usual height; what comes in needs all seven octaves. */
@@ -33,8 +55,8 @@ export function vesselAt(world: World, at: Hit): Vessel | null {
 /** What has to be known about the wall before anything can be written on it. */
 export function wallOf({ bpm, scale, root, vessels }: World, vessel: Vessel | null): Wall {
   const { height, shift } = vessel ?? { height: TALL, shift: 0 }
-  const wall = { bpm, scale, root, height, shift, open: vessels.every(isBare) }
-  return vessel && !isBare(vessel) ? { ...wall, beats: vessel.beats, profile: vessel.profile.slice() } : wall
+  const own = vessel && { beats: vessel.beats, profile: vessel.profile.slice(), bare: isBare(vessel) }
+  return { bpm, scale, root, height, shift, vessel: own, open: vessels.every(isBare) }
 }
 
 /** Presses it into the wall, all in one step of undo. Null when the floor is full. */
@@ -47,7 +69,7 @@ export function press(workshop: Workshop, vessel: Vessel | null, at: Hit, relief
     if (!vessel && name) workshop.rename(pot.id, name)
     if (isBare(pot)) {
       if (relief.tuning && world.vessels.every(isBare)) workshop.tune(relief.tuning.scale, relief.tuning.root)
-      workshop.setBeats(pot.id, relief.beats)
+      if (relief.beats) workshop.setBeats(pot.id, relief.beats)
       if (relief.profile) workshop.setProfile(pot.id, relief.profile)
       workshop.dampen(pot.id, DRY)
     }
@@ -58,7 +80,7 @@ export function press(workshop: Workshop, vessel: Vessel | null, at: Hit, relief
   }
 }
 
-function raise(workshop: Workshop, at: Hit, { beats, body }: Relief): Vessel | null {
+function raise(workshop: Workshop, at: Hit, { beats = 4, body }: Relief): Vessel | null {
   const { world } = workshop
   if (at.kind !== 'ground') return workshop.raise(...freeSpot(world, beats), body, TALL)
   const { x, z } = standing(at.x, at.z, wheelRadius(beats), world.vessels.map(footprintOf))
