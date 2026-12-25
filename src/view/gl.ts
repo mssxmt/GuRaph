@@ -17,28 +17,37 @@ export interface Program {
   f(name: string, ...values: number[]): void
 }
 
-export function createProgram(gl: GL, name: string, vertex: string, fragment: string): Program {
-  const make = (type: number, body: string): WebGLShader => {
+/**
+ * Compiles a program in the background and points its samplers at fixed units. Whether that went well is only asked at its
+ * first use: the question makes the browser finish this program before it starts on the next, and all of them in a row
+ * kept the picture black for three seconds on the first day.
+ */
+export function createProgram(gl: GL, name: string, vertex: string, fragment: string, samplers: Readonly<Record<string, number>> = {}): Program {
+  const make = (type: number, body: string): { shader: WebGLShader; source: string } => {
     const source = `#version 300 es\n${body}`
     const shader = gl.createShader(type)!
     gl.shaderSource(shader, source)
     gl.compileShader(shader)
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost())
-      throw explain(`${name}.${type === gl.VERTEX_SHADER ? 'vert' : 'frag'}`, source, gl.getShaderInfoLog(shader) ?? '')
-    return shader
+    return { shader, source }
   }
   const handle = gl.createProgram()
-  const vs = make(gl.VERTEX_SHADER, vertex)
-  const fs = make(gl.FRAGMENT_SHADER, fragment)
-  gl.attachShader(handle, vs)
-  gl.attachShader(handle, fs)
+  const parts = { vert: make(gl.VERTEX_SHADER, vertex), frag: make(gl.FRAGMENT_SHADER, fragment) }
+  for (const { shader } of Object.values(parts)) gl.attachShader(handle, shader)
   gl.linkProgram(handle)
-  if (!gl.getProgramParameter(handle, gl.LINK_STATUS) && !gl.isContextLost())
-    throw new Error(`program "${name}": ${gl.getProgramInfoLog(handle)}`)
-  gl.deleteShader(vs)
-  gl.deleteShader(fs)
-  const block = gl.getUniformBlockIndex(handle, 'Scene')
-  if (block !== gl.INVALID_INDEX) gl.uniformBlockBinding(handle, block, 0)
+  let settled = false
+  const settle = (): void => {
+    settled = true
+    if (!gl.getProgramParameter(handle, gl.LINK_STATUS) && !gl.isContextLost()) {
+      for (const [kind, { shader, source }] of Object.entries(parts))
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw explain(`${name}.${kind}`, source, gl.getShaderInfoLog(shader) ?? '')
+      throw new Error(`program "${name}": ${gl.getProgramInfoLog(handle)}`)
+    }
+    for (const { shader } of Object.values(parts)) gl.deleteShader(shader)
+    const block = gl.getUniformBlockIndex(handle, 'Scene')
+    if (block !== gl.INVALID_INDEX) gl.uniformBlockBinding(handle, block, 0)
+    gl.useProgram(handle)
+    for (const [key, unit] of Object.entries(samplers)) gl.uniform1i(at(key), unit)
+  }
   const cache = new Map<string, WebGLUniformLocation | null>()
   const at = (key: string): WebGLUniformLocation | null => {
     let loc = cache.get(key)
@@ -47,7 +56,7 @@ export function createProgram(gl: GL, name: string, vertex: string, fragment: st
   }
   return {
     handle,
-    use: () => gl.useProgram(handle),
+    use: () => (settled ? gl.useProgram(handle) : settle()),
     i: (key, value) => gl.uniform1i(at(key), value),
     f: (key, ...v) => {
       const loc = at(key)
@@ -184,6 +193,11 @@ export class Batch {
   upload(gl: GL): void {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
     gl.bufferData(gl.ARRAY_BUFFER, this.data.subarray(0, this.count * this.stride), gl.DYNAMIC_DRAW)
+  }
+  /** Room for one instance of nothing, for a draw that only has to happen. */
+  blank(gl: GL): void {
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
+    gl.bufferData(gl.ARRAY_BUFFER, this.stride * 4, gl.DYNAMIC_DRAW)
   }
 }
 

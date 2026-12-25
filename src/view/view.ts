@@ -100,6 +100,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   if (!gl) throw new Error('WebGL2 が使えません')
   for (const name of ['EXT_color_buffer_float', 'OES_texture_float_linear'])
     if (!gl.getExtension(name)) throw new Error(`${name} が使えません`)
+  gl.getExtension('KHR_parallel_shader_compile')
   const timer = new GpuTimer(gl)
 
   const samplers: Record<string, number> = {
@@ -108,13 +109,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     uBloom: UNIT.bloom, uSource: UNIT.work, uLetters: UNIT.letters, uTeeth: UNIT.teeth, uBehind: UNIT.scene,
     uSwell: UNIT.depth, uBend: UNIT.scene, uShine: UNIT.image,
   }
-  /** Compiles one more program and points its samplers at the fixed units. */
-  const program = (name: string, vertex: string, fragment: string): Program => {
-    const p = createProgram(gl, name, vertex, fragment)
-    p.use()
-    for (const [key, unit] of Object.entries(samplers)) p.i(key, unit)
-    return p
-  }
+  const program = (name: string, vertex: string, fragment: string): Program => createProgram(gl, name, vertex, fragment, samplers)
 
   const programs = {
     vessel: program('vessel', VESSEL_VERT, VESSEL_FRAG),
@@ -661,10 +656,51 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     }
   }
 
+  /**
+   * Metal finishes a program only when something is drawn with it, and once more for every kind of target and of blending.
+   * Left to the first vessel, that stopped the picture for most of a second just as a piece was opening.
+   */
+  function rehearse(t: NonNullable<typeof targets>): void {
+    const triangle = (p: Program, vao: WebGLVertexArrayObject): void => {
+      p.use()
+      gl.bindVertexArray(vao)
+      gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_INT, 0)
+    }
+    const strip = (p: Program, vao: WebGLVertexArrayObject): void => {
+      p.use()
+      gl.bindVertexArray(vao)
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 1)
+    }
+    for (const batch of [posts, lines, glows]) batch.blank(gl)
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, sceneBuffer)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.mirror.framebuffer)
+    triangle(programs.vessel, mirrorMesh.vao)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
+    triangle(programs.vessel, mirrorMesh.vao)
+    strip(programs.post, postVao)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    triangle(programs.vessel, mirrorMesh.vao)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.image.framebuffer)
+    strip(programs.line, lineVao)
+    strip(programs.glow, glowVao)
+    strip(programs.film, empty)
+    weave.rehearse()
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+    triangle(programs.mound, hill.vao)
+    gl.disable(gl.BLEND)
+    lamps.reserve(1)
+    lamps.draft(0, 0, true)
+    rehearsed = true
+  }
+  let rehearsed = false
+
   function render(frame: FrameState): void {
     if (gl.isContextLost()) return
     allocate()
     const t = targets!
+    if (!rehearsed) rehearse(t)
     timer.poll()
     const actors = gather(frame)
     remember(actors, frame.dt)

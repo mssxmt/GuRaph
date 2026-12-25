@@ -43,6 +43,8 @@ export interface Weave {
   gather(frame: FrameState, links: readonly Link[], bpm: number, ends: ReadonlyMap<number, End>, lines: Batch, glows: Batch): void
   /** Over the developed picture, blending premultiplied colour. */
   draw(): void
+  /** Draws nothing with each of its programs, so that they are ready when they are needed. */
+  rehearse(): void
 }
 
 export function createWeave(
@@ -282,6 +284,19 @@ export function createWeave(
       written = tick
       pieces.upload(gl)
       drops.upload(gl)
+    },
+    rehearse() {
+      for (const [p, vao, batch] of [[groove, piecesVao, pieces], [drop, dropsVao, drops]] as const) {
+        batch.blank(gl)
+        p.use()
+        gl.bindVertexArray(vao)
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 1)
+      }
+      stream.use()
+      gl.activeTexture(gl.TEXTURE0 + unit)
+      gl.bindTexture(gl.TEXTURE_2D, poured)
+      gl.bindVertexArray(tube.vao)
+      gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_INT, 0)
     },
     draw() {
       if (pieces.count) {
