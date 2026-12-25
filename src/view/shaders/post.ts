@@ -38,9 +38,9 @@ void main() {
       vec3 p = ro + rd * t;
       if (p.y < 0.) continue;
       float rad = length(p.xz - c.xz);
-      vec3 l; float dist, wall;
+      vec3 l; float dist; vec2 wall;
       vec3 e = coreLight(i, p, .03 * length(p - c) + .012, l, dist, wall);
-      float inside = step(dist, wall) * step(p.y, mouth);
+      float inside = step(dist, wall.x) * step(p.y, mouth);
       // equal-angle sampling already cancels the 1/d² of the star
       e *= mix(1., .4, smoothstep(.0, .06, p.y - mouth) * step(rad, brim + (p.y - mouth)));
       sum += e * (1. - inside) * (a1 - a0) / float(STEPS) / off * exp(-dist * .20);

@@ -25,6 +25,7 @@ import { CORONA, STAR_R } from './shaders/matter.ts'
 import { GROUND_FRAG, SCREEN_VERT, SWELL_FRAG, SWELL_SIZE } from './shaders/ground.ts'
 import { MOUND_FRAG, MOUND_SHEET, MOUND_VERT } from './shaders/mound.ts'
 import { SCAN_SHOWS } from './shaders/probe.ts'
+import { TONGUES_FRAG } from './shaders/sky.ts'
 import { AIR_FRAG, DEVELOP_FRAG, DOWN_FRAG, ENLARGE_FRAG, FINISH_FRAG, UP_FRAG } from './shaders/post.ts'
 import { VESSEL_FRAG, VESSEL_VERT } from './shaders/vessel.ts'
 import { createTiles, heldClay } from './tiles.ts'
@@ -114,7 +115,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     uFieldA: UNIT.fieldA, uFieldB: UNIT.fieldB, uProfile: UNIT.profile, uRays: UNIT.rays, uLamp: UNIT.lamp, uGas: UNIT.gas,
     uHistory: UNIT.history, uMirrorImage: UNIT.mirror, uDepth: UNIT.depth, uScene: UNIT.scene, uAir: UNIT.air, uImage: UNIT.image,
     uBloom: UNIT.bloom, uSource: UNIT.work, uLetters: UNIT.letters, uTeeth: UNIT.teeth, uBehind: UNIT.scene,
-    uSwell: UNIT.depth, uBend: UNIT.scene, uShine: UNIT.image,
+    uSwell: UNIT.depth, uBend: UNIT.scene, uShine: UNIT.image, uFire: UNIT.air,
   }
   const program = (name: string, vertex: string, fragment: string): Program => createProgram(gl, name, vertex, fragment, samplers)
 
@@ -123,6 +124,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     swell: program('swell', SCREEN_VERT, SWELL_FRAG),
     ground: program('ground', SCREEN_VERT, GROUND_FRAG),
     sky: program('sky', SCREEN_VERT, `#define MIRROR\n${GROUND_FRAG}`),
+    tongues: program('tongues', SCREEN_VERT, TONGUES_FRAG),
     gas: program('gas', SCREEN_VERT, GAS_FRAG),
     post: program('post', POST_VERT, POST_FRAG),
     line: program('line', LINE_VERT, LINE_FRAG),
@@ -755,6 +757,21 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     const fromNear = [...actors].sort((a, b) => away(a, eye) - away(b, eye))
     const clear = fromNear.filter(seeThrough).reverse()
 
+    const ablaze = frame.dusk > 0.02 && actors.some((a) => a.heat > 0.4 && a.glow > 0.004)
+    /** What climbs from the light of hot vessels, for whichever camera is bound. Until the air needs its target nobody else does. */
+    const kindleSky = (share: number): void => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.air.framebuffer)
+      gl.viewport(0, 0, t.air.width * share, t.air.height * share)
+      if (ablaze) {
+        programs.tongues.use()
+        fullscreen()
+      } else {
+        gl.clearColor(0, 0, 0, 1)
+        gl.clear(gl.COLOR_BUFFER_BIT)
+      }
+      bind(UNIT.air, gl.TEXTURE_2D, t.air.color)
+    }
+
     timer.begin('shape of the floor')
     gl.disable(gl.DEPTH_TEST)
     gl.bindFramebuffer(gl.FRAMEBUFFER, swell.framebuffer)
@@ -764,8 +781,10 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     bind(UNIT.depth, gl.TEXTURE_2D, swell.color)
 
     // mirror image of everything above the floor
-    timer.begin('mirror: vessels')
+    timer.begin('mirror: flames')
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, mirrorBuffer)
+    kindleSky(0.5)
+    timer.begin('mirror: vessels')
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.mirror.framebuffer)
     gl.viewport(0, 0, t.mirror.width, t.mirror.height)
     gl.enable(gl.DEPTH_TEST)
@@ -784,6 +803,8 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     gl.generateMipmap(gl.TEXTURE_2D)
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, sceneBuffer)
 
+    timer.begin('flames')
+    kindleSky(1)
     timer.begin('opaque vessels')
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
     gl.viewport(0, 0, width, height)

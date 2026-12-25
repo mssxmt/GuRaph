@@ -64,8 +64,12 @@ void main() {
   // size all over the sky look like a pattern; these open into long arcs.
   float narrow = TAU * (.04 + .19 * log(1. / clamp(uv.y, .03, 1.)));
   g += swell(uv, V4[i].w, H, layer) * vec2(circ / narrow, 1.) * max(clear, blown ? 1. - cover : 0.);
+  // Gold leaf lets light through only along the crack itself. As wide as the seam laid over it, it drew soft boards across the sky.
+  float seam = 0.;
+  for (int k = 0; k < 4; k++) seam += textureLod(uFieldB, vec3(uv + (vec2(k & 1, k >> 1) - vec2(0., .5)) / vec2(COLS, ROWS), layer), 0.).z * .25;
+  float crack = smoothstep(.38, .72, seam);
   vec3 body = LIGHT[0] * s.a.x * .95 + LIGHT[1] * s.a.y * .80 + LIGHT[2] * s.a.z * 1.0 + LIGHT[3] * s.a.w * 1.05
-    + LIGHT[4] * s.b.x * .55 + LIGHT[5] * s.b.y * 1.5 + vec3(1., .66, .24) * s.gold * .45;
+    + LIGHT[4] * s.b.x * .55 + LIGHT[5] * s.b.y * 1.5 + vec3(1., .66, .24) * (crack * 1.1 + s.gold * .035);
   // print lines leave faint horizontal streaks in what the bare wall lets through
   float streak = .75 + .5 * vnoise(uv.y * H * 90.) * vnoise(uv.y * H * 17. + 3.);
   vec3 bare = blown ? vec3(.011, .013, .016) * (1. - .9 * uBare) : vec3(.0057, .0058, .0063) * streak * uBare;

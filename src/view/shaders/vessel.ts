@@ -2,6 +2,7 @@ import { CLAY_SPECS } from '../../core/contract.ts'
 import { BLOCK, PART } from '../mesh.ts'
 import { COMMON, LAMPS, WALLS, vec3 } from './common.ts'
 import { LEVELS, WELLS } from './ground.ts'
+import { HEAT } from './heat.ts'
 import { MATTER, STAR } from './matter.ts'
 import { PROBE, PULSE } from './probe.ts'
 import { SKY } from './sky.ts'
@@ -184,6 +185,7 @@ ${STAR}
 ${WELLS}
 ${LEVELS}
 ${MATTER}
+${HEAT}
 ${PULSE}
 ${PROBE}
 uniform int uIndex;
@@ -210,12 +212,6 @@ vec3 film(float c, float nm) {
   float path = 2. * 1.7 * nm * sqrt(1. - (1. - c * c) / 2.89);
   vec3 s = sin(TAU * .5 * path / vec3(640., 535., 455.));
   return s * s;
-}
-
-// A star behind glowing alumina: white to gold to rose, and what is scattered sideways comes out blue. c: how straight it is looked at.
-vec3 sunset(float c) {
-  return vec3(1., .985, .96) * 2.4 * pow(c, 420.) + vec3(1., .86, .67) * .46 * pow(c, 64.)
-    + vec3(1., .69, .55) * .115 * pow(c, 14.) + vec3(.58, .56, .82) * .052 * pow(c, 3.4);
 }
 
 // Multisampling smooths edges, not highlights: where the surface turns within one pixel its reflection has to be blurred,
@@ -317,8 +313,7 @@ void main() {
   // A place in the clay itself: what grew in the wall turns with it.
   vec3 m = vec3(sin(u * TAU) * w.x, y, cos(u * TAU) * w.x) + layer * vec3(.37, .71, .19);
   float seed = layer * .173 + .1, level = V2[i].w, night = uMood.x;
-  // White-hot, all materials are alike: what they were made of gives way to how hot they are.
-  float melt = smoothstep(.5, .75, heat);
+  float hot = smoothstep(.34, .60, heat);
   vec3 star = starTint(i) * glow;
   vec3 dozing = vec3(1., .16, .035) * (1. - glow) * breath(seed) * night;
   float perColumn = pixel / (TAU * w.x / COLS);
@@ -350,9 +345,9 @@ void main() {
       float f = .05 + .95 * pow(1. - clamp(dot(N, V), 0., 1.), 5.);
       vec3 F = bodyId == 2 ? COPPER : vec3(clamp(f * 1.6 + .05, 0., 1.));
       color += shell * lamp * facing * .10;
-      color = mix(color, surroundings(vP, R, max(.06, calm(N))) + strips(R, V, .12) * (1. - melt), F * (1. - .8 * melt));
+      color = mix(color, surroundings(vP, R, max(.06, calm(N))) + strips(R, V, .12), F);
       // light runs up inside the wall and leaves at its cut edge, as in a sheet of acrylic
-      color += TRIM[bodyId] * (star * (.03 + .62 * pow(max(N.y, 0.), 9.)) + (dozing * .08 + vec3(.05, .06, .08) * night) * pow(max(N.y, 0.), 3.)) * (1. - melt);
+      color += TRIM[bodyId] * (star * (.03 + .62 * pow(max(N.y, 0.), 9.)) + (dozing * .08 + vec3(.05, .06, .08) * night) * pow(max(N.y, 0.), 3.)) * (1. - .8 * hot);
       keep = bodyId == 4 ? .80 : bodyId == 0 ? .30 : 0.;
       if (bodyId == 4) color *= .35;
     } else if (part != ${PART.base}) {
@@ -367,13 +362,30 @@ void main() {
       else if (bodyId == 1) color += pow(vec3(.22, .86, .56), vec3(.6 + 1.5 * veins.r)) * here * .15 + shine + print * .5;
       else if (bodyId == 2) color += COPPER * (here * .045 + shine * 3.) + print * .4;
       else if (bodyId == 3) color += shine * 1.6 + vec3(.30, .10, .62) * here * .010 + print;
-      else if (bodyId == 4) { color += vec3(.52, .70, 1.) * here * .075 * (.4 + 1.2 * veins.r) + vec3(.012, .016, .024) * night + print; keep = .42; }
-      else { color += vec3(.03, .10, .85) * here * .085 + shine + print + (uPlain == 0 ? crawling(m, glow, level) : vec3(0)); keep = .40 * (1. - .85 * cover); }
+      else if (bodyId == 4) {
+        // no wall to be seen in there either, only smoke with a light in it
+        float tc = dot(core - vP, V), off = max(length(core - vP - V * tc), .06), out_ = (H - y) / max(V.y, .02), fog = (atan((out_ - tc) / off) + atan(tc / off)) / off;
+        color += mix(vec3(.34, .55, 1.), vec3(1., .92, .82), exp(-off * 2.6)) * (star * fog * .016 + dozing * fog * .004) * (.25 + 1.3 * veins.r) + vec3(.008, .012, .019) * night + print;
+        if (hot > .001) color += flames(vP - core, V, 0., out_, seed, 4) * star * hot * .34;
+        keep = .42;
+      }
+      else { color += vec3(.03, .10, .85) * here * .085 + shine + print + (uPlain == 0 && hot < .99 ? crawling(m, glow, level) : vec3(0)); keep = .40 * (1. - .85 * cover); }
     }
-    color *= 1. - .85 * melt;
-    vec3 burning = ember(heat) * scorch(heat) * (part == ${PART.lip} ? .5 : 1.2);
-    color += burning;
-    keep *= 1. - min(max3(burning), 1.);
+    if (hot > .001 && bodyId != 4 && part != ${PART.base}) {
+      float up = part == ${PART.lip} ? 1. : part == ${PART.inside} ? v : 0.;
+      // In there it cannot cool. Towards the lip it can, and that is what makes the mouth look deep.
+      Fire fire = kindled(i, m, vec2(u, up), w.x, 1., pixel, part == ${PART.lip} ? -.10 : .20 - .34 * smoothstep(.45, 1., up));
+      color *= 1. - .88 * fire.crust;
+      if (part == ${PART.lip}) color += fire.light * .5 + incandescent(fire.warmth + .12) * .35 * pow(vG.z, 3.);
+      else {
+        // the glow that fills the space between the star and the mouth
+        vec3 toStar = core - vP;
+        float tc = dot(toStar, V), off = max(length(toStar - V * tc), .06), out_ = (H - y) / max(V.y, .02);
+        float fog = (atan((out_ - tc) / off) + atan(tc / off)) / off;
+        color += fire.light + star * vec3(1., .50, .17) * hot * fog * .030;
+      }
+      keep *= 1. - min(max3(fire.light), 1.);
+    }
     if (part == ${PART.lip} && V7[i].y > .003) {
       vec3 s = sheen(430. + 620. * vG.z + 260. * sin(TAU * turn * 2. - TIME * 1.6));
       float run = pow(.5 + .5 * cos(TAU * (turn - TIME * .22)), 24.);
@@ -459,7 +471,7 @@ void main() {
       vec2 axis = axisAt(i, gone.y);
       float turn2 = atan(P2.x - axis.x, P2.z - axis.y) / TAU, u2 = columnAt(turn2, gone.y, twist, phase);
       beyond = printFrom(vec2(u2, gone.y), layer, star * 1.15 / (dot(from, from) + .02) * (.55 + 2.1 * struck(i, turn2)), glow, perColumn, cut);
-      if (bodyId == 5) {
+      if (bodyId == 5 && hot < .99) {
         float r2 = wallAt(i, gone.y).x;
         beyond += crawling(vec3(sin(u2 * TAU) * r2, gone.y * H, cos(u2 * TAU) * r2) + layer * vec3(.37, .71, .19), glow, level) * .6;
       }
@@ -492,6 +504,7 @@ void main() {
       veil = 1. - exp(-gone.x * dense);
       vec3 blue = mix(vec3(.34, .55, 1.), vec3(1., .92, .82), exp(-off * 2.6));
       beneath = disc.rgb * exp(-max(tc, 0.) * dense * .9) + blue * (star * fog * .024 + dozing * fog * .006) * (.30 + 1.0 * puff) * smoothstep(0., .55, veil);
+      if (hot > .001 && uPlain == 0) beneath += flames(-toStar, d, 0., gone.x, seed, 6) * star * hot * .34;
       beneath += beyond * (1. - veil * .8) + vec3(.020, .030, .050) * night * veil * (.5 + puff) + shell * E * day * veil;
       beneath += room * (1. - veil) * bent * .8;
       keep = (1. - veil) * clear * (1. - bent * .8);
@@ -525,8 +538,8 @@ void main() {
     bareRough = mix(.10, .34, dull);
     beneath = COPPER * E * day * .25 + COPPER * vec3(.010, .011, .014) * night;
     matt = COPPER * .14;
-    float hot = sq(smoothstep(.78, 1., v)) + .6 * sq(smoothstep(.16, 0., v));
-    beneath += ember(.62) * hot * (glow * .20 + .9 * sq(heat)) * (1. - .5 * dull);
+    float ends = sq(smoothstep(.78, 1., v)) + .6 * sq(smoothstep(.16, 0., v));
+    beneath += ember(.62) * ends * glow * .20 * (1. - hot) * (1. - .5 * dull);
   } else {
     vec4 disc = tc > 0. ? starFace(vec2(dot(miss, right), dot(miss, up)) / STAR_R, glow, heat, seed, level) : vec4(0);
     // A black mirror. Only where it is thin does it admit that it is glass, and a violet one.
@@ -538,14 +551,14 @@ void main() {
     matt = vec3(.008);
   }
 
-  if (melt > .001) {
-    float reach = pow(.80 / dw, 3.) * (.25 + .75 * max(dot(Nw, fromCore), 0.));
-    vec3 lit = star * (vec3(.24, .38, .80) * .017 * reach + sunset(max(dot(-V, -fromCore), 0.)));
-    if (bodyId == 5 && uPlain == 0) lit += crawling(m, glow, level) * vec3(1., .80, .55) * .6;
-    beneath = mix(beneath, lit, melt);
-    bareF = mix(bareF, vec3(.045 + .70 * pow(1. - nv, 5.)), melt);
-    bareRough = mix(bareRough, .24, melt);
-    keep *= 1. - melt;
+  Fire fire = Fire(vec3(0), 0., 0.);
+  // Smoke has no skin that could burn: there the fire stands in the middle of it.
+  if (hot > .001 && bodyId != 4) {
+    fire = kindled(i, m, vec2(u, v), w.x, nv0, pixel, 0.);
+    beneath *= 1. - .90 * fire.crust * (bodyId == 0 || bodyId >= 4 ? .35 : 1.);
+    // Metal that has been this hot keeps the colours of it, straw to violet to blue, away from the flame.
+    if (bodyId == 2) bareF = mix(bareF, film(nv, 80. + 200. * smoothstep(.95, .30, fire.warmth)) * .30 + .03, hot * .85) * mix(.12, 1., max(fire.crust, 1. - hot));
+    keep *= 1. - .6 * fire.crust * (bodyId == 0 || bodyId >= 4 ? .3 : 1.);
   }
 
   // a convex drop gathers the light on the side away from the lamp and stays dark at its contact line
@@ -594,6 +607,17 @@ void main() {
   through += vec3(.02, .09, .9) * wb.y * .035;
   // While the fire is out the clays give back the light they have stored, or a piece could not be read before it plays.
   vec3 stored = LIGHT[0] * .62 * wa.x + LIGHT[1] * wa.y * .75 + LIGHT[2] * wa.z * .85 + LIGHT[3] * wa.w * .85 + vec3(.26, .46, .90) * wb.x * .48 + LIGHT[5] * wb.y * 1.3;
+  // On a hot wall they are the hottest: white along the middle, their own colour where they round off.
+  float ridge = pow(nv, 2.) * smoothstep(.3, .95, thick), flow = 1.;
+  if (hot > .001 && abs(V1[i].y) > 6.) {
+    // Rings that fly round are threads of light, each faster than the next. Evenly lit they were tubes of rubber.
+    vec2 fine = vec2(9., 23.);
+    vec2 lod = max(log2(pixel / H * fine * 128.), 0.);
+    float slow = textureLod(uGas, vec3(turn * 2. - TIME * .8, v * fine.x, seed + TIME * .13), lod.x).g, fast = textureLod(uGas, vec3(turn * 3. - TIME * 1.9, v * fine.y, seed - TIME * .21), lod.y).b;
+    flow = .14 + 2.1 * smoothstep(.30, .80, slow * .5 + fast * .5);
+    ridge = clamp(ridge * (.45 + .75 * flow), 0., 1.2);
+  }
+  through += (stored * .55 + mix(vec3(1., .22, .03) * .5, vec3(1., .80, .50) * 3.4, ridge * ridge) * (bodyId == 5 ? vec3(.28, .52, 1.6) : vec3(1)) * min(luma(stored) * 2.6, 1.)) * (1. - .85 * wb.x) * hot * (.45 + .75 * hit) * flow * glow;
   through += stored * (.045 + .16 * soft + .24 * edge) * (.86 + .14 * sin(TIME * .8 + seed * 40. + v * 5.)) * (1. - glow) * night;
 
   float f5 = pow(1. - nv, 5.);
@@ -614,15 +638,15 @@ void main() {
   rough = mix(mix(bareRough, rough, cover), .32, s.gold);
   // the crack is where the star shines through the gold leaf
   float leaf = pow(vnoise(vec2(u * 150., v * 38.)), 3.);
-  shining = mix(shining, vec3(1., .42, .095) * (lg * (.035 + .22 * leaf) + (1. - glow) * night * (.03 + .10 * leaf)), s.gold);
+  shining = mix(shining, vec3(1., .42, .095) * (lg * (.035 + .22 * leaf) * (1. + 1.6 * hot) + (1. - glow) * night * (.03 + .10 * leaf)), s.gold);
   keep *= (1. - cover) * (1. - s.gold) * (1. - clamp(max3(F), 0., 1.));
 
   rough = max(rough, calm(N));
 
   vec3 R = reflect(-V, N);
   if (dot(R, Nw) < 0.) R = normalize(R - Nw * dot(R, Nw) * 1.4);
-  vec3 seenIn = surroundings(vP, R, rough) + strips(R, V, rough) * (1. - melt);
-  if (uPlain == 0 && rough < .3 && melt < 1.) seenIn += linesIn(vP, R, rough) * (1. - melt);
+  vec3 seenIn = surroundings(vP, R, rough) + strips(R, V, rough);
+  if (uPlain == 0 && rough < .3) seenIn += linesIn(vP, R, rough);
   color = color * (1. - clamp(F, 0., 1.)) + shining * (1. - .7 * f5) + seenIn * F * mix(1., ao, .5);
 
   // the far sun
@@ -655,13 +679,8 @@ void main() {
     color += c * (max(dot(N, l), 0.) * mix(matt, vec3(.10), cover) + F * pow(max(dot(N, normalize(l + V)), 0.), mix(260., 24., rough)) * 5.);
   }
 
-  // incandescence, strongest where the wall is closest to the star
-  float near = exp(-sq((v - CORE_V) * 2.6));
-  float veins = texture(uGas, vec3(u * 2., v * .55, layer * .13 + TIME * .002)).g;
-  float burn = scorch(heat) * (.16 + .84 * near) * (.10 + .90 * pow(nv, 1.5)) * (.35 + 1.5 * pow(veins, 2.5));
-  vec3 burning = ember(clamp(heat * (.72 + .36 * near) * (.75 + .25 * nv), 0., 1.)) * burn * (1. - cover * .8) * (1. + grain * .3);
-  color += burning;
-  keep *= 1. - min(max3(burning) * 1.5, 1.);
+  color += fire.light * (1. - cover);
+  keep *= 1. - min(max3(fire.light) * 1.5, 1.);
 
   // ---- what a hand can do here
   if (uPlain == 0) {

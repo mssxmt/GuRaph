@@ -122,6 +122,7 @@ ${LEVELS}
 ${PULSE}
 uniform sampler2D uMirrorImage;
 uniform sampler2D uSwell;
+uniform sampler2D uFire;
 in vec2 vUv;
 out vec4 oColor;
 // Height of the floor and its slopes.
@@ -302,7 +303,9 @@ vec3 ground(vec3 ro, vec3 rd) {
     streak += c * exp(-ht * ht / (.0060 * hn * hn) - hb * hb / (.16 * hn * hn)) * (.20 * fan + 1.7 * cut);
   }
   float albedo = mix(.74, .16, black);
-  color += lit * (albedo * 1.35 + cut * mix(-.15, .55, black)) + streak * mix(.25, 1.25, black);
+  // At night bright light is for the lines to carry. Spread over the floor between them it became an orange carpet, on which nothing could be read.
+  vec3 plain = lit / (1. + max3(lit) * 8. * black);
+  color += plain * albedo * 1.35 + lit * cut * mix(-.15, .55, black) + streak * mix(.25, 1.25, black);
   color += hearth(P, N) * (albedo + cut * .5 * black);
   if (SCANS > 0) {
     float w = probing(P.xz, look, pixel, max(-rd.y, .03), cut);
@@ -402,7 +405,8 @@ void main() {
   vec3 color;
 #ifdef MIRROR
   rd.y = max(rd.y, .0);
-  color = heavens(uEye.xyz, normalize(rd), 1.6, 1.);
+  // Its flames fill only a corner of their texture (view.ts).
+  color = heavens(uEye.xyz, normalize(rd), 1.6, 1., textureLod(uFire, min(vUv * .5, .5 - .5 / vec2(textureSize(uFire, 0))), 0.).rgb);
   // Overhead the lines of light are wide; blurred on the floor in front of us they were pale planks.
   color *= 1. - .88 * uMood.z * smoothstep(.17, .40, rd.y);
   // A second horizon as bright as the first left no dark ground for the vessels to stand out against.
@@ -413,7 +417,7 @@ void main() {
   float edge = rd.y > -.002 ? 1. : smoothstep(SKY_R - .9, SKY_R, length(ro.xz - rd.xz * ro.y / rd.y));
   color = vec3(0);
   if (edge < 1.) color += ground(ro, rd) * (1. - edge);
-  if (edge > 0.) color += heavens(ro, rd, 1., 1.) * edge;
+  if (edge > 0.) color += heavens(ro, rd, 1., 1., textureLod(uFire, vUv, 0.).rgb) * edge;
   oColor = vec4(squash(max(color, 0.)), 1.);
 #endif
 }

@@ -183,14 +183,14 @@ vec3 lampMap(vec2 uv, float layer, float lod) {
 }
 
 // Colour and strength of core i at p; l points back to the core. pixel = footprint at p in world units.
-// wall: how far from the core the light has left the vessel.
-vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist, out float wall) {
+// wall: how far from the core the light has left the vessel, and at what height; above 1 that was through the mouth.
+vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist, out vec2 wall) {
   vec3 d = p - corePos(i);
   dist = max(length(d), 1e-3);
   d /= dist;
   l = -d;
   vec4 w = textureLod(uRays, vec2(d.y * .5 + .5, (V3[i].y + .5) / float(MAXV)), 0.);
-  wall = w.y;
+  wall = w.yx;
   float angle = atan(d.x, d.z) / TAU;
   float u = angle - COMB_ANGLE - V0[i].w * (w.x - .5) + V1[i].x + .5 / COLS;
   float texel = TAU * w.z / float(textureSize(uLamp, 0).x);
@@ -203,7 +203,7 @@ vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist, out float
   t *= smoothstep(-.02, 0., w.x);
   return t * starTint(i) * V1[i].z;
 }
-vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist) { float wall; return coreLight(i, p, pixel, l, dist, wall); }
+vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist) { vec2 wall; return coreLight(i, p, pixel, l, dist, wall); }
 
 // Share of light that gets past vessel j on its way from c to p. One test where the ray comes closest to the axis:
 // marching every light against every vessel would cost lights × vessels × steps per pixel.

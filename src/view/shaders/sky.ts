@@ -1,3 +1,5 @@
+import { COMMON, LAMPS, WALLS } from './common.ts'
+
 /**
  * What lies beyond the vessels: a white room whose walls thin out until deep space stands behind them.
  * Needs COMMON, WALLS and LAMPS.
@@ -61,11 +63,11 @@ const vec3 GALAXY = vec3(-.46, .74, .49);
 const float SKY_R = 15.5;
 
 // Density of gas that can catch light, about 0.3 … 1.6. Never empty, or parts of the score would vanish.
-float gasAt(vec3 p, out vec4 a, out vec4 b) {
+float gasAt(vec3 p, out vec4 a, out vec4 b, out vec4 c) {
   vec3 q = p * .0235 + vec3(0., TIME * .0004, 0.);
   a = texture(uGas, q);
   b = texture(uGas, q * 2.9 + (a.gbr - .5) * .26);
-  vec4 c = texture(uGas, q * 9.3 + (b.gbr - .5) * .2);
+  c = texture(uGas, q * 9.3 + (b.gbr - .5) * .2);
   float cloud = smoothstep(.30, .78, a.r * .60 + b.r * .28 + c.r * .12);
   float strands = pow(b.g, 5.) * 1.5 + pow(c.g, 5.) * .9;
   return .34 + .62 * cloud + strands * (.35 + cloud) + (c.b - .5) * .18;
@@ -98,15 +100,73 @@ float skyHit(vec3 ro, vec3 rd) {
   return -b + sqrt(max(b * b - dot(ro, ro) + SKY_R * SKY_R, 0.));
 }
 
-// The score thrown out into the gas.
-vec3 projection(vec3 p, float t, float detail, float g) {
-  vec3 lit = vec3(0);
+// The light a hot vessel throws does not lie on the gas, it sets it alight: a sharp lower edge, and from there threads that
+// climb and go out, the way an aurora hangs. As a plain image on the sky every mark of it was a lit billboard.
+struct Curtain {
+  float angle;  // seen from the star, in turns
+  float flat_;  // how far away on the level
+  float y;      // over the star
+  float thread; // threads stand side by side along the band, thin ones, between wide places where it burns low
+  float tall;   // how far they climb
+  vec3 hue;     // of the gas itself, for light that brings none along: white light made grey curtains of it
+};
+Curtain curtainAt(int i, vec3 p, float pixel, vec4 b, vec4 c) {
+  vec3 d = p + (b.gbr - .5) * .55 + (c.gbr - .5) * .32 - corePos(i);
+  float flat_ = length(d.xz), angle = atan(d.x, d.z) / TAU, seed = V3[i].y * .31;
+  // (levels are given by hand: across the seam of the angle the GPU would work out the coarsest one)
+  float texels = log2(max(pixel / flat_ / TAU * 128., 1e-6));
+  float wide = textureLod(uGas, vec3(angle * 5., seed, TIME * .006), max(texels + 2.3, 0.)).r;
+  float fine = pow(textureLod(uGas, vec3(angle * 19. + (wide - .5) * .1, seed + .4, TIME * .010), max(texels + 4.2, 0.)).g, 3.);
+  return Curtain(angle, flat_, d.y, smoothstep(.34, .72, wide) * (.22 + 1.5 * fine), .6 + 6. * sq(wide) * (.30 + 1.1 * fine),
+    mix(vec3(.16, .74, .92), vec3(.52, .34, 1.15), smoothstep(.36, .60, b.r)));
+}
+// What the wall sends to this place, or to one that lies lower by drop; broad: the light around it instead.
+vec3 sent(int i, Curtain at, float drop, float pixel, float least, float broad) {
+  float y = at.y - drop, dist = sqrt(at.flat_ * at.flat_ + y * y);
+  vec4 w = textureLod(uRays, vec2(y / dist * .5 + .5, (V3[i].y + .5) / float(MAXV)), 0.);
+  if (w.x < 0. || w.x > 1.) return vec3(0);
+  float lod = max(log2(max(pixel * w.y / dist, 1e-5) * float(textureSize(uLamp, 0).x) / (TAU * w.z)), least);
+  vec3 lit = lampMap(vec2(at.angle - COMB_ANGLE - V0[i].w * (w.x - .5) + V1[i].x + .5 / COLS, w.x), V3[i].y, lod + broad);
+  lit /= 1. + max3(lit) * .9;
+  float most = max3(lit), least_ = min(lit.r, min(lit.g, lit.b));
+  return mix(lit, luma(lit) * at.hue, .80 * smoothstep(.45, .85, least_ / max(most, 1e-4)));
+}
+vec3 aurora(int i, vec3 p, float pixel, vec4 b, vec4 c) {
+  Curtain at = curtainAt(i, p, pixel, b, c);
+  vec3 lit = sent(i, at, 0., pixel, -9., 0.);
+  // what is narrow, and the edge of what is not, stays a line that can be read
+  vec3 sum = lit * (.05 + .55 * at.thread * at.thread) + max(lit - sent(i, at, 0., pixel, 0., 3.5), 0.) * 1.6;
+#ifndef MIRROR
+  sum += max(lit - sent(i, at, .16, pixel, .01, 0.), 0.) * (.35 + 1.5 * at.thread);
+#endif
+  return sum * (.55 + 2.1 * struck(i, at.angle)) * starTint(i) * V1[i].z;
+}
+// The threads that climb from it. They cost more than all the rest of the sky and hold nothing fine: a pass of their own, a quarter of the size.
+vec3 tongues(int i, vec3 p, float pixel, vec4 b, vec4 c) {
+  Curtain at = curtainAt(i, p, pixel, b, c);
+  vec3 sum = vec3(0);
+  for (int k = 0; k < 6; k++) {
+    float up = (float(k) + .5) / 6.;
+    sum += sent(i, at, at.tall * up, pixel, 2., 0.) * mix(vec3(1., .66, .42), vec3(.72, .16, .62), smoothstep(0., .75, up)) * sq(1. - up);
+  }
+  return sum * at.thread * .26 * (.55 + 2.1 * struck(i, at.angle)) * starTint(i) * V1[i].z;
+}
+float ablaze(int i) { return V1[i].z < .004 ? 0. : smoothstep(.40, .62, V1[i].w); }
+
+// The score thrown out into the gas. fire: the threads that climb from it; without them (x < 0) a hot vessel throws a plain image like any other.
+vec3 projection(vec3 p, float t, float detail, float g, vec3 fire, vec4 b, vec4 c) {
+  vec3 lit = max(fire, 0.);
+  float wisps = pow(b.g, 3.) * 1.1 + pow(c.g, 4.) * 1.5;
   for (int i = 0; i < COUNT; i++) {
     if (V1[i].z < .004) continue;
+    float hot = ablaze(i) * step(0., fire.x);
     vec3 l; float dist;
-    lit += coreLight(i, p, uMisc.x * t * detail, l, dist);
+    vec2 wall;
+    // What leaves through the mouth is one even disc overhead. Of that only the wisps are worth seeing.
+    if (hot < 1.) lit += coreLight(i, p, uMisc.x * t * detail, l, dist, wall) * mix(g, wisps, smoothstep(.99, 1.16, wall.y)) * (1. - hot);
+    if (hot > 0.) lit += aurora(i, p, uMisc.x * t * detail, b, c) * hot * (.6 + .5 * g);
   }
-  return lit * g;
+  return lit;
 }
 
 // Walls of the room. They open from the zenith down; halfway through dusk what is left of them is the lit rim of an
@@ -139,16 +199,16 @@ vec3 airglow(vec3 p, float t) {
   return c * exp((9. - t) * .15) * (.40 + 1.1 * smoothstep(.30, .72, along)) * smoothstep(.80, .96, uMood.w);
 }
 
-vec3 heavens(vec3 ro, vec3 rd, float detail, float sharp) {
+vec3 heavens(vec3 ro, vec3 rd, float detail, float sharp, vec3 fire) {
   float t = skyHit(ro, rd);
   vec3 p = ro + rd * t;
   vec4 wall = veil(p / SKY_R);
   vec3 c = wall.rgb;
   if (uMood.w > .001) {
-    vec4 a, b;
-    float g = gasAt(p, a, b);
+    vec4 a, b, f;
+    float g = gasAt(p, a, b, f);
     vec3 beyond = space(p, rd, sharp, g, a, b) * smoothstep(0., .5, uMood.w);
-    vec3 thrown = projection(p, t, detail, g) * 1.15;
+    vec3 thrown = projection(p, t, detail, g, fire, b, f) * 1.15;
     thrown *= mix(hueOf(a, b), vec3(1), smoothstep(.006, .06, max3(thrown)));
     beyond += thrown * smoothstep(.05, .8, uMood.w);
     beyond += airglow(p, t);
@@ -163,7 +223,7 @@ vec3 surroundings(vec3 p, vec3 d, float rough) {
   if (uMood.y > .002) c += studio(p, d, rough) * uMood.y * mix(vec3(1), vec3(.62, .80, 1.12), uMood.x);
   float gleam = mix(2600., 26., sqrt(rough));
   c += vec3(1., .97, .92) * pow(max(dot(d, SUN), 0.), gleam) * (gleam * .012 + .3) * SUNLIGHT;
-  if (d.y > 0.) c += heavens(p, d, 1. + rough * rough * 1300., 0.) * smoothstep(0., .6, uMood.w);
+  if (d.y > 0.) c += heavens(p, d, 1. + rough * rough * 1300., 0., vec3(-1)) * smoothstep(0., .6, uMood.w);
   else {
     float t = min(p.y / max(-d.y, .02), 14.);
     vec3 q = p + d * t;
@@ -177,5 +237,24 @@ vec3 surroundings(vec3 p, vec3 d, float rough) {
     c += lit * mix(.6, .07, uMood.z);
   }
   return c;
+}
+`
+
+export const TONGUES_FRAG = /* glsl */ `
+${COMMON}
+${WALLS}
+${LAMPS}
+${SKY}
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  vec2 ndc = vUv * 2. - 1.;
+  vec3 ro = uEye.xyz, rd = normalize(uRayZ.xyz + ndc.x * uRayX.xyz + ndc.y * uRayY.xyz);
+  float t = skyHit(ro, rd);
+  vec3 p = ro + rd * t, sum = vec3(0);
+  vec4 a, b, f;
+  float g = gasAt(p, a, b, f);
+  for (int i = 0; i < COUNT; i++) if (ablaze(i) > 0.) sum += tongues(i, p, uMisc.x * t * 4., b, f) * ablaze(i) * (.6 + .5 * g);
+  oColor = vec4(sum, 1.);
 }
 `
