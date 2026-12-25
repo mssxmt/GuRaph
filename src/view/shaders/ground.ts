@@ -1,0 +1,303 @@
+import { COMMON, HISTORY, HISTORY_RATE, LAMPS, WALLS, WAVE_SPEED, float } from './common.ts'
+import { SKY } from './sky.ts'
+
+export const SCREEN_VERT = /* glsl */ `
+out vec2 vUv;
+void main() {
+  vUv = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.;
+  gl_Position = vec4(vUv * 2. - 1., 1., 1.);
+}
+`
+
+/** The floor sinks under every vessel, and the sound travels outwards in it as waves. */
+export const WELLS = /* glsl */ `
+uniform sampler2D uHistory;
+// level, low, mid, high of vessel i as they left it when the wave now at distance r set out
+vec4 heard(int i, float r) {
+  float back = min(r / ${float(WAVE_SPEED)} * ${float(HISTORY_RATE)}, ${float(HISTORY - 4)});
+  return textureLod(uHistory, vec2((uMisc.y - back) / ${float(HISTORY)}, (V3[i].y + .5) / float(MAXV)), 0.);
+}
+float wellAt(int i, float r) {
+  float s = .55 * V2[i].x + .22;
+  vec4 h = heard(i, r);
+  float bowl = 1. / (1. + sq(r / s));
+  return V5[i].z * (.17 * bowl * sqrt(bowl) * (1. + .8 * h.x) + (.030 * h.y + .012 * h.z) * exp(-r * .22) * smoothstep(0., .8, r));
+}
+float floorAt(vec2 p) {
+  float y = 0.;
+  for (int i = 0; i < COUNT; i++) y -= wellAt(i, length(p - V5[i].xy));
+  return y;
+}
+`
+
+export const GROUND_FRAG = /* glsl */ `
+${COMMON}
+${WALLS}
+${LAMPS}
+${SKY}
+${WELLS}
+uniform sampler2D uMirrorImage;
+in vec2 vUv;
+out vec4 oColor;
+const vec3 KEY = vec3(-.735, .655, .175); // raking from the side of the comb, so that relief reads as relief
+
+float vesselSdf(int i, vec3 p) {
+  float H = V0[i].z, y = p.y - V3[i].z;
+  vec2 w = wallAt(i, y / H);
+  float slope = w.y / H;
+  float dr = (length(p.xz - V0[i].xy) - w.x - .015) / sqrt(1. + slope * slope);
+  float dy = max(-y, y - H);
+  return dy > 0. ? length(vec2(max(dr, 0.), dy)) : dr;
+}
+
+// The panel overhead is wide, so shadows start crisp at the foot and dissolve with height.
+float keyShadow(vec3 p) {
+  float near = 1e3;
+  for (int i = 0; i < COUNT; i++) near = min(near, length(p.xz - V0[i].xy) - V4[i].w);
+  if (near > 4.) return 1.;
+  float res = 1., t = .03;
+  for (int k = 0; k < 20; k++) {
+    vec3 q = p + KEY * t;
+    float d = 1e3;
+    for (int j = 0; j < COUNT; j++) d = min(d, vesselSdf(j, q) + (1. - V5[j].z) * 3.);
+    res = min(res, .5 + .5 * d / (t * .21 + .012));
+    if (res < .01 || q.y > 3.6) break;
+    t += clamp(d * .85, .045, .42);
+  }
+  res = clamp(res, 0., 1.);
+  return res * res * (3. - 2. * res);
+}
+
+float occlusion(vec3 p, vec3 n) {
+  float open = 1.;
+  for (int i = 0; i < COUNT; i++) {
+    for (int k = 0; k < 2; k++) {
+      float v = k == 0 ? .12 : .48;
+      float R = wallAt(i, v).x * (k == 0 ? .8 : .95);
+      vec3 d = vec3(V0[i].x, V3[i].z + v * V0[i].z + (k == 0 ? R * .55 : 0.), V0[i].y) - p;
+      float l2 = dot(d, d);
+      open *= 1. - V5[i].z * clamp(max(dot(n, d), 0.) / sqrt(l2) * R * R / l2, 0., 1.) * (k == 0 ? .72 : .5);
+    }
+  }
+  return open;
+}
+
+// Distance to the wheels, melted together: its level lines run around every vessel and join between them.
+void contour(vec2 p, out float d, out vec2 g) {
+  const float K = 1.7;
+  float s = exp(-K * (length(p) + 2.5)) + 1e-30;
+  g = p / max(length(p), 1e-3) * s;
+  for (int i = 0; i < COUNT; i++) {
+    vec2 e = p - V5[i].xy;
+    float l = max(length(e), 1e-3);
+    float w = exp(-K * (l - V2[i].x)) * V5[i].z;
+    s += w;
+    g += w * e / l;
+  }
+  d = -log(s) / K;
+  g /= s;
+}
+
+// One family of cuts. x: how much of the pixel is cut, y: slope of its side.
+vec2 cuts(float d, float spacing, float width, float fw) {
+  float off = d - floor(d / spacing + .5) * spacing;
+  float w = sqrt(width * width + fw * fw * .3);
+  float c = exp(-off * off / (w * w)) * width / w;
+  float fade = 1. - smoothstep(.28, .75, fw / spacing);
+  return vec2(c, -off / w * c * 1.6) * fade;
+}
+
+// Light of walls that glow by themselves.
+vec3 hearth(vec3 p, vec3 n) {
+  vec3 sum = vec3(0);
+  for (int i = 0; i < COUNT; i++) {
+    float heat = V1[i].w;
+    if (heat < .43) continue;
+    float R = V4[i].w;
+    vec3 d = vec3(V0[i].x, V3[i].w, V0[i].y) - p;
+    float l2 = max(dot(d, d), R * R);
+    sum += ember(heat * .85) * scorch(heat) * V5[i].z * max(dot(n, d), 0.) / sqrt(l2) * R * R / l2;
+  }
+  return sum;
+}
+
+// A slope narrower than the pixels must not steer a reflection, or the mirror image breaks up into scan lines.
+float steady(float fw, float width) { return 1. - smoothstep(.8, 2.4, fw / width); }
+
+vec3 ground(vec3 ro, vec3 rd) {
+  float t = -ro.y / rd.y;
+  if (t < 60.) for (int k = 0; k < 4; k++) t = mix(t, (floorAt(ro.xz + rd.xz * t) - ro.y) / rd.y, .8);
+  vec3 P = ro + rd * t;
+  vec3 V = -rd;
+  float pixel = uMisc.x * t;
+  float day = uMood.y, black = uMood.z, wet = uRoom.x;
+
+  const float e = .02;
+  float y0 = floorAt(P.xz);
+  vec2 dip = vec2(floorAt(P.xz + vec2(e, 0.)) - y0, floorAt(P.xz + vec2(0., e)) - y0) / e;
+
+  float d; vec2 g;
+  contour(P.xz, d, g);
+  float gl = length(g);
+  vec2 b = g / max(gl, 1e-3);
+  vec2 look = normalize(rd.xz + 1e-5);
+  float along = abs(dot(g, look)), across = abs(g.x * look.y - g.y * look.x);
+  float fw = pixel * (along / max(-rd.y, .03) + across);
+  vec2 fine = cuts(d, BEAT_UNITS / 8., .0042, fw);
+  vec2 beat = cuts(d, BEAT_UNITS, .0075, fw);
+  vec2 micro = cuts(d, BEAT_UNITS / 64., .0011, fw);
+  float cut = clamp(fine.x * .62 + beat.x + micro.x * .35, 0., 1.);
+  float side = fine.y * .7 + beat.y + micro.y * .4;
+  float farFade = exp(-sq(max(length(P.xz) - 6., 0.) / 9.));
+  float tilt = (fine.y * .7 * steady(fw, .0042) + beat.y * steady(fw, .0075) + micro.y * .4 * steady(fw, .0011)) * farFade;
+  cut *= farFade; side *= farFade;
+
+  vec3 N0 = normalize(vec3(-dip.x, 1., -dip.y));
+  vec3 B = normalize(vec3(b.x, dot(dip, b), b.y));
+  vec3 Tn = cross(N0, B);
+  vec3 N = normalize(N0 + B * side * .55);
+  float nv = max(dot(N0, V), .02);
+
+  // Around the middle of a wheel the cuts turn so fast that their fans of light would meet in a solid cone.
+  float turn = 9.;
+  for (int i = 0; i < COUNT; i++) turn = min(turn, length(P.xz - V5[i].xy) / V2[i].x + (1. - V5[i].z) * 9.);
+  float fan = smoothstep(.25, .95, turn);
+
+  float shadow = 1., open = 1.;
+  if (day > .003) { shadow = keyShadow(P); open = occlusion(P, N0); }
+
+  // ---- white satin composite under the lamps of the room
+  vec3 color = vec3(0);
+  if (day > .003) {
+    vec3 albedo = mix(vec3(.735, .755, .775), vec3(.030, .032, .036), black);
+    float key = clamp(dot(N, KEY), 0., 1.) * shadow;
+    vec3 E = vec3(.78, .825, .87) * mix(.10, 1., open * open) * .62 + vec3(1., .985, .95) * key * .66;
+    E *= mix(vec3(1), vec3(.62, .80, 1.12), uMood.x);
+    color = albedo * E * (1. - cut * .36);
+    // each cut is a tiny mirror tilted across the line, so highlights smear into fans as on a record
+    vec3 spec = vec3(0);
+    float sum = 0.;
+    for (int k = -4; k <= 4; k++) {
+      float a = float(k) * .093 * (.25 + .75 * fan);
+      float w = exp(-a * a * 13.);
+      vec3 R = reflect(-V, normalize(N + B * a));
+      R.y = max(R.y, .02);
+      spec += studio(P, normalize(R), .15) * w;
+      sum += w;
+    }
+    spec /= sum;
+    float F = .035 + .42 * pow(1. - nv, 4.);
+    color = mix(color, spec * mix(.45, 1., open) * mix(.75, 1., shadow), F);
+    color *= day;
+  }
+
+  // ---- what the stars inside the vessels throw onto it
+  vec3 lit = vec3(0), streak = vec3(0);
+  for (int i = 0; i < COUNT; i++) {
+    if (V1[i].z < .004) continue;
+    vec3 l; float dist;
+    vec3 c = coreLight(i, P, pixel / sqrt(max(-rd.y, .05)), l, dist);
+    if (max3(c) < 1e-4) continue;
+    c *= shaded(i, P) / (.42 + dist * dist * .24);
+    // the faint veils belong to the gas; on the floor they would only lie as grey fog over the sharp light
+    c *= mix(1., smoothstep(.015, .30, max3(c)), black);
+    lit += c * max(dot(N, l), 0.);
+    vec3 h = normalize(l + V);
+    float ht = dot(h, Tn), hn = max(dot(h, N0), .05), hb = dot(h, B);
+    float lobe = exp(-ht * ht / (.0045 * hn * hn) - hb * hb / (.10 * hn * hn));
+    streak += c * lobe * (.30 * fan * fan + 2.2 * cut * (.3 + .7 * fan));
+  }
+  float albedo = mix(.74, .16, black);
+  color += lit * (albedo * 1.35 + cut * mix(-.15, .55, black)) + streak * mix(.25, 1.25, black);
+  color += hearth(P, N) * (albedo + cut * .5 * black);
+  // the level lines of the wells never go quite dark
+  color += vec3(.017, .021, .028) * cut * black * (.4 + .6 * exp(-max(d, 0.) * .5));
+
+  // ---- the far sun rakes over the cuts: every line that faces it lights up along its curve
+  if (uMood.w > .2) {
+    float s0 = 1.;
+    for (int j = 0; j < COUNT; j++) s0 *= passing(j, P, P + SUN * 18.);
+    vec3 h = normalize(SUN + V);
+    float ht = dot(h, Tn), hn = max(dot(h, N0), .05), hb = dot(h, B);
+    float lobe = exp(-ht * ht / (.012 * hn * hn) - hb * hb / (.22 * hn * hn));
+    color += vec3(1., .97, .92) * (lobe * (.012 * fan + .85 * cut) + .012 * max(side, 0.)) * s0 * SUNLIGHT * mix(.35, .55, black);
+  }
+
+  // ---- mirror
+  // a well mirrored at full depth would throw the bright horizon under its vessel
+  vec3 bent = normalize(mix(vec3(0., 1., 0.), N0, .4) + B * tilt * .55) - vec3(0., 1., 0.);
+  vec2 shift = vec2(dot(bent, normalize(uRayX.xyz)), dot(bent, normalize(uRayY.xyz)));
+  float gloss = mix(.35 * wet, .55 + .45 * wet, black);
+  float blur = mix(4.6, 0., gloss) * smoothstep(0., mix(.02, .30, black), nv);
+  vec2 at = gl_FragCoord.xy * uSize.zw + shift * mix(.06, .16, black);
+  vec3 image = vec3(0);
+  float reach = exp2(blur) * 1.6 * uSize.w;
+  for (int k = -2; k <= 2; k++) image += textureLod(uMirrorImage, at + vec2(0., float(k) * reach), blur).rgb * (3. - abs(float(k)));
+  image /= 9.;
+  float F = mix(.03 + .10 * wet, .085 + .12 * wet, black) + mix(.35, .84, black) * pow(1. - nv, mix(5., 3.2, black));
+  color = mix(color, image, clamp(F, 0., 1.) * mix(.55, 1., black));
+
+  // ---- the wheel: rings around the vessel in the undisturbed plane, floating over the sunken floor
+  float tr = -ro.y / rd.y;
+  vec3 Q = ro + rd * tr;
+  for (int i = 0; i < COUNT; i++) {
+    vec2 q = Q.xz - V5[i].xy;
+    float r = length(q), W = V2[i].x, inner = wallAt(i, 0.).x + .10;
+    if (r > W + .16 || r < inner - .05) continue;
+    float px = uMisc.x * tr / sqrt(max(-rd.y, .05));
+    float a = atan(q.x, q.y) / TAU;
+    float u = columnAt(a, .5, 0., V1[i].x), beats = V2[i].y;
+    float grain = vnoise(r * 34. + V3[i].y * 9.) * .5 + vnoise(r * 97.) * .32 * smoothstep(.02, .004, px) + vnoise(r * 260.) * .22 * smoothstep(.007, .0015, px);
+    float x = (r - inner) / (W - inner);
+    float disc = smoothstep(0., .06, x) * smoothstep(1., .93, x) * smoothstep(.34, .72, grain) * mix(.30, .62, smoothstep(.35, 1., x));
+    float gap = smoothstep(.012, .03, abs(x - .62));
+    disc *= gap;
+    float edge = exp(-sq((r - W) / max(.0030, px * .6))) * min(1., .0030 / (px * .6));
+    float qb = u * beats, fromBeat = abs(fract(qb + .5) - .5) / beats * TAU * r;
+    float fromSixteenth = abs(fract(qb * 4. + .5) - .5) / (beats * 4.) * TAU * r;
+    float tickW = max(.004, px * .6);
+    float tick = exp(-sq(fromBeat / tickW)) * step(W + .042, r) * step(r, W + .085)
+      + .55 * exp(-sq(fromSixteenth / (tickW * .8))) * step(W + .042, r) * step(r, W + .060);
+    float first = step(.5, 1. - min(floor(qb + .5), beats - floor(qb + .5)));
+    float size = .0165 + .0085 * first;
+    float moon = smoothstep(size + px * .7, size - px * .7, length(vec2(fromBeat, r - W)));
+    float wake = exp(-fract(qb) * 3.4) * exp(-sq((r - W) / max(.006, px)));
+    float alpha = V5[i].z;
+    vec3 l; float dist;
+    vec3 c = V1[i].z > .004 ? coreLight(i, vec3(Q.x, 0., Q.z), px, l, dist) / (.42 + dist * dist * .24) : vec3(0);
+    vec3 e = vec3(.80, .835, .87) * mix(.35, 1., open) * .7 * day + vec3(.5) * shadow * day;
+    vec3 ringColor = mix(vec3(.93, .95, .97), vec3(.55, .56, .58), black) * e + c * .8
+      + vec3(.030, .034, .042) * black * (.3 + V1[i].z) * (1.2 - .7 * x);
+    color = mix(color, ringColor * (.75 + .5 * grain), disc * alpha * mix(.85, .75, black));
+    vec3 ink = mix(vec3(.16, .175, .20) * (day + .02), vec3(.30, .34, .41) * (.25 + .9 * V1[i].z), smoothstep(.15, .7, uMood.x));
+    float hit = struck(i, a) * V1[i].z;
+    color = mix(color, ink, clamp(edge * .9 + tick * .85, 0., 1.) * alpha);
+    color += vec3(.75, .85, 1.) * wake * alpha * (.10 + .55 * hit) * smoothstep(.1, .8, uMood.x) * V1[i].z;
+    color = mix(color, ink * mix(.6, 1.9 + 5. * hit, smoothstep(.2, .8, uMood.x)), moon * alpha);
+  }
+
+  // distance
+  float air = 1. - exp(-pow(length(P.xz - ro.xz) / mix(17., 30., uMood.w), mix(4.4, 2.6, uMood.w)));
+  vec4 wall = veil(vec3(P.x, 0., P.z) / SKY_R);
+  color = mix(color, wall.rgb, air * wall.a);
+  return color;
+}
+
+void main() {
+  vec2 ndc = gl_FragCoord.xy * uSize.zw * 2. - 1.;
+  vec3 rd = normalize(uRayZ.xyz + ndc.x * uRayX.xyz + ndc.y * uRayY.xyz);
+  vec3 color;
+#ifdef MIRROR
+  rd.y = max(rd.y, .0);
+  color = heavens(uEye.xyz, normalize(rd), 1.6, 1.);
+  oColor = vec4(max(color, 0.), 1.);
+#else
+  vec3 ro = uEye.xyz;
+  float edge = rd.y > -.002 ? 1. : smoothstep(SKY_R - .9, SKY_R, length(ro.xz - rd.xz * ro.y / rd.y));
+  color = vec3(0);
+  if (edge < 1.) color += ground(ro, rd) * (1. - edge);
+  if (edge > 0.) color += heavens(ro, rd, 1., 1.) * edge;
+  oColor = vec4(squash(max(color, 0.)), 1.);
+#endif
+}
+`

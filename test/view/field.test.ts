@@ -1,0 +1,68 @@
+import { describe, expect, test } from 'vitest'
+import { COLS, FIELD_SIZE, LAYERS, ROWS } from '../../src/core/contract.ts'
+import { packLayers, splitDirty, unionDirty } from '../../src/view/field.ts'
+
+const cell = (layer: number, row: number, col: number): number => (layer * ROWS + row) * COLS + col
+
+describe('splitDirty', () => {
+  test('keeps a rectangle that does not cross the seam in one piece', () => {
+    expect(splitDirty({ layers: 1, col0: 10, cols: 20, row0: 3, rows: 4 })).toEqual([
+      { set: 0, col0: 10, cols: 20, row0: 3, rows: 4 },
+    ])
+  })
+
+  test('cuts a rectangle that crosses the seam into its two ends', () => {
+    expect(splitDirty({ layers: 1 << 5, col0: COLS - 8, cols: 20, row0: 0, rows: 2 })).toEqual([
+      { set: 1, col0: COLS - 8, cols: 8, row0: 0, rows: 2 },
+      { set: 1, col0: 0, cols: 12, row0: 0, rows: 2 },
+    ])
+  })
+
+  test('touches both texture sets when layers of both halves changed', () => {
+    const sets = splitDirty({ layers: 0b1000_0001, col0: 0, cols: 4, row0: 0, rows: 1 }).map((r) => r.set)
+    expect(sets).toEqual([0, 1])
+  })
+
+  test('never asks for more than one full turn', () => {
+    expect(splitDirty({ layers: 1, col0: 700, cols: 5000, row0: 0, rows: ROWS })).toEqual([
+      { set: 0, col0: 0, cols: COLS, row0: 0, rows: ROWS },
+    ])
+  })
+
+  test('clips rows to the wall and drops empty rectangles', () => {
+    expect(splitDirty({ layers: 1, col0: 0, cols: 4, row0: -3, rows: 5 })).toEqual([
+      { set: 0, col0: 0, cols: 4, row0: 0, rows: 2 },
+    ])
+    expect(splitDirty({ layers: 1, col0: 0, cols: 4, row0: ROWS, rows: 5 })).toEqual([])
+    expect(splitDirty({ layers: 0, col0: 0, cols: 4, row0: 0, rows: 5 })).toEqual([])
+  })
+})
+
+describe('unionDirty', () => {
+  test('covers both rectangles', () => {
+    const u = unionDirty({ layers: 1, col0: 10, cols: 5, row0: 3, rows: 2 }, { layers: 4, col0: 30, cols: 4, row0: 9, rows: 1 })
+    expect(u.layers).toBe(5)
+    expect(u.col0).toBeLessThanOrEqual(10)
+    expect(u.col0 + u.cols).toBeGreaterThanOrEqual(34)
+    expect(u.row0).toBe(3)
+    expect(u.rows).toBe(7)
+  })
+
+  test('falls back to the whole turn when one of them wraps', () => {
+    const u = unionDirty({ layers: 1, col0: COLS - 4, cols: 8, row0: 0, rows: 1 }, { layers: 1, col0: 500, cols: 4, row0: 0, rows: 1 })
+    expect(u.col0).toBe(0)
+    expect(u.cols).toBe(COLS)
+  })
+})
+
+describe('packLayers', () => {
+  test('interleaves four layers per texel, row by row', () => {
+    const field = new Float32Array(FIELD_SIZE)
+    for (let l = 0; l < LAYERS; l++) field[cell(l, 7, 100)] = (l + 1) / 10
+    const lower = packLayers(field, { set: 0, col0: 99, cols: 3, row0: 7, rows: 1 }).slice()
+    const upper = packLayers(field, { set: 1, col0: 99, cols: 3, row0: 7, rows: 1 })
+    expect(Array.from(lower.subarray(4, 8)).map((x) => Math.round(x * 10))).toEqual([1, 2, 3, 4])
+    expect(Array.from(upper.subarray(4, 8)).map((x) => Math.round(x * 10))).toEqual([5, 6, 7, 8])
+    expect(lower[0]).toBe(0)
+  })
+})
