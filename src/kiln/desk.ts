@@ -13,6 +13,8 @@ const ROUND = 8
 export interface Desk {
   /** The vessel touched last, or else the one in the middle of the picture; those that burn come first. Null on an empty floor. */
   pot(): Vessel | null
+  /** The same, among those that keep what is written on them. */
+  sheet(): Vessel | null
   /** Grows one that is only there for this. Null when there is no room. */
   raise(): Vessel | null
   /** Something is being written on it. Returns true when that lit it: without a fire nothing would ever come back. */
@@ -27,17 +29,22 @@ export interface Desk {
   close(): void
 }
 
-export type Touched = () => number | null
-
-/** The vessel that was touched last. */
-export function rememberTouch(app: App): Touched {
-  let touched: number | null = null
-  app.onFrame(() => void (touched = app.touching ?? touched))
-  return () => touched
+/** What they have to know who write on a vessel without pointing at one. */
+export interface Floor {
+  /** The vessel that was touched last. */
+  touched: number | null
+  /** Vessels that a camera writes. Every turn takes everything off their walls, whoever has put it there. */
+  readonly scanned: Set<Vessel>
 }
 
-export function openDesk(app: App, touched: Touched, name: string): Desk {
-  const { workshop, sound } = app
+export function watchFloor(app: App): Floor {
+  const floor: Floor = { touched: null, scanned: new Set() }
+  app.onFrame(() => void (floor.touched = app.touching ?? floor.touched))
+  return floor
+}
+
+export function openDesk(app: App, floor: Floor, name: string): Desk {
+  const { workshop, sound, hands } = app
   let last: number | null = null
   let raised: number | null = null
   let step: { written: boolean; quiet: number; since: number } | null = null
@@ -51,18 +58,24 @@ export function openDesk(app: App, touched: Touched, name: string): Desk {
     step = null
     workshop.commit()
   }
+  function choose(suits: (v: Vessel) => boolean): Vessel | null {
+    const { camera: { target: [x, , z] }, frame: { runtime } } = app
+    const away = (v: Vessel): number => Math.hypot(v.x - x, v.z - z) + (runtime.vessels.get(v.id)?.burning ? 0 : 100)
+    const near = workshop.world.vessels.toSorted((a, b) => away(a) - away(b))
+    const pot = [workshop.vessel(floor.touched ?? -1), workshop.vessel(last ?? -1), ...near].find((v) => v && suits(v)) ?? null
+    // A knob may turn a vessel that is being scanned. What is played next still belongs where the last of it went.
+    if (!pot || !floor.scanned.has(pot)) last = pot?.id ?? null
+    return pot
+  }
   return {
-    pot() {
-      const { camera: { target: [x, , z] }, frame: { runtime } } = app
-      const away = (v: Vessel): number => Math.hypot(v.x - x, v.z - z) + (runtime.vessels.get(v.id)?.burning ? 0 : 100)
-      const pot = workshop.vessel(touched() ?? -1) ?? workshop.vessel(last ?? -1) ?? workshop.world.vessels.toSorted((a, b) => away(a) - away(b))[0] ?? null
-      last = pot?.id ?? null
-      return pot
-    },
+    pot: () => choose(() => true),
+    sheet: () => choose((v) => !floor.scanned.has(v)),
     raise() {
       begin()
       const pot = press(workshop, null, { kind: 'sky' }, { planes: [], body: 1, beats: ROUND }, name)
       last = raised = pot?.id ?? null
+      // Beside a vessel that is being scanned it may well stand outside the picture.
+      if (floor.scanned.size > 0) hands.beholdAll()
       return pot
     },
     write(pot) {

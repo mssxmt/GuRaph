@@ -11,7 +11,7 @@ import { type Recording, startRecording } from './record.ts'
 import { plugSight } from './sight.ts'
 import { choosePlace } from './sink.ts'
 import { plugVoice } from './voice.ts'
-import { rememberTouch } from './desk.ts'
+import { watchFloor } from './desk.ts'
 import { plugKeyboard } from './keyboard.ts'
 
 /** Nobody films five seconds: a loop shorter than this is gone round again, always whole. */
@@ -48,10 +48,10 @@ export function plugKiln(app: App, means: Partial<Means> = {}): void {
   const { createView: draw = createView, overlay = document.querySelector<HTMLCanvasElement>('canvas#trace') } = means
   plugBaking(app, draw, openTape(app, overlay))
   plugIntake(app)
-  const touched = rememberTouch(app)
-  plugVoice(app, touched)
-  plugKeyboard(app, touched)
-  plugSight(app, overlay)
+  const floor = watchFloor(app)
+  plugVoice(app, floor)
+  plugKeyboard(app, floor)
+  plugSight(app, floor, overlay)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

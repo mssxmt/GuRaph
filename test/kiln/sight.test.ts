@@ -1,11 +1,25 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import type { World } from '../../src/core/contract.ts'
+import type { Vessel, World } from '../../src/core/contract.ts'
 import { createWorkshop, emptyWorld } from '../../src/core/workshop.ts'
-import { plugSight } from '../../src/kiln/sight.ts'
+import { CHUNK } from '../../src/kiln/engrave-voice.ts'
+import type { Listener } from '../../src/kiln/microphone.ts'
 import { openRoom } from './room.ts'
+import { AH, RATE, sing } from './sounds.ts'
 
 /** What stands in front of the camera: a bar of light from one side to the other, or nothing at all. */
 let bar = false
+
+/** Whoever hears what is sung, and the keyboard. */
+let hear: Listener
+let keyboard: { state: 'connected'; name: string; onmidimessage: ((event: { data: Uint8Array; timeStamp: number }) => void) | null }
+
+vi.mock('../../src/kiln/microphone.ts', () => ({
+  askForMicrophone: async () => ({ getAudioTracks: () => [{ stop: () => {}, addEventListener: () => {} }] }),
+  listenTo: async (_stream: unknown, _audio: unknown, _chunk: number, next: Listener) => {
+    hear = next
+    return () => {}
+  },
+}))
 
 const pen = { setTransform: () => {}, drawImage: () => {}, getImageData: () => ({ data: null }) }
 /** Finds the lines, in a browser. */
@@ -22,7 +36,11 @@ class Helper {
 beforeEach(() => {
   bar = false
   const track = { label: 'desk', stop: () => {}, getSettings: () => ({}), addEventListener: () => {} }
-  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getVideoTracks: () => [track] }) } })
+  keyboard = { state: 'connected', name: '鍵盤', onmidimessage: null }
+  vi.stubGlobal('navigator', {
+    mediaDevices: { getUserMedia: async () => ({ getVideoTracks: () => [track] }) },
+    requestMIDIAccess: async () => ({ inputs: new Map([['1', keyboard]]) }),
+  })
   vi.stubGlobal('document', { hidden: false, createElement: () => ({ play: async () => {}, readyState: 4, videoWidth: 640, videoHeight: 480 }) })
   vi.stubGlobal('OffscreenCanvas', class { width = 0; getContext = () => pen })
   vi.stubGlobal('Worker', Helper)
@@ -31,7 +49,6 @@ beforeEach(() => {
 /** A camera has been looking at the floor of an empty room for a second. */
 async function scanning() {
   const room = openRoom()
-  plugSight(room.app, null)
   await room.press('KeyC')
   await room.pass(1)
   expect(room.names()).toEqual(['眼'])
@@ -42,6 +59,10 @@ function pieceOf(...names: string[]): World {
   for (const name of names) rename(raise(0, 0, 0)!.id, name)
   return world
 }
+
+const isWritten = (v: Vessel): boolean => v.field.some((x) => x > 0)
+/** Seconds in which every wheel here has gone round. */
+const TURN = 9
 
 describe('while a camera writes a wall', () => {
   test('another piece may be opened, and all of it is there, although nothing had been seen yet', async () => {
@@ -54,13 +75,87 @@ describe('while a camera writes a wall', () => {
   test('its vessel may be sunk, and what is raised in its place is left alone', async () => {
     bar = true
     const { workshop, names, pass, pot } = await scanning()
-    expect(pot.field.some((x) => x > 0)).toBe(true)
+    expect(isWritten(pot)).toBe(true)
     workshop.sink(pot.id)
     const next = workshop.raise(0, 0, 0)!
     workshop.rename(next.id, '次')
     expect(next.id).toBe(pot.id)
     await pass(2)
     expect(names()).toEqual(['次'])
-    expect(next.field.every((x) => x === 0)).toBe(true)
+    expect(isWritten(next)).toBe(false)
+  })
+
+  test('what is sung is still there when its wheel has gone round', async () => {
+    const { app, workshop, remarks, pass, press, pot } = await scanning()
+    await press('KeyU')
+    const song = sing(3, () => 220, () => AH, () => 0.6)
+    for (let i = CHUNK; i <= song.length; i += CHUNK) {
+      await pass(CHUNK / RATE, CHUNK / RATE)
+      hear(song.slice(i - CHUNK, i), app.frame.time, RATE)
+    }
+    await pass(0.1)
+    await press('KeyU')
+    expect(remarks.at(-1)).toBe('声を刻みました')
+    await pass(TURN)
+    await press('KeyC')
+    expect(workshop.world.vessels.filter(isWritten)).toHaveLength(1)
+    expect(isWritten(pot)).toBe(false)
+  })
+
+  test('what is played on keys is still there when its wheel has gone round, even if the hand was on that wall before', async () => {
+    const { app, workshop, at, pass, press, choose, pot } = await scanning()
+    at.touching = pot.id
+    await choose('鍵盤で刻む')
+    const say = (...data: number[]): void => keyboard.onmidimessage!({ data: Uint8Array.from(data), timeStamp: app.frame.time * 1000 })
+    for (const note of [57, 60, 62]) {
+      say(0x90, note, 100)
+      await pass(0.4)
+      say(0x80, note, 0)
+      await pass(0.2)
+    }
+    await pass(TURN)
+    await press('KeyC')
+    expect(workshop.world.vessels.filter(isWritten)).toHaveLength(1)
+  })
+
+  test('a knob turns the vessel it writes, if that was touched last, and the keys go on where they were', async () => {
+    const { app, workshop, at, pass, choose, pot } = await scanning()
+    await choose('鍵盤で刻む')
+    const say = (...data: number[]): void => keyboard.onmidimessage!({ data: Uint8Array.from(data), timeStamp: app.frame.time * 1000 })
+    say(0x90, 57, 100)
+    say(0x80, 57, 0)
+    const [, own] = workshop.world.vessels
+    workshop.raise(0, 0, 0)
+    await pass(0.5)
+    at.touching = pot.id
+    await pass(0.1)
+    say(0xb0, 1, 127)
+    expect(workshop.world.vessels.map((v) => v.twist)).toEqual([1, 0, 0])
+    say(0x90, 60, 100)
+    expect(app.contacts.map((c) => c.vessel)).toEqual([own!.id])
+  })
+
+  test('and has seen nothing, the vessel stays all the same if there is something else on its wall in the end', async () => {
+    const { workshop, names, press, pot } = await scanning()
+    workshop.lay(pot.id, 1, { u: 0.5, v: 0.5 }, { u: 0.6, v: 0.5 })
+    await press('KeyC')
+    expect(names()).toEqual(['眼'])
+  })
+
+  test('and has seen nothing, an empty vessel is not left behind', async () => {
+    const { names, remarks, press } = await scanning()
+    await press('KeyC')
+    expect(names()).toEqual([])
+    expect(remarks.at(-1)).toBe('線が見つかりませんでした')
+  })
+
+  test('and what it saw has gone again a turn ago, neither is that', async () => {
+    bar = true
+    const { names, remarks, pass, press } = await scanning()
+    bar = false
+    await pass(TURN)
+    await press('KeyC')
+    expect(names()).toEqual([])
+    expect(remarks.at(-1)).toBe('線が見つかりませんでした')
   })
 })

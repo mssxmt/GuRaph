@@ -1,6 +1,6 @@
 import type { App } from '../app/app.ts'
 import { COMB_ANGLE, type Contact } from '../core/contract.ts'
-import { type Touched, openDesk } from './desk.ts'
+import { type Floor, openDesk } from './desk.ts'
 import { type Breath, CHUNK, Stylus, Throat } from './engrave-voice.ts'
 import { clock } from './length.ts'
 import { askForMicrophone, listenTo } from './microphone.ts'
@@ -15,7 +15,7 @@ interface Singing {
 }
 
 /** The same line begins and ends it, so that both hands are free while singing. */
-export function plugVoice(app: App, touched: Touched): void {
+export function plugVoice(app: App, floor: Floor): void {
   let singing: Singing | null = null
   let asking = false
   const toggle = async (): Promise<string | void> => {
@@ -23,7 +23,7 @@ export function plugVoice(app: App, touched: Touched): void {
     if (asking) return
     asking = true
     try {
-      singing = await sing(app, touched, () => (singing = null))
+      singing = await sing(app, floor, () => (singing = null))
       return '歌ってください。もう一度で終わります'
     } catch (error) {
       console.warn(error)
@@ -36,7 +36,7 @@ export function plugVoice(app: App, touched: Touched): void {
   app.keys.set('KeyU', () => void toggle().then((text) => text && app.menu.remark(text)))
 }
 
-async function sing(app: App, touched: Touched, over: () => void): Promise<Singing> {
+async function sing(app: App, floor: Floor, over: () => void): Promise<Singing> {
   const { workshop, sound, contacts } = app
   // Both need the click that led here, so neither waits for the other.
   const sounding = sound.start()
@@ -63,7 +63,7 @@ async function sing(app: App, touched: Touched, over: () => void): Promise<Singi
   let stylus: Stylus | null = null
   let turns: { at: number; phase: number }[] = []
   let wrote = false
-  const desk = openDesk(app, touched, '声')
+  const desk = openDesk(app, floor, '声')
   let waiting = true
   const settle = (): void => {
     stylus?.lift()
@@ -78,7 +78,7 @@ async function sing(app: App, touched: Touched, over: () => void): Promise<Singi
   }
 
   const leave = app.onFrame((_, { time, runtime }) => {
-    const pot = desk.pot() ?? (waiting ? desk.raise() : null)
+    const pot = desk.sheet() ?? (waiting ? desk.raise() : null)
     waiting = false
     if (!pot) return void end()
     if (pot.id !== finger.vessel || !stylus) {

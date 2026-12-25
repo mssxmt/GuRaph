@@ -1,9 +1,10 @@
 import type { App } from '../app/app.ts'
 import { COLS, ROWS } from '../core/contract.ts'
 import { clamp } from '../core/math.ts'
+import type { Floor } from './desk.ts'
 import { SLOW, STRAIGHT } from './engrave-image.ts'
 import { type Sight, columnsOf } from './engrave-sight.ts'
-import { press } from './engrave.ts'
+import { isBare, press } from './engrave.ts'
 import { hire } from './hire.ts'
 import { clock } from './length.ts'
 import { createFinder } from './viewfinder.ts'
@@ -50,7 +51,7 @@ interface Scanning {
 }
 
 /** A line of light wanders over whatever a camera sees, once per turn. What it crosses sounds, and stays in the wall until the next turn. */
-export function plugSight(app: App, overlay: HTMLCanvasElement | null): void {
+export function plugSight(app: App, floor: Floor, overlay: HTMLCanvasElement | null): void {
   let scanning: Scanning | null = null
   let asking = false
   const toggle = async (source: Source): Promise<string | void> => {
@@ -58,7 +59,7 @@ export function plugSight(app: App, overlay: HTMLCanvasElement | null): void {
     if (asking) return
     asking = true
     try {
-      scanning = await scan(app, source, overlay, () => (scanning = null))
+      scanning = await scan(app, floor, source, overlay, () => (scanning = null))
       return '光の線が通ったものから鳴ります。もう一度で終わります'
     } catch (error) {
       console.warn(error)
@@ -77,7 +78,7 @@ export function plugSight(app: App, overlay: HTMLCanvasElement | null): void {
   }
 }
 
-async function scan(app: App, source: Source, overlay: HTMLCanvasElement | null, over: () => void): Promise<Scanning> {
+async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLCanvasElement | null, over: () => void): Promise<Scanning> {
   const { workshop, sound, hands } = app
   // Both need the click that led here, so neither waits for the other.
   const sounding = sound.start()
@@ -108,6 +109,7 @@ async function scan(app: App, source: Source, overlay: HTMLCanvasElement | null,
     close()
     throw new Error('これ以上は置けません')
   }
+  scanned.add(pot)
   sound.ignite(pot.id, true)
   hands.beholdAll()
 
@@ -181,10 +183,12 @@ async function scan(app: App, source: Source, overlay: HTMLCanvasElement | null,
     unsubscribe()
     helper.dismiss()
     close()
+    scanned.delete(pot)
     over()
-    if (wrote) return '見えたものを刻みました'
-    if (isThere()) workshop.sink(pot.id)
-    return '線が見つかりませんでした'
+    // Hands may have been on it as well, and what they put there lately is all there is of it.
+    const isEmpty = isThere() && isBare(pot)
+    if (isEmpty) workshop.sink(pot.id)
+    return wrote && !isEmpty ? '見えたものを刻みました' : '線が見つかりませんでした'
   }
   track.addEventListener('ended', () => app.menu.remark(end()))
   return {
