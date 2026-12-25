@@ -193,17 +193,52 @@ export class GpuTimer {
   private readonly ext: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null
   private readonly pending: { query: WebGLQuery; name: string }[] = []
   private open = false
-  readonly ms: Record<string, number> = {}
+  private readonly drain: () => void
+  private readonly samples = new Map<string, number[]>()
   enabled = false
 
   constructor(gl: GL) {
     this.gl = gl
     this.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2')
+    const dot = gl.createFramebuffer()
+    const texture = gl.createTexture()
+    const pixel = new Uint8Array(4)
+    let ready = false
+    // Passes overlap on a tiled GPU: the vertices of one are worked on during the pixels of another, and the time of each
+    // would reach back to the start of the frame. Only an idle GPU between two passes keeps them apart.
+    this.drain = () => {
+      const [draw, read] = [gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), gl.getParameter(gl.READ_FRAMEBUFFER_BINDING)]
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dot)
+      if (!ready) {
+        const [unit, bound] = [gl.getParameter(gl.ACTIVE_TEXTURE), gl.getParameter(gl.TEXTURE_BINDING_2D)]
+        gl.bindTexture(gl.TEXTURE_2D, texture)
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1)
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
+        gl.activeTexture(unit)
+        gl.bindTexture(gl.TEXTURE_2D, bound)
+        ready = true
+      }
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read)
+    }
   }
 
+  clear(): void {
+    this.samples.clear()
+  }
+
+  /** Milliseconds of everything timed since `clear`. The lower quartile: other programs on the same GPU only ever add to it. */
+  get ms(): Record<string, number> {
+    return Object.fromEntries([...this.samples].map(([name, all]) => [name, [...all].sort((a, b) => a - b)[all.length >> 2]!]))
+  }
+
+  /** Ends what was timed before: two of these queries cannot be open at once. */
   begin(name: string): void {
     this.end()
-    if (!this.enabled || !this.ext || this.pending.length > 64) return
+    if (!this.enabled || !this.ext || this.pending.length > 4096) return
+    this.drain()
     const query = this.gl.createQuery()!
     this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, query)
     this.pending.push({ query, name })
@@ -212,8 +247,10 @@ export class GpuTimer {
 
   end(): void {
     if (!this.open || !this.ext) return
+    this.gl.flush()
     this.gl.endQuery(this.ext.TIME_ELAPSED_EXT)
     this.open = false
+    this.drain()
   }
 
   poll(): void {
@@ -223,7 +260,11 @@ export class GpuTimer {
       const { query, name } = this.pending[0]!
       if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) break
       const ms = (gl.getQueryParameter(query, gl.QUERY_RESULT) as number) / 1e6
-      if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) this.ms[name] = this.ms[name] === undefined ? ms : this.ms[name]! * 0.8 + ms * 0.2
+      if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) {
+        const all = this.samples.get(name)
+        if (all) all.push(ms)
+        else this.samples.set(name, [ms])
+      }
       gl.deleteQuery(query)
       this.pending.shift()
     }

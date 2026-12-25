@@ -179,12 +179,14 @@ vec3 lampMap(vec2 uv, float layer, float lod) {
 }
 
 // Colour and strength of core i at p; l points back to the core. pixel = footprint at p in world units.
-vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist) {
+// wall: how far from the core the light has left the vessel.
+vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist, out float wall) {
   vec3 d = p - corePos(i);
   dist = max(length(d), 1e-3);
   d /= dist;
   l = -d;
   vec4 w = textureLod(uRays, vec2(d.y * .5 + .5, (V3[i].y + .5) / float(MAXV)), 0.);
+  wall = w.y;
   float angle = atan(d.x, d.z) / TAU;
   float u = angle - COMB_ANGLE - V0[i].w * (w.x - .5) + V1[i].x + .5 / COLS;
   float texel = TAU * w.z / float(textureSize(uLamp, 0).x);
@@ -197,16 +199,19 @@ vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist) {
   t *= smoothstep(-.02, 0., w.x);
   return t * starTint(i) * V1[i].z;
 }
+vec3 coreLight(int i, vec3 p, float pixel, out vec3 l, out float dist) { float wall; return coreLight(i, p, pixel, l, dist, wall); }
 
 // Share of light that gets past vessel j on its way from c to p. One test where the ray comes closest to the axis:
 // marching every light against every vessel would cost lights × vessels × steps per pixel.
 float passing(int j, vec3 p, vec3 c) {
   vec2 a = p.xz - axisAt(j, .5), ab = c.xz - p.xz;
   float t = clamp(-dot(a, ab) / max(dot(ab, ab), 1e-6), 0., 1.);
+  float gap = length(a + ab * t);
+  if (gap > V4[j].w + .05) return 1.;
   float y = mix(p.y, c.y, t);
   float h = (y - V3[j].z) / V0[j].z;
   float r = wallAt(j, h).x;
-  float side = smoothstep(r - .03, r + .05, length(a + ab * t));
+  float side = smoothstep(r - .03, r + .05, gap);
   float over = smoothstep(-.01, .05, max(h - 1., -h) * V0[j].z);
   return mix(1., max(side, over), V5[j].z);
 }
@@ -215,9 +220,10 @@ float passing(int j, vec3 p, vec3 c) {
 float sunned(int j, vec3 p) {
   vec2 a = p.xz - axisAt(j, .5), d = SUN.xz;
   float t = max(-dot(a, d) / dot(d, d), 0.);
+  float soft = .03 + .11 * t, gap = length(a + d * t);
+  if (gap > V4[j].w + soft) return 1.;
   float y = p.y + SUN.y * t - V3[j].z, h = y / V0[j].z;
-  float soft = .03 + .11 * t;
-  float side = smoothstep(-soft, soft, length(a + d * t) - wallAt(j, h).x);
+  float side = smoothstep(-soft, soft, gap - wallAt(j, h).x);
   float over = smoothstep(-soft, soft, max(y - V0[j].z, -y));
   return 1. - (1. - side) * (1. - over) * V5[j].z;
 }

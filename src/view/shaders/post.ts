@@ -19,26 +19,30 @@ void main() {
   if (rd.y < 0.) reach = min(reach, -ro.y / rd.y);
   reach = min(reach, 24.);
   vec3 sum = vec3(0);
-  float j = dither(gl_FragCoord.xy);
+  // Nine offsets in a pattern of three by three: the pass that adds this light averages exactly one of each, so few steps
+  // leave neither bands nor grain. Any other pattern would.
+  ivec2 cell = ivec2(gl_FragCoord.xy) % 3;
+  float j = (float((cell.x * 3 + cell.y * 4) % 9) + .5) / 9.;
   for (int i = 0; i < COUNT; i++) {
     if (V1[i].z < .004) continue;
     vec3 c = corePos(i);
+    float mouth = V3[i].z + V0[i].z, brim = wallAt(i, 1.).x;
     // Steps are spaced by angle as seen from the star, where the light changes fastest; even steps band around it.
     float along = dot(c - ro, rd);
     float off = max(length(ro + rd * along - c), .05);
     float a0 = atan(-along, off), a1 = atan(reach - along, off);
-    const int STEPS = 22;
+    const int STEPS = 8;
     for (int k = 0; k < STEPS; k++) {
       float a = mix(a0, a1, (float(k) + j) / float(STEPS));
       float t = along + off * tan(a);
       vec3 p = ro + rd * t;
       if (p.y < 0.) continue;
       float rad = length(p.xz - c.xz);
-      vec3 l; float dist;
-      vec3 e = coreLight(i, p, .03 * dist + .012, l, dist);
-      float inside = step(rad, wallAt(i, (p.y - V3[i].z) / V0[i].z).x) * step(p.y, V3[i].z + V0[i].z);
+      vec3 l; float dist, wall;
+      vec3 e = coreLight(i, p, .03 * length(p - c) + .012, l, dist, wall);
+      float inside = step(dist, wall) * step(p.y, mouth);
       // equal-angle sampling already cancels the 1/d² of the star
-      e *= mix(1., .4, smoothstep(.0, .06, p.y - V3[i].z - V0[i].z) * step(rad, wallAt(i, 1.).x + (p.y - V3[i].z - V0[i].z)));
+      e *= mix(1., .4, smoothstep(.0, .06, p.y - mouth) * step(rad, brim + (p.y - mouth)));
       sum += e * (1. - inside) * (a1 - a0) / float(STEPS) / off * exp(-dist * .20);
     }
   }

@@ -27,12 +27,41 @@ float wellAt(int i, float r) {
 // A membrane pulled up by a fingertip: a round top, then a skirt that runs out into the floor.
 const float TIP = ${float(TIP)}, SKIRT = ${float(SKIRT)};
 float moundAt(float r) { return uMound.z * exp(-max(r - TIP * .8, 0.) / SKIRT); }
+// only the skirt: the steep part is a mesh of its own (mound.ts)
+float skirtAt(float r) { return .10 * (1. - exp(-moundAt(r) / .10)); }
 float floorAt(vec2 p) {
   float y = 0.;
   for (int i = 0; i < COUNT; i++) y -= wellAt(i, length(p - V5[i].xy));
-  // only the skirt: the steep part is a mesh of its own (mound.ts)
-  if (uMound.z > 0.) y += .10 * (1. - exp(-moundAt(length(p - uMound.xy)) / .10));
+  if (uMound.z > 0.) y += skirtAt(length(p - uMound.xy));
   return y;
+}
+`
+
+/** Half the width of the square the shape of the floor is worked out over once per frame, and its texels: one for every sample of the waves. */
+const SPAN = 15.6
+export const SWELL_SIZE = 768
+export const SWELL_FRAG = /* glsl */ `
+${COMMON}
+${WELLS}
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  const float e = .02;
+  vec2 p = (vUv - .5) * ${float(2 * SPAN)}, slope = vec2(0);
+  float y = 0.;
+  for (int i = 0; i < COUNT; i++) {
+    vec2 d = p - V5[i].xy;
+    float r = max(length(d), 1e-3), deep = wellAt(i, r);
+    y -= deep;
+    slope -= (wellAt(i, r + e) - deep) / e * d / r;
+  }
+  if (uMound.z > 0.) {
+    vec2 d = p - uMound.xy;
+    float r = max(length(d), 1e-3), high = skirtAt(r);
+    y += high;
+    slope += (skirtAt(r + e) - high) / e * d / r;
+  }
+  oColor = vec4(y, slope, 1.);
 }
 `
 
@@ -83,8 +112,11 @@ ${SKY}
 ${WELLS}
 ${LEVELS}
 uniform sampler2D uMirrorImage;
+uniform sampler2D uSwell;
 in vec2 vUv;
 out vec4 oColor;
+// Height of the floor and its slopes.
+vec3 swellAt(vec2 p) { return textureLod(uSwell, p / ${float(2 * SPAN)} + .5, 0.).xyz; }
 const vec3 KEY = vec3(-.735, .655, .175); // raking from the side of the comb, so that relief reads as relief
 
 float vesselSdf(int i, vec3 p) {
@@ -146,15 +178,13 @@ vec3 hearth(vec3 p, vec3 n) {
 
 vec3 ground(vec3 ro, vec3 rd) {
   float t = -ro.y / rd.y;
-  if (t < 60.) for (int k = 0; k < 4; k++) t = mix(t, (floorAt(ro.xz + rd.xz * t) - ro.y) / rd.y, .8);
+  for (int k = 0; k < 4; k++) t = mix(t, (swellAt(ro.xz + rd.xz * t).x - ro.y) / rd.y, .8);
   vec3 P = ro + rd * t;
   vec3 V = -rd;
   float pixel = uMisc.x * t;
   float day = uMood.y, black = uMood.z, wet = uRoom.x;
 
-  const float e = .02;
-  float y0 = floorAt(P.xz);
-  vec2 dip = vec2(floorAt(P.xz + vec2(e, 0.)) - y0, floorAt(P.xz + vec2(0., e)) - y0) / e;
+  vec2 dip = swellAt(P.xz).yz;
 
   float d; vec2 g;
   contour(P.xz, d, g);
@@ -216,10 +246,10 @@ vec3 ground(vec3 ro, vec3 rd) {
   for (int i = 0; i < COUNT; i++) {
     if (V1[i].z < .004) continue;
     vec3 l; float dist;
-    vec3 c = coreLight(i, P, pixel / sqrt(max(-rd.y, .05)), l, dist);
-    if (max3(c) < 1e-4) continue;
-    c *= shaded(i, P) / (.42 + dist * dist * .24);
+    vec3 c = coreLight(i, P, pixel / sqrt(max(-rd.y, .05)), l, dist) / (.42 + dist * dist * .24);
     // the faint veils belong to the gas; on the floor they would only lie as grey fog over the sharp light
+    if (max3(c) < mix(1e-4, .02, step(.999, black))) continue;
+    c *= shaded(i, P);
     c *= mix(1., smoothstep(.02, .50, max3(c)), black);
     lit += c * max(dot(N, l), 0.);
     vec3 h = normalize(l + V);
@@ -276,8 +306,10 @@ vec3 ground(vec3 ro, vec3 rd) {
   vec3 Q = ro + rd * tr;
   for (int i = 0; i < COUNT; i++) {
     vec2 q = Q.xz - V5[i].xy;
-    float r = length(q), W = V2[i].x, inner = wallAt(i, 0.).x + .10;
-    if (r > W + .16 || r < inner - .05) continue;
+    float r = length(q), W = V2[i].x;
+    if (r > W + .16) continue;
+    float inner = wallAt(i, 0.).x + .10;
+    if (r < inner - .05) continue;
     float px = uMisc.x * tr / sqrt(max(-rd.y, .05));
     float a = atan(q.x, q.y) / TAU;
     float u = columnAt(a, .5, 0., V1[i].x), beats = V2[i].y;

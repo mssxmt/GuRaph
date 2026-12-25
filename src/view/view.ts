@@ -21,7 +21,7 @@ import {
 } from './shaders/common.ts'
 import { FILM_FRAG, FILM_VERT } from './shaders/film.ts'
 import { CORONA, STAR_R } from './shaders/matter.ts'
-import { GROUND_FRAG, SCREEN_VERT } from './shaders/ground.ts'
+import { GROUND_FRAG, SCREEN_VERT, SWELL_FRAG, SWELL_SIZE } from './shaders/ground.ts'
 import { MOUND_FRAG, MOUND_SHEET, MOUND_VERT } from './shaders/mound.ts'
 import { AIR_FRAG, DEVELOP_FRAG, DOWN_FRAG, FINISH_FRAG, UP_FRAG } from './shaders/post.ts'
 import { VESSEL_FRAG, VESSEL_VERT } from './shaders/vessel.ts'
@@ -101,7 +101,7 @@ interface Actor {
 }
 
 export interface GuraphView extends View {
-  /** GPU milliseconds per pass, smoothed. Filled only while `measure` is on. */
+  /** GPU milliseconds of each pass since `measure` was last switched on. */
   readonly timing: Readonly<Record<string, number>>
   measure: boolean
 }
@@ -119,6 +119,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     uFieldA: UNIT.fieldA, uFieldB: UNIT.fieldB, uProfile: UNIT.profile, uRays: UNIT.rays, uLamp: UNIT.lamp, uGas: UNIT.gas,
     uHistory: UNIT.history, uMirrorImage: UNIT.mirror, uDepth: UNIT.depth, uScene: UNIT.scene, uAir: UNIT.air, uImage: UNIT.image,
     uBloom: UNIT.bloom, uSource: UNIT.work, uLetters: UNIT.letters, uTeeth: UNIT.teeth, uBehind: UNIT.scene,
+    uSwell: UNIT.depth,
   }
   /** Compiles one more program and points its samplers at the fixed units. */
   const program = (name: string, vertex: string, fragment: string): Program => {
@@ -130,6 +131,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
 
   const programs = {
     vessel: program('vessel', VESSEL_VERT, VESSEL_FRAG),
+    swell: program('swell', SCREEN_VERT, SWELL_FRAG),
     ground: program('ground', SCREEN_VERT, GROUND_FRAG),
     sky: program('sky', SCREEN_VERT, `#define MIRROR\n${GROUND_FRAG}`),
     lamp: program('lamp', LAMP_VERT, LAMP_FRAG),
@@ -178,7 +180,8 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
 
   // ---- geometry -------------------------------------------------------------------------------------------------------
   const empty = gl.createVertexArray()
-  const upload = (grid: Grid): { vao: WebGLVertexArrayObject; count: number } => {
+  interface Mesh { vao: WebGLVertexArrayObject; count: number; rows: number }
+  const upload = (grid: Grid, rows = 0): Mesh => {
     const vao = gl.createVertexArray()
     gl.bindVertexArray(vao)
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
@@ -188,10 +191,15 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, grid.indices, gl.STATIC_DRAW)
     gl.bindVertexArray(null)
-    return { vao, count: grid.indices.length }
+    return { vao, count: grid.indices.length, rows }
   }
-  const fine = upload(sweepGrid(1024, 256))
-  const coarse = upload(sweepGrid(512, 128))
+  /** By how many pixels the vessel is wide, measured from its axis. */
+  const meshes = [
+    { upTo: 110, mesh: upload(sweepGrid(112, 64), 64) },
+    { upTo: 330, mesh: upload(sweepGrid(168, 128), 128) },
+    { upTo: Infinity, mesh: upload(sweepGrid(320, 256), 256) },
+  ] as const
+  const mirrorMesh = upload(sweepGrid(64, 32))
   const sheetOf = ([around, up]: readonly [number, number]): { vao: WebGLVertexArrayObject; count: number; size: readonly [number, number] } => {
     const vao = gl.createVertexArray()
     gl.bindVertexArray(vao)
@@ -282,6 +290,9 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     for (const s of slots.values()) { s.lamp = 'full'; s.due = 0 }
     return lamps
   }
+
+  gl.activeTexture(gl.TEXTURE0 + UNIT.work)
+  const swell = createTarget(gl, { width: SWELL_SIZE, height: SWELL_SIZE, format: gl.RGBA16F })
 
   // ---- targets that follow the size of the window --------------------------------------------------------------------
   let width = 0
@@ -733,13 +744,16 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   const away = (a: Actor, eye: Vec3): number => Math.hypot(a.at.x - eye[0], a.at.z - eye[2])
   const seeThrough = (a: Actor): boolean => SEE_THROUGH[a.vessel.body]!
 
-  function drawVessels(actors: readonly Actor[], which: readonly Actor[], eye: Vec3, plain: boolean): void {
+  /** pixel: angle of one, or 0 for the reflection. */
+  function drawVessels(actors: readonly Actor[], which: readonly Actor[], eye: Vec3, pixel: number): void {
     const p = programs.vessel
     p.use()
-    p.i('uPlain', plain ? 1 : 0)
+    p.i('uPlain', pixel ? 0 : 1)
     for (const a of which) {
       if (a.slot.presence < 0.002) continue
-      const mesh = !plain && away(a, eye) < 5 ? fine : coarse
+      const size = a.at.girth / (pixel * Math.max(away(a, eye), 0.1))
+      const mesh = pixel ? meshes.find((m) => size < m.upTo)!.mesh : mirrorMesh
+      p.i('uRows', mesh.rows)
       p.i('uIndex', actors.indexOf(a))
       gl.bindVertexArray(mesh.vao)
       gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0)
@@ -750,7 +764,6 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     if (gl.isContextLost()) return
     allocate()
     const t = targets!
-    timer.enabled = view.measure
     timer.poll()
     const actors = gather(frame)
     remember(actors, frame.dt)
@@ -763,7 +776,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     for (const batch of [posts, lines, glows]) batch.upload(gl)
     describe(frame, actors)
 
-    timer.begin(view.measure ? 'frame' : '')
+    timer.begin('lamps')
     lampsFor(Math.max(1, ...actors.map((a) => a.slot.layer + 1)))
     const now = performance.now()
     let refined = false
@@ -780,7 +793,16 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     const fromNear = [...actors].sort((a, b) => away(a, eye) - away(b, eye))
     const clear = fromNear.filter(seeThrough).reverse()
 
+    timer.begin('shape of the floor')
+    gl.disable(gl.DEPTH_TEST)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, swell.framebuffer)
+    gl.viewport(0, 0, SWELL_SIZE, SWELL_SIZE)
+    programs.swell.use()
+    fullscreen()
+    bind(UNIT.depth, gl.TEXTURE_2D, swell.color)
+
     // mirror image of everything above the floor
+    timer.begin('mirror: vessels')
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, mirrorBuffer)
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.mirror.framebuffer)
     gl.viewport(0, 0, t.mirror.width, t.mirror.height)
@@ -790,24 +812,28 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     gl.clear(gl.DEPTH_BUFFER_BIT)
     gl.enable(gl.CULL_FACE)
     gl.frontFace(gl.CW)
-    drawVessels(actors, fromNear, eye, true)
+    drawVessels(actors, fromNear, eye, 0)
     gl.frontFace(gl.CCW)
     gl.disable(gl.CULL_FACE)
+    timer.begin('mirror: sky')
     programs.sky.use()
     fullscreen()
     bind(UNIT.mirror, gl.TEXTURE_2D, t.mirror.color)
     gl.generateMipmap(gl.TEXTURE_2D)
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, sceneBuffer)
 
+    timer.begin('opaque vessels')
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
     gl.viewport(0, 0, width, height)
     gl.clear(gl.DEPTH_BUFFER_BIT)
     gl.enable(gl.CULL_FACE)
-    drawVessels(actors, fromNear.filter((a) => !seeThrough(a)), eye, false)
+    const pixel = (2 * Math.tan((frame.camera.fov * TAU) / 2)) / height
+    drawVessels(actors, fromNear.filter((a) => !seeThrough(a)), eye, pixel)
     gl.disable(gl.CULL_FACE)
     programs.post.use()
     gl.bindVertexArray(postVao)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SIDES + 1) * 2, posts.count)
+    timer.begin('floor and sky')
     programs.ground.use()
     fullscreen()
     gl.enable(gl.BLEND)
@@ -816,13 +842,15 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     engravings.draw(frame.engravings, eye)
     gl.depthMask(true)
     if (clear.length) {
+      timer.begin('behind')
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.main.framebuffer)
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.behind.framebuffer)
       gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST)
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
       bind(UNIT.scene, gl.TEXTURE_2D, t.behind.color)
+      timer.begin('clear vessels')
       gl.enable(gl.CULL_FACE)
-      drawVessels(actors, clear, eye, false)
+      drawVessels(actors, clear, eye, pixel)
       gl.disable(gl.CULL_FACE)
     }
     if (frame.mound) {
@@ -832,6 +860,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
       gl.drawElements(gl.TRIANGLES, hill.count, gl.UNSIGNED_INT, 0)
     }
     gl.disable(gl.BLEND)
+    timer.begin('resolve')
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.main.framebuffer)
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.resolved.framebuffer)
     gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST)
@@ -839,6 +868,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     bind(UNIT.depth, gl.TEXTURE_2D, t.resolved.depth)
     bind(UNIT.scene, gl.TEXTURE_2D, t.resolved.color)
 
+    timer.begin('air')
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.air.framebuffer)
     gl.viewport(0, 0, t.air.width, t.air.height)
     if (frame.dusk > 0.1) {
@@ -850,6 +880,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     }
     bind(UNIT.air, gl.TEXTURE_2D, t.air.color)
 
+    timer.begin('develop, lines, stars')
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.image.framebuffer)
     gl.viewport(0, 0, width, height)
     programs.develop.use()
@@ -871,6 +902,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     gl.disable(gl.BLEND)
     bind(UNIT.image, gl.TEXTURE_2D, t.image.color)
 
+    timer.begin('bloom')
     programs.down.use()
     let from: Target = t.image
     t.bloom.forEach((to, i) => {
@@ -898,6 +930,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     gl.disable(gl.BLEND)
     bind(UNIT.bloom, gl.TEXTURE_2D, t.bloom[0]!.color)
 
+    timer.begin('print')
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(0, 0, paper[0], paper[1])
     const bloomGain = 0.012 + 0.022 * frame.dusk
@@ -912,8 +945,9 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
   }
 
   const view: GuraphView = {
-    timing: timer.ms,
-    measure: false,
+    get timing() { return timer.ms },
+    get measure() { return timer.enabled },
+    set measure(on) { if (on && !timer.enabled) timer.clear(); timer.enabled = on },
     get quality() { return quality },
     set quality(q) { quality = clamp(q, 0.25, 1) },
     resize(w, h, dpr) { css = [Math.max(1, w), Math.max(1, h), dpr] },
