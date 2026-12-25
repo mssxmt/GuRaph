@@ -69,26 +69,44 @@ export interface App {
 }
 
 const PIECE = 'piece'
+const UNREAD = 'unread'
 const FILE = '.guraph'
 /** Shows that something has been put on the wall, whichever way. */
 const LAYING: readonly Deed[] = ['lay', 'chord', 'rope', 'chatter']
 /** Nothing is drawn while the page is hidden, but the AI may still be working and has to be heard. */
 const HIDDEN_MS = 100
 
-async function firstWorld(shelf: Shelf, attic: Attic, blank: boolean, worked: boolean): Promise<World> {
-  const kept = await shelf.read(PIECE).catch(() => null)
-  if (blank) {
-    if (kept && worked) await attic.put(kept).catch(() => {})
-    return emptyWorld()
-  }
-  if (!kept) return openingWorld()
+interface Opening {
+  world: World
+  /** What the player has to know about the piece that should have been there. */
+  trouble?: string
+  /** The last piece may still lie where this visit would save, so it must not save there. */
+  occupied?: boolean
+}
+
+async function firstWorld(shelf: Shelf, attic: Attic, blank: boolean, worked: boolean): Promise<Opening> {
+  let kept: string | null
   try {
-    return await unpackWorld(kept)
+    kept = await shelf.read(PIECE).catch(() => shelf.read(PIECE))
   } catch (error) {
-    // Whatever could not be read must not be written over by the next save.
-    await shelf.write(`unread.${Date.now()}`, kept).catch(() => {})
+    // Not the same as nothing being there. Taken for that, the next save would bury the piece.
+    console.warn('保存場所を読めませんでした', error)
+    return {
+      world: blank ? emptyWorld() : openingWorld(), occupied: true,
+      trouble: 'ブラウザの保存場所を読めません。前の作品には触れていないので、読み込み直すと開けることがあります',
+    }
+  }
+  if (blank) {
+    const isSafe = !kept || !worked || (await attic.put(kept).then(() => true, () => false))
+    return { world: emptyWorld(), occupied: !isSafe }
+  }
+  if (!kept) return { world: openingWorld() }
+  try {
+    return { world: await unpackWorld(kept) }
+  } catch (error) {
     console.warn('前の作品を開けませんでした', error)
-    return openingWorld()
+    const isSafe = await shelf.write(`${UNREAD}.${Date.now()}`, kept).then(() => true, () => false)
+    return { world: openingWorld(), occupied: !isSafe, trouble: '前の作品を開けませんでした。中身は目次の「棚」から書き出せます' }
   }
 }
 
@@ -104,7 +122,8 @@ export async function createApp(parts: Parts): Promise<App> {
   const notes = openNotes()
 
   let worked = notes.read('worked', true)
-  const workshop = createWorkshop(await firstWorld(shelf, attic, wishes.has('fresh'), worked))
+  const { world: first, trouble, occupied } = await firstWorld(shelf, attic, wishes.has('fresh'), worked)
+  const workshop = createWorkshop(first)
   const sound = parts.createSoundHost()
   sound.attach(workshop)
   if (wishes.has('mute')) sound.setVolume(0)
@@ -133,27 +152,37 @@ export async function createApp(parts: Parts): Promise<App> {
   })
   const pack = (): Promise<string> => packWorld(workshop.world, packed)
   let homeless = false
+  /** Whether this is the window that saves where the next visit begins. */
+  let ours = false
+  /** The place among the pieces set aside where any other window keeps what is made in it. */
+  let mine: string | null = null
   const keeper = createKeeper(workshop, async () => {
-    await shelf.write(PIECE, await pack())
-    notes.write('worked', worked)
+    const piece = await pack()
+    if (ours) {
+      await shelf.write(PIECE, piece)
+      notes.write('worked', worked)
+      if (mine) await shelf.remove(mine)
+      mine = null
+    } else if (worked) mine = await attic.put(piece, mine)
     homeless = false
   }, (error) => {
     console.warn('自動保存できませんでした', error)
     if (!homeless) menu.remark('自動で保存できません。目次の「作品のファイル」で書き出してください')
     homeless = true
   })
-  /** Whether this is the window that saves. */
-  let ours = false
-  claimShelf(async (late) => {
+  void claimShelf(async (late) => {
+    if (occupied) return
     if (late) {
       // The other window has been closed. What it left behind makes room for what is here, but it does not vanish.
       const theirs = await shelf.read(PIECE).catch(() => null)
       if (theirs && notes.read('worked', true)) await attic.put(theirs).then(showAttic, () => {})
       keeper.distrust()
-      menu.remark('もう一つの窓が閉じたので、ここからはこの作品を保存します')
+      menu.remark('もう一つの窓が閉じたので、次に開いたときはこの作品から始まります')
     }
+    if (mine) keeper.distrust()
     ours = true
-  }, () => menu.remark('別の窓でも開いています。その窓を閉じるまで、こちらの作品は保存されません'))
+  }, () => menu.remark('別の窓でも開いています。こちらで作るものは、目次の「棚」に残していきます'))
+  if (trouble) menu.remark(trouble)
 
   const contacts: Contact[] = []
   const engravings: Engraving[] = []
@@ -211,7 +240,7 @@ export async function createApp(parts: Parts): Promise<App> {
     // Whoever only watches is not told what to do.
     frame.engravings = guide.engravings.length && !hands.watching ? [...guide.engravings, ...engravings] : engravings
     for (const w of work) w(dt, frame)
-    if (ours) keeper.step(dt, hands.working)
+    keeper.step(dt, hands.working)
     const isWithin = hands.within !== null
     if (isWithin && !wasWithin) menu.remark('器の中です。N か、引き続けると外に出ます')
     wasWithin = isWithin
@@ -282,7 +311,10 @@ export async function createApp(parts: Parts): Promise<App> {
   /** One after the other: first those that already sound, then those the fire has yet to reach. */
   const arrive = ({ vessels }: World): void =>
     [...vessels].sort((a, b) => Number(b.kindled) - Number(a.kindled)).forEach((v, i) => hands.bodies.arrive(v.id, 4 * 1.55 ** i))
+  /** A file of the piece as it stands has been handed to the browser. Nobody says whether it arrived. */
+  let exported = false
   workshop.subscribe(({ kind }) => {
+    exported = false
     if (kind !== 'reset') worked = true
   })
 
@@ -302,9 +334,11 @@ export async function createApp(parts: Parts): Promise<App> {
     },
     async keep() {
       try {
-        await attic.put(await pack())
+        await attic.put(await pack(), mine)
+        mine = null
       } catch (error) {
         console.warn(error)
+        if (exported) return
         throw new Error('いまの作品を棚に残せないので、やめました。目次の「作品のファイル」で書き出すと、先へ進めます')
       }
       await showAttic().catch(() => {})
@@ -347,7 +381,17 @@ export async function createApp(parts: Parts): Promise<App> {
           await replace(await unpackWorld(piece), true)
         },
       }))
+    for (const name of await shelf.names(`${UNREAD}.`))
+      shown.push(menu.add('shelf', {
+        label: '開けなかった作品',
+        note: `${WHEN.format(Number(name.split('.')[1]))} · 書き出す`,
+        async run() {
+          saveFile(`${name}${FILE}`, new Blob([(await shelf.read(name)) ?? ''], { type: 'application/json' }))
+        },
+      }))
   }
+  // Another window may have left something there in the meantime.
+  addEventListener('focus', () => void showAttic().catch(() => {}))
 
   menu.add('open', { label: '白紙', run: () => app.open(emptyWorld()) })
   menu.add('open', {
@@ -363,7 +407,7 @@ export async function createApp(parts: Parts): Promise<App> {
     note: FILE,
     async run() {
       saveFile(`${workshop.world.title || 'guraph'}${FILE}`, new Blob([await pack()], { type: 'application/json' }))
-      worked = false
+      exported = true
     },
   })
   void showAttic().catch(() => {})
@@ -417,9 +461,9 @@ export async function createApp(parts: Parts): Promise<App> {
     clearInterval(unseen)
     if (!document.hidden) return
     unseen = window.setInterval(advance, HIDDEN_MS)
-    if (ours) void keeper.flush()
+    void keeper.flush()
   })
-  addEventListener('pagehide', () => void (ours && keeper.flush()))
+  addEventListener('pagehide', () => void keeper.flush())
 
   if (workshop.world.vessels.length > 1) hands.beholdAll()
   const loop = (): void => {
