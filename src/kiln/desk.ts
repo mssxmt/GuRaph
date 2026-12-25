@@ -1,5 +1,6 @@
 import type { App } from '../app/app.ts'
 import type { Vessel } from '../core/contract.ts'
+import { openStep } from '../hands/grip.ts'
 import { asItIs, press } from './engrave.ts'
 
 /** Seconds of silence after which what was sung or played becomes one step of undo. One evening in a single step could only be kept or lost. */
@@ -43,21 +44,22 @@ export function watchFloor(app: App): Floor {
   return floor
 }
 
-export function openDesk(app: App, floor: Floor, name: string): Desk {
+/** `cut` is told when what was written lately is about to be taken back: nothing that began before may be written after that. */
+export function openDesk(app: App, floor: Floor, name: string, cut: () => void): Desk {
   const { workshop, sound, hands } = app
   let last: number | null = null
   let raised: { id: number; isUnused(): boolean } | null = null
   /** Idle: a vessel has been grown in it, and nothing else has happened. */
-  let step: { idle: boolean; quiet: number; since: number } | null = null
-  const begin = (): NonNullable<typeof step> => {
-    if (!step) workshop.begin()
-    return (step ??= { idle: false, quiet: 0, since: performance.now() })
-  }
-  const commit = (): void => {
-    if (!step) return
-    if (!raised?.isUnused()) raised = null
+  let step: { idle: boolean; quiet: number; since: number; close(): void } | null = null
+  const lose = (): void => {
     step = null
-    workshop.commit()
+    cut()
+  }
+  const begin = (): NonNullable<typeof step> => (step ??= { idle: false, quiet: 0, since: performance.now(), close: openStep(workshop, lose) })
+  const commit = (): void => {
+    const done = step
+    step = null
+    done?.close()
   }
   // Whatever hands do before the first note would all be one single step otherwise.
   const unsubscribe = workshop.subscribe((change) => {
@@ -97,7 +99,10 @@ export function openDesk(app: App, floor: Floor, name: string): Desk {
       return lights
     },
     bend() {
-      Object.assign(begin(), { idle: false, quiet: 0 })
+      const now = begin()
+      now.idle = false
+      // A worn knob never stands still, and would keep a whole evening in one step.
+      if (performance.now() - now.since < PHRASE * 1000) now.quiet = 0
     },
     rest(seconds) {
       if (!step || step.idle) return
@@ -106,7 +111,8 @@ export function openDesk(app: App, floor: Floor, name: string): Desk {
       if (step.quiet > BREATHER || isPhrase) commit()
     },
     forget() {
-      step = raised = last = null
+      commit()
+      last = null
     },
     close() {
       unsubscribe()

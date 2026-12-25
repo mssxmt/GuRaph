@@ -399,6 +399,8 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       wakeSound()
       if (code === 'KeyZ') {
         if (grip) hands.lose()
+        // Whoever sings or plays leaves a step open until there is a rest.
+        closeSteps()
         if (shift) workshop.redo()
         else workshop.undo()
         return true

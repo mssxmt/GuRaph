@@ -4,6 +4,7 @@ import { dab } from '../../src/core/fixture.ts'
 import { UNITS_PER_BEAT, columnAt, radiusAt, wheelRadius } from '../../src/core/geometry.ts'
 import { turnDelta } from '../../src/core/math.ts'
 import { nearestTooth, teethOf } from '../../src/core/pitch.ts'
+import { openStep } from '../../src/hands/grip.ts'
 import { linkCurve } from '../../src/hands/stance.ts'
 import { attacksOf, clayOn, columnsOf, createStage, jar, strongestAt, world } from './stage.ts'
 
@@ -1011,6 +1012,20 @@ describe('鍵盤', () => {
     expect(s.workshop.vessel(1)!.twist).toBe(0)
     s.hands.key(stroke('KeyZ', { shift: true }))
     expect(s.workshop.vessel(1)!.twist).toBe(twist)
+  })
+
+  test('指のほかに誰かが書いている途中でも、書いた所までがすぐに取り消され、書いていた者はそれを知る', () => {
+    const s = createStage()
+    let cut = 0
+    const close = openStep(s.workshop, () => cut++)
+    s.workshop.setTwist(1, 0.5)
+    s.hands.key(stroke('KeyZ'))
+    expect(s.workshop.vessel(1)!.twist).toBe(0)
+    expect(cut).toBe(1)
+    close()
+    s.hands.key(stroke('KeyZ', { shift: true }))
+    expect(s.workshop.vessel(1)!.twist).toBe(0.5)
+    expect(cut).toBe(1)
   })
 
   test('ブラウザの近道は奪わない', () => {

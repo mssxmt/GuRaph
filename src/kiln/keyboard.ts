@@ -63,7 +63,12 @@ export function plugKeyboard(app: App, floor: Floor): void {
 
 function play(app: App, floor: Floor, access: MIDIAccess, over: () => void): Playing {
   const { workshop, sound, contacts, hands, menu } = app
-  const desk = openDesk(app, floor, '鍵')
+  /** The keys that are down are not down any more. */
+  const drop = (): void => {
+    release([...down.keys()])
+    punch.keys.length = 0
+  }
+  const desk = openDesk(app, floor, '鍵', drop)
   const punch = new Punch(workshop)
   const down = new Map<Key, { slot: number | undefined; light: Contact }>()
   const knobs = new Map<number, Quality>([[MODULATION, TWIST]])
@@ -156,13 +161,10 @@ function play(app: App, floor: Floor, access: MIDIAccess, over: () => void): Pla
     release([...down.keys()].filter((key) => !punch.keys.includes(key)))
     if (punch.keys.length === 0) desk.rest(dt)
   })
-  const forget = (): void => {
-    release([...down.keys()])
-    punch.keys.length = 0
-    desk.forget()
-  }
   const unsubscribe = workshop.subscribe(({ kind }) => {
-    if (kind === 'reset') forget()
+    if (kind !== 'reset') return
+    drop()
+    desk.forget()
   })
   return {
     get names() {

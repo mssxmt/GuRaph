@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Vessel, Workshop } from '../../src/core/contract.ts'
+import { closeSteps } from '../../src/hands/grip.ts'
 import { CHUNK } from '../../src/kiln/engrave-voice.ts'
 import { isBare } from '../../src/kiln/engrave.ts'
 import type { Listener } from '../../src/kiln/microphone.ts'
@@ -221,4 +222,107 @@ describe('of what a keyboard says besides its notes', () => {
     }
     expect(pot).toEqual(before)
   })
+})
+
+/** What the key does that takes something back. */
+function takeBack(workshop: Workshop): void {
+  closeSteps()
+  workshop.undo()
+}
+
+describe('what was played or sung a moment ago', () => {
+  test('goes when it is taken back, although there was no rest yet, and only that', async () => {
+    const { workshop, raise, choose, pass, play, say } = openStudio()
+    const pot = raise('甲')
+    await choose('鍵盤で刻む')
+    await play(57)
+    await pass(1.5)
+    const before = pot.field.slice()
+    await play(60, 64)
+    say(0x90, 67, 100)
+    await pass(0.2)
+    say(0x80, 67, 0)
+    takeBack(workshop)
+    expect(pot.field).toEqual(before)
+    await pass(2)
+    expect(pot.field).toEqual(before)
+    takeBack(workshop)
+    expect(isBare(pot)).toBe(true)
+  })
+
+  test('is not written on by a key that is still down, but by the next one', async () => {
+    const { app, workshop, raise, choose, pass, play, say } = openStudio()
+    const pot = raise('甲')
+    await choose('鍵盤で刻む')
+    say(0x90, 60, 100)
+    await pass(0.3)
+    takeBack(workshop)
+    expect(app.contacts).toEqual([])
+    await pass(0.3)
+    say(0x80, 60, 0)
+    await pass(0.3)
+    expect(isBare(pot)).toBe(true)
+    await play(62)
+    expect(isBare(pot)).toBe(false)
+    takeBack(workshop)
+    expect(isBare(pot)).toBe(true)
+    expect(workshop.world.vessels).toEqual([pot])
+  })
+
+  test('does not come out of the microphone after it was taken back', async () => {
+    const { workshop, raise, hush, press, sing } = openStudio()
+    const pot = raise('甲')
+    await press('KeyU')
+    await sing(0.8)
+    expect(isBare(pot)).toBe(false)
+    takeBack(workshop)
+    expect(isBare(pot)).toBe(true)
+    await hush(2)
+    expect(isBare(pot)).toBe(true)
+    await sing(0.8)
+    expect(isBare(pot)).toBe(false)
+  })
+
+  test('takes the vessel with it that was grown for it, and the next note has one again', async () => {
+    const { workshop, names, remarks, hush, press, sing } = openStudio()
+    await press('KeyU')
+    await sing(0.8)
+    takeBack(workshop)
+    expect(names()).toEqual([])
+    await hush(1)
+    expect(names()).toEqual([])
+    await sing(0.8)
+    expect(names()).toEqual(['声'])
+    await press('KeyU')
+    expect(names()).toEqual(['声'])
+    expect(isBare(workshop.world.vessels[0]!)).toBe(false)
+    expect(remarks.at(-1)).toBe('声を刻みました')
+  })
+
+  test('does not keep what was there before from being taken back as well', async () => {
+    const { workshop, raise, names, press, sing } = openStudio()
+    raise('甲')
+    workshop.sink(1)
+    await press('KeyU')
+    await sing(0.8)
+    for (const left of [[], ['甲']]) {
+      takeBack(workshop)
+      expect(names()).toEqual(left)
+    }
+  })
+})
+
+test('a knob that never stands still does not make one single step of a whole evening', async () => {
+  const { workshop, raise, choose, pass, say } = openStudio()
+  const pot = raise('甲')
+  await choose('鍵盤で刻む')
+  for (let i = 0; i < 400; i++) {
+    say(0xb0, 1, 40 + (i % 2) + Math.floor(i / 10))
+    await pass(0.05)
+  }
+  let steps = 0
+  closeSteps()
+  while (pot.twist !== 0 && workshop.undo()) steps++
+  expect(steps).toBeGreaterThan(1)
+  expect(steps).toBeLessThan(5)
 })

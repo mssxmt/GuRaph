@@ -46,12 +46,15 @@ async function sing(app: App, floor: Floor, over: () => void): Promise<Singing> 
 
   let throat: Throat | null = null
   let heard: { breath: Breath | null; at: number; seconds: number }[] = []
+  /** What was sung before has been taken back. Some of it is still on its way from the microphone. */
+  let from = -Infinity
   let deafen: () => void
   try {
     await sounding
     deafen = await listenTo(stream, sound.output!.context as AudioContext, CHUNK, (samples, at, rate) => {
       throat ??= new Throat(rate)
-      heard.push({ breath: throat.hear(samples), at: at - throat.late, seconds: CHUNK / rate })
+      const moment = { breath: throat.hear(samples), at: at - throat.late, seconds: CHUNK / rate }
+      if (moment.at >= from) heard.push(moment)
     })
   } catch (error) {
     track.stop()
@@ -63,12 +66,20 @@ async function sing(app: App, floor: Floor, over: () => void): Promise<Singing> 
   let stylus: Stylus | null = null
   let turns: { at: number; phase: number }[] = []
   let wrote = false
-  const desk = openDesk(app, floor, '声')
-  let waiting = true
+  /** When a vessel may grow on an empty floor: at once when it begins, and with the next note when all has been taken back. Whoever sinks it is done. */
+  let grows: 'now' | 'sung' | 'never' = 'now'
   const settle = (): void => {
     stylus?.lift()
     wrote ||= stylus?.wrote ?? false
   }
+  const desk = openDesk(app, floor, '声', () => {
+    from = performance.now() / 1000
+    heard = []
+    wrote ||= stylus?.wrote ?? false
+    stylus = null
+    grows = 'sung'
+    finger.pressure = 0
+  })
   /** Where the wheel stood at a moment of the last second. A hand may have held it since, or turned it back. */
   function stood(at: number): number | null {
     const i = turns.findLastIndex((t) => t.at <= at)
@@ -78,8 +89,10 @@ async function sing(app: App, floor: Floor, over: () => void): Promise<Singing> 
   }
 
   const leave = app.onFrame((_, { time, runtime }) => {
-    const pot = desk.sheet() ?? (waiting ? desk.raise() : null)
-    waiting = false
+    const isCalled = grows === 'now' || (grows === 'sung' && heard.some(({ breath }) => breath))
+    const pot = desk.sheet() ?? (isCalled ? desk.raise() : null)
+    if (!pot && grows === 'sung' && !isCalled) return void (heard = [])
+    grows = 'never'
     if (!pot) return void end()
     if (pot.id !== finger.vessel || !stylus) {
       settle()
@@ -116,9 +129,12 @@ async function sing(app: App, floor: Floor, over: () => void): Promise<Singing> 
     deafen()
     track.stop()
     contacts.splice(contacts.indexOf(finger), 1)
-    settle()
-    desk.close()
-    over()
+    try {
+      settle()
+    } finally {
+      desk.close()
+      over()
+    }
     return wrote ? '声を刻みました' : '声が聞こえませんでした'
   }
   track.addEventListener('ended', () => app.menu.remark(`マイクが外れました。${end()}`))
