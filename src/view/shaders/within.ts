@@ -97,7 +97,7 @@ vec4 walled(int i, Place p, vec3 core, vec3 star, float hot, float seed) {
     // light that has gone in close to the star comes out all around it
     skin += pow(vec3(.12, .72, .50), vec3(1. + 1.6 * dense)) * star * .13 * exp(-sq(length(cross(L, V)) * dw / .30));
     skin += vec3(.40, 1., .80) * lamp * pow(wisp.g, 7.) * .10;
-    skin += vec3(.0010, .0052, .0038) * night * (.2 + 1.6 * wisp.r) + p.room * .5 + pow(vec3(.30, .86, .66), vec3(.9 + 1.7 * dense)) * (.6 + .5 * v1) * .30 * day;
+    skin += vec3(.0014, .0070, .0056) * night * (.15 + 1.7 * wisp.r * wisp.r + .9 * v1 * wisp.r) + p.room * .5 + pow(vec3(.30, .86, .66), vec3(.9 + 1.7 * dense)) * (.6 + .5 * v1) * .30 * day;
   } else if (stuff == 2) {
     // Beaten metal: every blow of the hammer left a hollow, and in every hollow hangs a small star.
     vec4 rust = texture(uGas, p.m * .8);
@@ -123,8 +123,12 @@ vec4 walled(int i, Place p, vec3 core, vec3 star, float hot, float seed) {
     float tc = dot(toStar, R);
     vec3 miss = R * tc - toStar, right = normalize(uRayX.xyz), up = normalize(uRayY.xyz);
     vec4 disc = tc > 0. ? starFace(vec2(dot(miss, right), dot(miss, up)) / STAR_R, glow, V1[i].w, seed, V2[i].w) : vec4(0);
-    skin += disc.rgb * .5 + overhead * smoothstep(.94, 1.06, high) * .7;
-    skin *= mix(vec3(.34, .24, .46), vec3(1.), pow(1. - nv, 4.));
+    skin += disc.rgb * .20;
+    skin *= mix(vec3(.35, .28, .43), vec3(1.), pow(1. - nv, 4.));
+    // even in a black mirror the sky stays a sky: evenly lit, the mouth was seen a second time as an empty band
+    vec4 cloud = texture(uGas, R * .62 + .17);
+    vec3 nebula = mix(vec3(.008, .019, .021), vec3(.017, .013, .025), smoothstep(.32, .68, cloud.b)) * (.06 + 1.7 * sq(smoothstep(.34, .80, cloud.r)) + 3.4 * pow(cloud.g, 6.));
+    skin += (nebula * night + vec3(.24, .21, .30) * day) * smoothstep(.94, 1.06, high);
     // where it is thin enough for light to get in, flow lines of violet
     skin += vec3(.20, .09, .46) * lamp * (.006 + .13 * pow(texture(uGas, p.m * vec3(1.2, 3.4, 1.2)).g, 6.)) + vec3(.004, .003, .008) * night + p.room * .25;
   } else {
@@ -170,7 +174,9 @@ void scored(int i, Place p, vec3 core, vec3 star, float hot, float seed, float w
   int stuff = int(V3[i].x + .5);
   float H = V0[i].z, layer = V3[i].y, glow = V1[i].z, night = uMood.x, day = uMood.y;
   vec3 L = normalize(core - p.P), N = p.N, V = p.V;
-  float nv = clamp(dot(N, V), .02, 1.), fall = falling(i, p.v, p.r), px = p.pixel / max(nv, .2), hit = struck(i, p.turn);
+  float nv = clamp(dot(N, V), .02, 1.), fall = falling(i, p.v, p.r), px = p.pixel / max(nv, .2);
+  bool flying = abs(V1[i].y) > 6.; // a wheel that fast touches the comb everywhere at once
+  float hit = struck(i, p.turn) * (flying ? .25 : 1.);
 
   // the marks glow into the wall around them, as far as it lets light travel
   vec3 spill = textureLod(uLamp, vec3(p.uv.x + .5 / COLS, p.uv.y, layer), 3.2).rgb;
@@ -198,7 +204,7 @@ void scored(int i, Place p, vec3 core, vec3 star, float hot, float seed, float w
     vec3 q = s.slope.x * p.tu / (TAU * p.r) + s.slope.y * p.tv / p.slope, Nm = normalize(N - q);
     float lean = min(length(q), 2.), glint = pow(max(dot(reflect(-V, Nm), L), 0.), 90.) * (1. - wb.x), rim = smoothstep(.35, 1.3, lean) * (1. - wb.x);
     // Close to the star or far from it, it has to be legible: here the light may not fall off as it does on the wall.
-    vec3 lit = star * (.26 + .46 * fall) * (.42 + 2.2 * hit) + clay * .10 * night * (1. - glow);
+    vec3 lit = star * (.26 + .46 * fall) * (.42 + 2.2 * hit) + clay * (.045 + .075 * fall) * (.45 + 1.1 * grain.r) * night * (1. - glow);
     float frost = dot(wa, vec4(.45, 1., 1., .8)) + dot(wb, vec2(.8, .9));
     vec3 glass = clay * lit * (frost * (.42 + .95 * thick * thick + .7 * pow(grain.g, 4.)) + .40 * rim) + mix(clay, vec3(1.), .6) * lit * sq(sq(min(thick, 1.))) * .22;
     glass += clay * (vec3(.03, .045, .08) * night + vec3(.85) * day);
@@ -206,9 +212,10 @@ void scored(int i, Place p, vec3 core, vec3 star, float hot, float seed, float w
     vec3 mark = mix(side, glass, pane) + mix(clay, vec3(1.), .5) * (star * fall * glint * 1.4 + lit * rim * .22);
     if (hot > .001) {
       float ridge = sq(nv) * smoothstep(.3, .95, thick), flow = 1.;
-      if (abs(V1[i].y) > 6.) {
-        flow = threads(p.turn, p.uv.y, seed, px / H);
-        ridge = clamp(ridge * (.45 + .75 * flow), 0., 1.2);
+      if (flying) {
+        flow = threads(p.turn, p.uv.y * 2.3, seed, px / H * 2.3);
+        ridge = clamp(ridge * (.30 + .70 * flow), 0., 1.2);
+        mark *= .25 + .55 * flow;
       }
       vec3 fired = mix(vec3(1., .22, .03) * .5, vec3(1., .78, .46) * 2.0, ridge * ridge) * (stuff == 5 ? vec3(.28, .52, 1.6) : vec3(1)) * (.40 + .7 * hit) * flow * glow;
       mark = mix(mark, mark * .4 + fired, hot * .8 * (1. - .85 * wb.x));
