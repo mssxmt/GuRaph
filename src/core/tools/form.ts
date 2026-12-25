@@ -14,3 +14,17 @@ export function reshape(profile: Float32Array, v: number, dr: number, width: num
     profile[i] = clamp(profile[i]! + dr * (pull - 0.22 * give), GIRTH_MIN, GIRTH_MAX)
   }
 }
+
+/** A smooth curve through a few radii. Cubic rather than linear: a crease would be heard as a notch in the EQ. */
+export function silhouette(radii: readonly number[]): Float32Array {
+  const last = radii.length - 1
+  const at = (i: number): number => radii[clamp(i, 0, last)]!
+  return Float32Array.from({ length: PROFILE_N }, (_, i) => {
+    const x = (i / (PROFILE_N - 1)) * last
+    const k = Math.min(last - 1, Math.floor(x))
+    const t = x - k
+    const [a, b, c, d] = [at(k - 1), at(k), at(k + 1), at(k + 2)]
+    const r = b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
+    return clamp(r, GIRTH_MIN, GIRTH_MAX)
+  })
+}

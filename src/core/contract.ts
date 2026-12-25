@@ -249,6 +249,8 @@ export interface Workshop {
   /** Break and mend with gold: shards of time and pitch change places. */
   shatter(id: number, force: number, at?: At, seed?: number): ShatterInfo | null
   shape(id: number, v: number, dr: number, width: number): void
+  /** The whole silhouette at once: radii at even heights from foot to rim, two of them or many. */
+  setProfile(id: number, radii: readonly number[]): void
   setTwist(id: number, twist: number): void
   setHeight(id: number, height: number): void
   setLean(id: number, lean: number): void

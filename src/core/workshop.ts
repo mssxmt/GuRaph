@@ -9,7 +9,7 @@ import { nameFor } from './names.ts'
 import { octaves, scaleSpec, teethOf } from './pitch.ts'
 import { createRng } from './rng.ts'
 import { isNowhere, wholeWall } from './tools/area.ts'
-import { reshape } from './tools/form.ts'
+import { reshape, silhouette } from './tools/form.ts'
 import { graft, gripDistance, gripWeight } from './tools/graft.ts'
 import { Grab, fold } from './tools/knead.ts'
 import { shatter } from './tools/shatter.ts'
@@ -288,6 +288,9 @@ export function createWorkshop(initial: World = emptyWorld()): Workshop {
     },
     shape(id, v, dr, width) {
       if (Number.isFinite(dr)) adjust(id, (vessel) => reshape(vessel.profile, unit(v, 0.5), dr, width))
+    },
+    setProfile(id, radii) {
+      if (radii.length >= 2 && radii.every(Number.isFinite)) adjust(id, (vessel) => vessel.profile.set(silhouette(radii)))
     },
     setTwist(id, twist) {
       adjust(id, (v) => void (v.twist = within(twist, LIMITS.twist, v.twist)))
