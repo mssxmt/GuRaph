@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import { COLS, type Link } from '../../src/core/contract.ts'
 import { dab } from '../../src/core/fixture.ts'
-import { columnAt, radiusAt, wheelRadius } from '../../src/core/geometry.ts'
+import { UNITS_PER_BEAT, columnAt, radiusAt, wheelRadius } from '../../src/core/geometry.ts'
 import { turnDelta } from '../../src/core/math.ts'
 import { nearestTooth, teethOf } from '../../src/core/pitch.ts'
 import { linkCurve } from '../../src/hands/stance.ts'
@@ -642,6 +642,66 @@ describe('火', () => {
       length += Math.hypot(trail!.path[i]! - trail!.path[i - 2]!, trail!.path[i + 1]! - trail!.path[i - 1]!)
     expect(trail!.beats).toBe(Math.max(1, Math.round(length / 0.5)))
     expect(s.workshop.vessel(1)!.heat).toBeCloseTo(0.15, 6)
+    expect(s.open()).toBe(0)
+  })
+
+  test('器の口や胴から隣の器へまっすぐ引くと、火は宙を渡り、床の道もまっすぐになる', () => {
+    const straight = (1.7 * 2 - 2 * wheelRadius(4)) / UNITS_PER_BEAT
+    for (const [out, into] of [[0.95, 0.5], [0.5, 0.5], [0.5, 0.95], [0.04, 0.8]] as const) {
+      const s = createStage(pair())
+      s.hold('fire')
+      s.press(s.wall(1, 0.05, out))
+      s.slide(s.wall(2, 0, into), 0.7)
+      s.lift()
+      const [trail] = s.workshop.world.links
+      expect(trail, `${out} → ${into}`).toMatchObject({ kind: 'fire', from: 1, to: 2 })
+      expect(trail!.beats, `${out} → ${into}`).toBeLessThanOrEqual(Math.round(straight) + 1)
+      expect(Math.max(...trail!.path.filter((_, i) => i % 2).map(Math.abs)), `${out} → ${into}`).toBeLessThan(0.45)
+    }
+  })
+
+  test('胴から出て手前の床を回る道は、指の下にそのまま残る', () => {
+    const s = createStage(pair())
+    s.hold('fire')
+    s.press(s.wall(1, 0.05, 0.6))
+    s.slide(s.floor(0, 1.5), 0.4)
+    s.slide(s.floor(0.8, 2.3), 0.4)
+    s.slide(s.wall(2, 0, 0.6), 0.4)
+    s.lift()
+    const { path } = s.workshop.world.links[0]!
+    const nearest = (x: number, z: number): number => Math.min(...path.flatMap((_, i) => (i % 2 ? [] : [Math.hypot(path[i]! - x, path[i + 1]! - z)])))
+    expect(nearest(0, 1.5)).toBeLessThan(0.2)
+    expect(nearest(0.4, 1.9)).toBeLessThan(0.1)
+    expect(nearest(0.8, 2.3)).toBeLessThan(0.2)
+    // Never behind the two: that is where the finger was over their walls.
+    expect(Math.min(...path.filter((_, i) => i % 2))).toBeGreaterThan(-0.4)
+  })
+
+  test('足元から奥へ描いた遠回りも、指の下にそのまま残る', () => {
+    const s = createStage(pair())
+    s.hold('fire')
+    s.press(s.wall(1, 0.05, 0.02))
+    s.slide(s.floor(0, -2.4), 0.5)
+    s.slide(s.wall(2, 0, 0.02), 0.5)
+    s.lift()
+    const { path } = s.workshop.world.links[0]!
+    expect(Math.min(...path.filter((_, i) => i % 2))).toBeLessThan(-1.9)
+  })
+
+  test('床の輪から引いても、隣の器に届けば火の道になり、燃える長さは元に戻る', () => {
+    const w = pair()
+    w.vessels[0]!.burn = 3
+    const s = createStage(w)
+    s.hold('fire')
+    s.press(s.floor(-1.7 + wheelRadius(4), 0))
+    s.slide(s.floor(0.4, 0.3), 0.4)
+    expect(s.workshop.vessel(1)!.burn).toBeGreaterThan(3)
+    s.slide(s.wall(2, 0, 0.5), 0.3)
+    expect(s.hands.draft).toMatchObject({ kind: 'fire', from: 1, target: 2 })
+    s.lift()
+    expect(s.workshop.world.links).toMatchObject([{ kind: 'fire', from: 1, to: 2 }])
+    expect(s.workshop.world.links[0]!.beats).toBeLessThanOrEqual(5)
+    expect(s.workshop.vessel(1)!.burn).toBe(3)
     expect(s.open()).toBe(0)
   })
 

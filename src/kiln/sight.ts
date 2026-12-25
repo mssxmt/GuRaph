@@ -1,9 +1,10 @@
 import type { App } from '../app/app.ts'
-import { COLS, ROWS } from '../core/contract.ts'
+import { COLS, ROWS, type Runtime } from '../core/contract.ts'
 import { clamp } from '../core/math.ts'
+import type { Floor } from './desk.ts'
 import { SLOW, STRAIGHT } from './engrave-image.ts'
 import { type Sight, columnsOf } from './engrave-sight.ts'
-import { press } from './engrave.ts'
+import { isBare, press } from './engrave.ts'
 import { hire } from './hire.ts'
 import { clock } from './length.ts'
 import { createFinder } from './viewfinder.ts'
@@ -12,6 +13,10 @@ import { createFinder } from './viewfinder.ts'
 const EVERY = 0.09
 /** Seconds a column is written before it stands under the comb. Sound that is on its way to the loudspeaker is written already. */
 const AHEAD = 0.12
+/** The same while the page is hidden. Steps come less evenly there, and a column that is missed sounds as it was a turn ago. */
+const HIDDEN = 0.4
+/** Seconds between two steps of a hidden page. */
+const STEP = 0.04
 /** Share of a picture that may be line. A room full of things would be one single cluster otherwise. */
 const COVER = 0.045
 /** What is left of a look in the next one. The grain of a camera is gone after three. */
@@ -50,7 +55,7 @@ interface Scanning {
 }
 
 /** A line of light wanders over whatever a camera sees, once per turn. What it crosses sounds, and stays in the wall until the next turn. */
-export function plugSight(app: App, overlay: HTMLCanvasElement | null): void {
+export function plugSight(app: App, floor: Floor, overlay: HTMLCanvasElement | null): void {
   let scanning: Scanning | null = null
   let asking = false
   const toggle = async (source: Source): Promise<string | void> => {
@@ -58,7 +63,7 @@ export function plugSight(app: App, overlay: HTMLCanvasElement | null): void {
     if (asking) return
     asking = true
     try {
-      scanning = await scan(app, source, overlay, () => (scanning = null))
+      scanning = await scan(app, floor, source, overlay, () => (scanning = null))
       return '光の線が通ったものから鳴ります。もう一度で終わります'
     } catch (error) {
       console.warn(error)
@@ -77,7 +82,7 @@ export function plugSight(app: App, overlay: HTMLCanvasElement | null): void {
   }
 }
 
-async function scan(app: App, source: Source, overlay: HTMLCanvasElement | null, over: () => void): Promise<Scanning> {
+async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLCanvasElement | null, over: () => void): Promise<Scanning> {
   const { workshop, sound, hands } = app
   // Both need the click that led here, so neither waits for the other.
   const sounding = sound.start()
@@ -108,8 +113,12 @@ async function scan(app: App, source: Source, overlay: HTMLCanvasElement | null,
     close()
     throw new Error('これ以上は置けません')
   }
+  scanned.add(pot)
   sound.ignite(pot.id, true)
   hands.beholdAll()
+
+  /** By its number alone it could be another one: a vessel raised in its place, or one of the piece that has been opened since. */
+  const isThere = (): boolean => workshop.vessel(pot.id) === pot
 
   const since = performance.now()
   const helper = hire()
@@ -149,13 +158,14 @@ async function scan(app: App, source: Source, overlay: HTMLCanvasElement | null,
   /** Phase up to which the wall has been written. */
   let written = NaN
   const finder = overlay && createFinder(app, overlay, video, mirrored, track.label)
-  const leave = app.onFrame((_, { time, runtime }) => {
-    if (!workshop.vessel(pot.id)) return void end()
+  const step = (time: number, { vessels }: Runtime): void => {
+    if (!isThere()) return void end()
     if (!looking && time - looked > EVERY && video.readyState >= 2) void look(time)
-    const wheel = runtime.vessels.get(pot.id)
+    const wheel = vessels.get(pot.id)
     if (!wheel) return
+    const ahead = document.hidden ? HIDDEN : AHEAD
     // Where the wall is twisted, some of it reaches the comb sooner.
-    const front = wheel.phase + Math.max(0, wheel.rate) * AHEAD + Math.abs(pot.twist) / 2
+    const front = wheel.phase + Math.max(0, wheel.rate) * ahead + Math.abs(pot.twist) / 2
     if (!(Math.abs(front - written) < 0.5)) written = front
     const from = Math.round(written * COLS)
     const n = Math.min(MOST, Math.floor(front * COLS) - from)
@@ -164,27 +174,55 @@ async function scan(app: App, source: Source, overlay: HTMLCanvasElement | null,
     wrote ||= columns.some((x) => x > 0)
     workshop.expose(pot.id, from, n, columns)
     written = (from + n) / COLS
-  })
+  }
+  const leave = app.onFrame((_, { time, runtime }) => step(time, runtime))
+
+  let ringing = false
+  /**
+   * The window that is scanned often hides this page, and then there are no frames. Writing far enough ahead for the
+   * one tick a second that is left would make a camera that sees one picture a second.
+   */
+  const ring = async (): Promise<void> => {
+    if (ringing) return
+    ringing = true
+    try {
+      while (document.hidden) {
+        step(performance.now() / 1000, sound.runtime())
+        if (!scanned.has(pot)) return
+        await helper.ask('wait', { seconds: STEP })
+      }
+    } catch {
+      // Sent home in the middle of it.
+    } finally {
+      ringing = false
+    }
+  }
+
   const varnish = app.onPaint(() => {
     const wheel = app.frame.runtime.vessels.get(pot.id)
     if (wheel && !hands.watching) finder?.draw(pot, wheel.phase, sight, delay)
   })
   const unsubscribe = workshop.subscribe(({ kind }) => {
-    // Another piece lies on the floor, and its vessels have the same numbers. Nothing of this may reach them.
     if (kind === 'reset') end()
   })
   const end = (): string => {
     leave()
+    document.removeEventListener('visibilitychange', ring)
     varnish()
     unsubscribe()
     helper.dismiss()
     close()
+    scanned.delete(pot)
     over()
-    if (wrote) return '見えたものを刻みました'
-    if (workshop.vessel(pot.id)) workshop.sink(pot.id)
-    return '線が見つかりませんでした'
+    // Hands may have been on it as well, and what they put there lately is all there is of it.
+    const isEmpty = isThere() && isBare(pot)
+    if (isEmpty) workshop.sink(pot.id)
+    return wrote && !isEmpty ? '見えたものを刻みました' : '線が見つかりませんでした'
   }
   track.addEventListener('ended', () => app.menu.remark(end()))
+  document.addEventListener('visibilitychange', ring)
+  // Whoever picks another tab to be scanned is taken there at once.
+  void ring()
   return {
     source,
     get seconds() {

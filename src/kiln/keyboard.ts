@@ -1,6 +1,6 @@
 import type { App } from '../app/app.ts'
 import { COMB_ANGLE, type Contact, type Workshop } from '../core/contract.ts'
-import { type Touched, openDesk } from './desk.ts'
+import { type Floor, openDesk } from './desk.ts'
 import { type Key, Keybed, Punch, type Word } from './engrave-keys.ts'
 
 /** Which of the fingers the sound knows are keys. */
@@ -29,10 +29,10 @@ interface Playing {
 }
 
 /** A keyboard presses what is played on it into the wall, under the comb, while it passes. */
-export function plugKeyboard(app: App, touched: Touched): void {
+export function plugKeyboard(app: App, floor: Floor): void {
   let playing: Playing | null = null
   let asking = false
-  const connect = async (): Promise<Playing> => (playing ??= play(app, touched, await navigator.requestMIDIAccess(), () => (playing = null)))
+  const connect = async (): Promise<Playing> => (playing ??= play(app, floor, await navigator.requestMIDIAccess(), () => (playing = null)))
   const toggle = async (): Promise<string | void> => {
     if (playing) return playing.end()
     if (asking) return
@@ -55,9 +55,9 @@ export function plugKeyboard(app: App, touched: Touched): void {
   void navigator.permissions?.query({ name: 'midi' as PermissionName }).then(({ state }) => (state === 'granted' ? connect() : null)).catch(() => {})
 }
 
-function play(app: App, touched: Touched, access: MIDIAccess, over: () => void): Playing {
+function play(app: App, floor: Floor, access: MIDIAccess, over: () => void): Playing {
   const { workshop, sound, contacts, hands, menu } = app
-  const desk = openDesk(app, touched, '鍵')
+  const desk = openDesk(app, floor, '鍵')
   const punch = new Punch(workshop)
   const down = new Map<Key, { slot: number | undefined; light: Contact }>()
   const knobs = new Map<number, Quality>([[MODULATION, TWIST]])
@@ -73,7 +73,7 @@ function play(app: App, touched: Touched, access: MIDIAccess, over: () => void):
   }
   function press(note: number, force: number, at: number): void {
     if (!sound.running) menu.remark('画面に一度触れると、音が出ます')
-    const pot = desk.pot() ?? desk.raise()
+    const pot = desk.sheet() ?? desk.raise()
     if (!pot) return menu.remark('これ以上は置けません')
     release(punch.lift([note], at))
     const key = punch.press(pot, note, force, hands.held.clay, at, desk.write(pot))

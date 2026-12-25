@@ -34,8 +34,8 @@ export interface Rig {
   /** Something flies as high as this: the eye goes up with it, on top of everything else it does, and back down for null. */
   heed(top: Vec3 | null): void
   glide(to: Partial<Camera>, seconds?: number): void
-  /** Into a vessel, where the eye stays however it is moved, or with null back to where it was before. */
-  enter(room: (() => Chamber | null) | null): void
+  /** Into a vessel, where the eye stays however it is moved, or with null out of it, to the view that was given as the way back. */
+  enter(room: (() => Chamber | null) | null, back?: Readonly<Camera>): void
   readonly isGliding: boolean
   /** Somebody else has the camera, until it is touched or sent somewhere. */
   lead(by: (dt: number) => Camera): void
@@ -86,6 +86,8 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
   let held = false
   /** `over` is a view it passes half way, if it does not go straight. */
   let gliding: { from: Camera; to: Camera; over: Camera | null; t: number; seconds: number } | null = null
+  /** On the way into a vessel or out of one. The pinch that asked for it goes on for a moment, and would leave the eye in the wall. */
+  let passing = false
   let leader: ((dt: number) => Camera) | null = null
   /** 1 right after a handover … 0. */
   let foreign = 0
@@ -145,6 +147,7 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
     if (gliding || leader) Object.assign(goal, copy(now))
     if (leader) foreign = 1
     gliding = leader = null
+    passing = false
     coast = { yaw: 0, pitch: 0 }
   }
 
@@ -157,6 +160,7 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
   const rig: Rig = {
     camera,
     pan(dx, dy) {
+      if (passing) return
       takeOver()
       if (chamber) {
         goal.yaw += dx * TURNS_PER_PIXEL
@@ -173,6 +177,7 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       tidy(goal)
     },
     zoom(factor, about) {
+      if (passing) return 1
       takeOver()
       if (chamber) {
         const before = opening
@@ -190,6 +195,7 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       return factor / f
     },
     orbit(dx, dy) {
+      if (passing) return
       if (!held) takeOver()
       held = true
       // From inside one looks past the middle: what is seen lies on the other side of what the eye turns around.
@@ -206,7 +212,7 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       held = false
     },
     pivot(p) {
-      if (chamber) return
+      if (chamber || passing) return
       const eye = eyeOf(now)
       const forward = normalize(sub(now.target, eye))
       const distance = clamp(dot(sub(p, eye), forward), 0.3, DISTANCE_MAX)
@@ -258,25 +264,28 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       end.yaw = now.yaw + turnDelta(now.yaw, end.yaw)
       gliding = { from: copy(now), to: end, over: null, t: 0, seconds }
       leader = null
+      passing = false
       coast = { yaw: 0, pitch: 0 }
     },
-    enter(room) {
+    enter(room, back = goal) {
       const inside = room?.()
       if (!inside) {
         const room = chamber?.()
         if (!chamber) return
         rig.glide(outside ?? HOME, WITHIN.passage)
+        passing = true
         if (room) gliding!.over = wayAround(gliding!.to, room)
         return
       }
       takeOver()
-      outside ??= copy(goal)
+      outside ??= copy(back)
       chamber = room
       opening = WITHIN.fov
       const { y, pitch } = seatIn(inside)
       const to: Camera = { ...copy(now), target: [inside.x, y, inside.z], pitch, distance: 1, fov: opening }
       confine(to, inside)
       gliding = { from: copy(now), to, over: wayAround(now, inside), t: 0, seconds: WITHIN.passage }
+      passing = true
     },
     lead(by) {
       takeOver()
@@ -323,6 +332,7 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       Object.assign(now, copy(to))
       Object.assign(goal, copy(to))
       gliding = null
+      passing = false
     }
     if (held) {
       // Speed of the hand, forgotten within a tenth of a second when it rests.

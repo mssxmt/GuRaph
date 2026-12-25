@@ -24,22 +24,37 @@ let inner: Port
 let clock = 0
 const nodes: Loudspeaker[] = []
 
+/** Something that sound can be led into and out of. */
+class Knot {
+  private readonly to = new Set<unknown>()
+  connect(next: unknown): void {
+    this.to.add(next)
+  }
+  disconnect(): void {
+    this.to.clear()
+  }
+  reaches(end: unknown): boolean {
+    return [...this.to].some((next) => next === end || (next instanceof Knot && next.reaches(end)))
+  }
+}
+
 /** What a browser puts around the real processor. */
-class Loudspeaker {
+class Loudspeaker extends Knot {
   readonly port: Port
   onprocessorerror: (() => void) | null = null
   peak = 0
   private readonly processor: InstanceType<typeof Processor>
   private dead = false
   constructor() {
+    super()
     const [outer, own] = wire()
     this.port = outer
     inner = own
     this.processor = new Processor()
     nodes.push(this)
   }
-  connect(): void {}
-  disconnect(): void {
+  override disconnect(): void {
+    super.disconnect()
     this.dead = true
   }
   run(seconds: number): void {
@@ -75,6 +90,7 @@ class Context {
     return clock
   }
   getOutputTimestamp = () => ({ contextTime: clock, performanceTime: performance.now() })
+  createGain = () => new Knot()
   resume = async (): Promise<void> => {}
   close = async (): Promise<void> => void (this.state = 'closed')
 }
@@ -143,5 +159,17 @@ describe('when a mistake on the audio thread silences the processor', () => {
     expect(host.running).toBe(true)
     expect(host.runtime().vessels.get(id)).toMatchObject({ burning: true })
     expect(nodes[2]!.peak).toBeGreaterThan(0.01)
+  })
+
+  test('whoever is recording goes on hearing all that come after it', async () => {
+    const { host, id } = await playing()
+    const tape = new Knot()
+    host.output!.connect(tape as unknown as AudioNode)
+    expect(nodes[0]!.reaches(tape)).toBe(true)
+    nodes[0]!.wreck(id)
+    expect(nodes[1]!.reaches(tape)).toBe(true)
+    nodes[1]!.wreck(id)
+    await host.start()
+    expect(nodes[2]!.reaches(tape)).toBe(true)
   })
 })

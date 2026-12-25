@@ -1,5 +1,5 @@
 import {
-  type Contact, type Element, type FrameState, type Mark, type Runtime, type SoundHost, type TileFace, type Vessel, type Workshop, CLAY_SPECS,
+  type Camera, type Contact, type Element, type FrameState, type Mark, type Runtime, type SoundHost, type TileFace, type Vessel, type Workshop, CLAY_SPECS,
 } from '../core/contract.ts'
 import { HOVER } from '../core/geometry.ts'
 import { type Vec3, clamp, ease } from '../core/math.ts'
@@ -115,6 +115,8 @@ const HESITATION = 0.16
 
 /** Who has come as close as one can and goes on by this factor means to go through the wall. Seconds after which a pause ends the attempt. */
 const [INSISTENCE, PAUSE] = [0.5, 0.6]
+/** Metres from the nearest wall at which there is room to step back to. */
+const A_STEP = 1
 /** Seconds for which a camera that was touched while watching is left alone before the pictures go on. */
 const REFRAIN = 6
 
@@ -140,6 +142,8 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
   let hit: Hit | null = null
   let watching = false
   let within: number | null = null
+  /** The last view with no wall close to the eye. Whoever pressed through one would otherwise be put back against it, and drawn in again. */
+  let clear: Camera = structuredClone(rig.camera)
   let insisted = 1
   let pausing = 0
   let director: Director | null = null
@@ -466,7 +470,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       if (id === within || !standingOf(id)) return
       watching = false
       within = id
-      rig.enter(chamberOf(id))
+      rig.enter(chamberOf(id), clear)
       sound.attend(id)
     },
 
@@ -488,10 +492,11 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       survey()
       pausing -= dt
       if (pausing < 0) insisted = 1
-      // Down through the mouth is a way in as well.
       if (within === null && !watching && !rig.isGliding) {
-        const around = scene.stances.find((s) => clearanceOf(s, lens.eye) < 0)
-        if (around) hands.enter(around.vessel.id)
+        const near = scene.stances.reduce((least, s) => Math.min(least, clearanceOf(s, lens.eye)), Infinity)
+        if (near > A_STEP) clear = structuredClone(rig.camera)
+        // Down through the mouth is a way in as well.
+        else if (near < 0) hands.enter(scene.stances.find((s) => clearanceOf(s, lens.eye) < 0)!.vessel.id)
       }
       scans.step(dt, workshop.world.vessels, (id, strength) => {
         sound.ping(id, strength)
