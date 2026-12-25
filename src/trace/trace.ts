@@ -25,6 +25,8 @@ const ROOTS = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A�
 const GOLD_LIGHT: readonly [number, number, number] = [1, 0.72, 0.3]
 /** Notes further apart than this many octaves belong to different figures even in one clay: a kick is not a hat. */
 const FIGURE = 1.5
+/** Levels below this are only the tail of a meter falling back; −80 dB would read as a sound. */
+const QUIET = 0.0005
 /** How dark a coloured line has to be to read as ink on the daylight ground. */
 const DAY_INK = 0.13
 
@@ -330,7 +332,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
         at += 13
       } else if (now.cooling > 0) row(`冷却 ${(now.cooling * 100).toFixed(0)} %`)
       if (full) {
-        row(`${Math.abs(now.rate).toFixed(3)} 回/秒   ${now.level > 0 ? decibels(now.level) : '—'} dB`)
+        row(`${Math.abs(now.rate).toFixed(3)} 回/秒   ${now.level > QUIET ? decibels(now.level) : '—'} dB`)
         row(`熱 ${(vessel.heat + now.gust.heat).toFixed(2)}   濡 ${vessel.wet.toFixed(2)}`)
         meters(now, x, at - 6, side, shown)
         at += 10
@@ -396,7 +398,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     inkFor(p.x, p.y - 38 - row * 14)
     pen.fillStyle = ink(0.6)
     write(
-      link.kind === 'water' ? `水 ${flow > 0.0005 ? `${decibels(flow)} dB` : '—'}` : `風 → ${what} ${link.amount.toFixed(2)}`,
+      link.kind === 'water' ? `水 ${flow > QUIET ? `${decibels(flow)} dB` : '—'}` : `風 → ${what} ${link.amount.toFixed(2)}`,
       p.x, p.y - 34 - row * 14, 10, 'center',
     )
   }
@@ -456,7 +458,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     write(`${world.bpm.toFixed(1)}  ${ROOTS[world.root]} ${scaleSpec(world.scale).name}`, 24, y, 10, 'left')
     inkFor(width - 90, y)
     pen.fillStyle = ink(0.75 * alpha)
-    write(`${beats(runtime.beat)}   ${clock(runtime.time)}   ${runtime.level > 0 ? decibels(runtime.level) : '  —'} dB`, width - 24, y, 10, 'right')
+    write(`${beats(runtime.beat)}   ${clock(runtime.time)}   ${runtime.level > QUIET ? decibels(runtime.level) : '  —'} dB`, width - 24, y, 10, 'right')
   }
 
   // -- touch and scan ----------------------------------------------------------------------------------------------

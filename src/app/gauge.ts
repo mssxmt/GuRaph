@@ -45,11 +45,8 @@ export function createGauge(canvas: HTMLCanvasElement, start: number): Gauge {
   }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null)
   const bytes = new Uint8Array(ACROSS * DOWN * 4)
-  const parcel = gl.createBuffer()
-  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, parcel)
-  gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes.length, gl.STREAM_READ)
-  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
-
+  // A parcel is used once: Chrome drops its fast path for a buffer that is written a second time.
+  let parcel: WebGLBuffer | null = null
   let onItsWay: WebGLSync | null = null
   let since = EVERY
 
@@ -60,6 +57,7 @@ export function createGauge(canvas: HTMLCanvasElement, start: number): Gauge {
     gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, parcel)
     gl!.getBufferSubData(gl!.PIXEL_PACK_BUFFER, 0, bytes)
     gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, null)
+    gl!.deleteBuffer(parcel)
     for (let i = 0; i < wanted.length; i++) wanted[i] = (0.2126 * bytes[4 * i]! + 0.7152 * bytes[4 * i + 1]! + 0.0722 * bytes[4 * i + 2]!) / 255
   }
 
@@ -71,7 +69,9 @@ export function createGauge(canvas: HTMLCanvasElement, start: number): Gauge {
     gl!.bindTexture(gl!.TEXTURE_2D, texture)
     gl!.generateMipmap(gl!.TEXTURE_2D)
     gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, small)
+    parcel = gl!.createBuffer()
     gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, parcel)
+    gl!.bufferData(gl!.PIXEL_PACK_BUFFER, bytes.length, gl!.STREAM_READ)
     gl!.readPixels(0, 0, ACROSS, DOWN, gl!.RGBA, gl!.UNSIGNED_BYTE, 0)
     gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, null)
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, null)
