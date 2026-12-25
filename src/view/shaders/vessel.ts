@@ -339,8 +339,10 @@ void main() {
   float lean = length(q);
   float far = clamp(dot(q, side) / max(lean, .05) * .5 + .5, 0., 1.);
   far *= far;
-  float lo = mix(.74, .40, far);
-  vec3 seam = smoothstep(vec3(lo - .03, lo, lo + .03), vec3(lo + .20, lo + .23, lo + .26), vec3(lean)) * mix(.16, 1.25, far);
+  // From afar a bright rim around a clear drop is only an outline, so there the light fills the whole drop like a pearl.
+  float small = smoothstep(.0014, .0046, pixel);
+  float lo = mix(.73, mix(.42, .30, small), far), wide = mix(.24, .42, small);
+  vec3 seam = smoothstep(vec3(lo - .025, lo, lo + .025), vec3(lo + wide - .025, lo + wide, lo + wide + .025), vec3(lean)) * mix(mix(.10, .05, small), 1.15, far);
   vec3 soft = vec3(smoothstep(.10, .95, lean) * mix(.12, 1., far));
   float aim = max(dot(normalize(-V - q * 1.35), -fromCore), 0.);
   float focus = pow(aim, 30.), spark = pow(aim, 900.);
@@ -349,7 +351,7 @@ void main() {
   vec3 clear = bareGlow * (1.15 - .75 * smoothstep(.3, .8, lean));
   float cloud = .45 + 1.1 * vnoise(vec2(u * 260., v * 60.)) * (.5 + .5 * vnoise(vec2(u * 900., v * 210.)));
 
-  vec3 through = (clear + LIGHT[0] * lg * (.10 * focus + 7. * spark + .85 * seam + .30 * hit)) * wa.x;
+  vec3 through = (clear + LIGHT[0] * lg * (small * (.035 + .05 * far) + .14 * focus + 7. * spark + .80 * seam + .30 * hit)) * wa.x;
   through += LIGHT[1] * lg * ((.018 + .20 * halo + .16 * soft) * cloud + .16 * hit + .16 * focus + 2. * spark + .34 * seam) * wa.y;
   float molten = thick * thick * thick; // the thick nose of a stroke holds its heat, the thin tail has gone dark
   through += LIGHT[2] * vec3(1., .66, .42) * lg * (.004 + .06 * focus + .13 * seam + molten * (.008 + .16 * hit)) * wa.z;
