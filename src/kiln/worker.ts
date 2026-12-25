@@ -1,0 +1,50 @@
+import type { World } from '../core/contract.ts'
+import type { Length } from './length.ts'
+import { type Passage, Performer } from './perform.ts'
+
+/** Tells how far a long piece of work has got, 0 … 1. */
+export type Note = (share: number) => void
+
+let performer: Performer | null = null
+
+/** Everything that takes longer than a frame. One order at a time, answered in the order they came. */
+const works = {
+  /** Sets up a performance; `play` then hands it out bit by bit, so that ten minutes of sound never lie around at once. */
+  open({ world, length, fps }: { world: World; length: Length; fps: number }): null {
+    performer = new Performer(world, length, fps)
+    return null
+  },
+  play({ samples }: { samples: number }): Passage {
+    if (!performer) throw new Error('nothing has been opened')
+    return performer.play(samples)
+  },
+}
+export type Works = typeof works
+export type Order<K extends keyof Works> = Parameters<Works[K]>[0]
+export type Answer<K extends keyof Works> = Awaited<ReturnType<Works[K]>>
+export type Reply = { note: number } | { answer: unknown } | { error: string }
+
+const port = self as unknown as {
+  onmessage: ((event: MessageEvent<{ kind: keyof Works; order: never }>) => void) | null
+  postMessage(reply: Reply, transfer?: Transferable[]): void
+}
+
+function buffersIn(value: unknown, found = new Set<ArrayBuffer>()): Set<ArrayBuffer> {
+  if (ArrayBuffer.isView(value)) found.add(value.buffer as ArrayBuffer)
+  else if (Array.isArray(value)) value.forEach((v) => buffersIn(v, found))
+  else if (value && typeof value === 'object') Object.values(value).forEach((v) => buffersIn(v, found))
+  return found
+}
+
+let queue = Promise.resolve()
+port.onmessage = ({ data: { kind, order } }) => {
+  queue = queue.then(async () => {
+    try {
+      const work = works[kind] as (order: never, note: Note) => unknown
+      const answer = await work(order, (note) => port.postMessage({ note }))
+      port.postMessage({ answer }, [...buffersIn(answer)])
+    } catch (error) {
+      port.postMessage({ error: error instanceof Error ? error.message : String(error) })
+    }
+  })
+}
