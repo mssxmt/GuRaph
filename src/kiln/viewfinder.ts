@@ -7,9 +7,9 @@ import { createQuill } from '../trace/quill.ts'
 import { noteName } from '../trace/units.ts'
 import { type Sight, crossingsOf, heightOf } from './engrave-sight.ts'
 
-/** CSS pixels: how tall the picture may be, how far it keeps from the comb and from the edge of the screen. */
+/** CSS pixels: how tall the picture may be, how narrow, how far it keeps from the comb and from the edge of the screen. */
 const TALL = [170, 460] as const
-const [APART, EDGE] = [64, 20]
+const [NARROW, APART, EDGE] = [200, 64, 20]
 /** How many of the things under the line get their name written beside them. */
 const NAMED = 5
 /** Turns after which the light the line has left behind is gone. */
@@ -63,15 +63,17 @@ export function createFinder(app: App, overlay: HTMLCanvasElement, video: HTMLVi
       }
       const [top, foot] = [on(heightOf(0)), on(heightOf(1))]
       const seen = Math.min(top.depth, foot.depth) > 0.05
-      const h = clamp(seen ? foot.y - top.y : 0, TALL[0], Math.min(TALL[1], 0.6 * innerHeight))
       const shape = clamp((sight ?? { width: video.videoWidth, height: video.videoHeight }).width / (sight?.height ?? video.videoHeight), 0.5, 2.2)
-      const w = Math.min(h * shape, 0.42 * innerWidth)
-      const x = clamp((seen ? Math.min(top.x, foot.x) : 0) - APART - w, EDGE, innerWidth - EDGE - w)
+      const beside = seen ? Math.min(top.x, foot.x) - APART : innerWidth / 2
+      const w = Math.min(shape * clamp(seen ? foot.y - top.y : 0, TALL[0], Math.min(TALL[1], 0.6 * innerHeight)), Math.max(NARROW, beside - EDGE))
+      const h = w / shape
+      const x = clamp(beside - w, EDGE, innerWidth - EDGE - w)
       const y = clamp((seen ? (top.y + foot.y) / 2 : innerHeight / 2) - h / 2, 86, Math.max(86, innerHeight - h - 60))
       const at = frac(phase)
       const scale = overlay.width / innerWidth
 
-      const [pw, ph] = [Math.min(1100, Math.round(w * scale)), Math.round((Math.min(1100, Math.round(w * scale)) * h) / w)]
+      const pw = Math.min(1100, Math.round(w * scale))
+      const ph = Math.round(pw / shape)
       if (plate.width !== pw || plate.height !== ph) {
         plate.width = pw
         plate.height = ph
