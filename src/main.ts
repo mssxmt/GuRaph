@@ -1,8 +1,8 @@
 import { type App, createApp } from './app/app.ts'
 import { createSoundHost } from './audio/host.ts'
-import { createSketch } from './hands/dev/sketch.ts'
 import { connectHands } from './link/client.ts'
 import { createTrace } from './trace/trace.ts'
+import { createView } from './view/view.ts'
 
 declare global {
   interface Window {
@@ -18,7 +18,7 @@ const app = await createApp({
   trace: part<HTMLCanvasElement>('trace'),
   words: part('words'),
   createSoundHost,
-  createView: createSketch,
+  createView,
   createTrace,
 })
 connectHands(app, part<HTMLCanvasElement>('trace'))
