@@ -128,10 +128,10 @@ vec3 printed(vec3 c, vec2 at) {
   c = agx(c * uRoom.z);
   float l = luma(c);
   c = max(l + (c - l) * mix(1.25, 1.55, night), 0.);
-  c = pow(c, vec3(mix(1.30, 1.34, night)));
+  c = pow(c, vec3(mix(1.62, 1.34, night)));
   c = agxOut(c);
   // film has a floor and a ceiling: the white room must reach paper white, space must reach black
-  return (c - mix(.030, .036, night)) / mix(.80, .90, night);
+  return (c - mix(.030, .036, night)) / mix(.745, .90, night);
 }
 `
 

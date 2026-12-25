@@ -625,7 +625,9 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, film?:
         const tip = wallAtComb(at, v, needles.relief[i]!)
         const idle = night * (0.05 * (0.25 + glow) + 0.34 * reached)
         // In daylight a beam cannot outshine the room, so it is drawn as ink: a hair of grey that takes on colour when struck.
-        const ink = Math.min(1, 0.34 + 0.6 * Math.min(1, e * 1.6) + 0.4 * reached) * day
+        // Teeth closer together than a few pixels would add up to a grey board with a hard upper edge.
+        const apart = clamp(room / (0.009 * far), 0, 1) ** 1.5
+        const ink = Math.min(1, 0.34 * apart + 0.6 * Math.min(1, e * 1.6) + 0.4 * reached) * day
         const beam = shine * (1 - 0.85 * day)
         const tone = (c: number): number => (0.16 + 0.10 * c + 0.30 * c * e) * ink
         lines.push(

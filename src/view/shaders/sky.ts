@@ -17,12 +17,7 @@ vec3 studio(vec3 p, vec3 d, float rough) {
   vec2 q = p.xz + d.xz * t;
   float w = .03 + rough * t * .75;
   float panel = slot(q.x + 1.6, 3.1, .35 + w) * slot(q.y - .6, 2.1, .35 + w);
-  float run = slot(q.y + 16., 28., .1 + w);
-  float tubes = (slot(q.x - 4.3, .11, w) + slot(q.x - 5.1, .035, w) + slot(q.x + 6.9, .13, w)) * run
-    + slot(q.y - 6.4, .10, w) * slot(q.x, 9., .1 + w);
-  // the tubes go out first: over an open horizon they would only hang on every vessel as a pair of brackets
-  tubes *= smoothstep(.62, .30, uMood.w);
-  return base + smoothstep(.015, .10, d.y) * (panel * vec3(2.1, 2.15, 2.2) + tubes * vec3(15., 15.5, 16.));
+  return base + smoothstep(.015, .10, d.y) * panel * vec3(2.1, 2.15, 2.2);
 }
 
 vec3 blackbody(float k) {
@@ -221,10 +216,21 @@ vec3 heavens(vec3 ro, vec3 rd, float detail, float sharp, vec3 fire) {
   return c;
 }
 
+// Tall sheets of light that stand around the room. An upright wall mirrors nothing of the ceiling, and black glass was a
+// hole cut out of the picture. Only the vessels see them: on the floor they would lie as pale planks.
+float standing(vec3 d, float rough) {
+  float a = atan(d.x, d.z), w = .07 + rough * .7, sum = 0.;
+  for (int k = 0; k < 3; k++) {
+    float off = abs(fract((a - vec3(-1.85, 1.62, 3.05)[k]) / TAU + .5) - .5) * TAU;
+    sum += (1. - smoothstep(-w, w, off - vec3(.17, .10, .12)[k])) * vec3(1., .8, .45)[k];
+  }
+  return sum * smoothstep(-.80, -.30, d.y) * smoothstep(.80, .42, d.y);
+}
+
 // What a glossy surface at p sees in direction d. Below the horizon that is the floor.
 vec3 surroundings(vec3 p, vec3 d, float rough) {
   vec3 c = vec3(0);
-  if (uMood.y > .002) c += studio(p, d, rough) * uMood.y * mix(vec3(1), vec3(.62, .80, 1.12), uMood.x);
+  if (uMood.y > .002) c += (studio(p, d, rough) + standing(d, rough) * vec3(4.8, 5., 5.2) * smoothstep(.62, .30, uMood.w)) * uMood.y * mix(vec3(1), vec3(.62, .80, 1.12), uMood.x);
   float gleam = mix(2600., 26., sqrt(rough));
   c += vec3(1., .97, .92) * pow(max(dot(d, SUN), 0.), gleam) * (gleam * .012 + .3) * SUNLIGHT;
   if (d.y > 0.) c += heavens(p, d, 1. + rough * rough * 1300., 0., vec3(-1)) * smoothstep(0., .6, uMood.w);
