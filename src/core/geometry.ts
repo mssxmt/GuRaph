@@ -1,0 +1,93 @@
+import { type Camera, PROFILE_N, type Vessel } from './contract.ts'
+import { TAU, type Vec3, add, clamp, cross, frac, normalize, scale, sub } from './math.ts'
+
+/** How far relief stands out of the wall, in world units at full amount. */
+export const RELIEF_CLAY = 0.055
+export const RELIEF_GOLD = 0.014
+export const RELIEF_PRESS = -0.05
+/** Radial offset of the whole vessel at lean = 1. */
+export const LEAN_OFFSET = 0.14
+/** Ground distance an ember covers in one beat. */
+export const UNITS_PER_BEAT = 0.5
+/** Radius of the wheel under a vessel: longer loops sit on larger wheels. */
+export const wheelRadius = (beats: number): number => 0.62 + 0.2 * Math.sqrt(beats)
+
+/** Wall radius at height v, linear between samples. */
+export function radiusAt(profile: Float32Array, v: number): number {
+  const x = clamp(v, 0, 1) * (PROFILE_N - 1)
+  const i = Math.min(PROFILE_N - 2, Math.floor(x))
+  const t = x - i
+  return profile[i]! * (1 - t) + profile[i + 1]! * t
+}
+
+/**
+ * The one relation that ties sight and sound together. Pot-frame column u sits at world angle
+ *   a = u + twist · (v − 0.5) − phase
+ * so the column under a fixed world angle advances as the phase grows. The comb reads columnAt(COMB_ANGLE, …).
+ */
+export const angleOf = (u: number, v: number, twist: number, phase: number): number => frac(u + twist * (v - 0.5) - phase)
+export const columnAt = (angle: number, v: number, twist: number, phase: number): number =>
+  frac(angle - twist * (v - 0.5) + phase)
+
+/** Ground offset of a vessel that sits off centre; it circles with the wheel. */
+export function leanOffset(lean: number, phase: number): [number, number] {
+  const a = -phase * TAU
+  return [Math.sin(a) * lean * LEAN_OFFSET, Math.cos(a) * lean * LEAN_OFFSET]
+}
+
+/**
+ * Phase the player hears and sees, given steady turns t. Leaning makes one half of every turn hurry
+ * and the other half drag; the wheel stays monotonic up to lean = 1.
+ */
+export const lurch = (t: number, lean: number): number => t + (lean * 0.8 * Math.sin(TAU * t)) / TAU
+
+/** Point on the bare wall, relief not included. */
+export function wallPoint(vessel: Vessel, angle: number, v: number, phase: number): Vec3 {
+  const r = radiusAt(vessel.profile, v)
+  const [ox, oz] = leanOffset(vessel.lean, phase)
+  return [
+    vessel.x + ox + Math.sin(angle * TAU) * r,
+    v * vessel.height,
+    vessel.z + oz + Math.cos(angle * TAU) * r,
+  ]
+}
+
+export function eyeOf(camera: Camera): Vec3 {
+  const cp = Math.cos(camera.pitch * TAU)
+  return add(camera.target, [
+    Math.sin(camera.yaw * TAU) * cp * camera.distance,
+    Math.sin(camera.pitch * TAU) * camera.distance,
+    Math.cos(camera.yaw * TAU) * cp * camera.distance,
+  ])
+}
+
+export interface Ray {
+  origin: Vec3
+  dir: Vec3
+}
+
+/** Ray through a point of the viewport given in normalised device coordinates (-1..1, y up). */
+export function cameraRay(camera: Camera, aspect: number, ndcX: number, ndcY: number): Ray {
+  const origin = eyeOf(camera)
+  const forward = normalize(sub(camera.target, origin))
+  const right = normalize(cross(forward, [0, 1, 0]))
+  const up = cross(right, forward)
+  const h = Math.tan((camera.fov * TAU) / 2)
+  return {
+    origin,
+    dir: normalize(add(forward, add(scale(right, ndcX * h * aspect), scale(up, ndcY * h)))),
+  }
+}
+
+/** A jar that already looks thrown: narrow foot, belly below the middle, gathered neck, open lip. */
+export function defaultProfile(girth = 1): Float32Array {
+  const p = new Float32Array(PROFILE_N)
+  for (let i = 0; i < PROFILE_N; i++) {
+    const v = i / (PROFILE_N - 1)
+    const belly = Math.sin(Math.pow(v, 0.78) * Math.PI)
+    const foot = 0.4 * (1 - v)
+    const lip = 0.4 * v + 0.12 * Math.pow(v, 9)
+    p[i] = girth * (0.02 + foot + lip + 0.4 * belly)
+  }
+  return p
+}
