@@ -154,7 +154,7 @@ vec3 tongues(int i, vec3 p, float pixel, vec4 b, vec4 c) {
 float ablaze(int i) { return V1[i].z < .004 ? 0. : smoothstep(.40, .62, V1[i].w); }
 
 // The score thrown out into the gas. fire: the threads that climb from it; without them (x < 0) a hot vessel throws a plain image like any other.
-vec3 projection(vec3 p, float t, float detail, float g, vec3 fire, vec4 b, vec4 c) {
+vec3 projection(vec3 p, float t, float detail, float g, vec3 fire, vec4 a, vec4 b, vec4 c) {
   vec3 lit = max(fire, 0.);
   float wisps = pow(b.g, 3.) * 1.1 + pow(c.g, 4.) * 1.5;
   for (int i = 0; i < COUNT; i++) {
@@ -162,8 +162,12 @@ vec3 projection(vec3 p, float t, float detail, float g, vec3 fire, vec4 b, vec4 
     float hot = ablaze(i) * step(0., fire.x);
     vec3 l; float dist;
     vec2 wall;
-    // What leaves through the mouth is one even disc overhead. Of that only the wisps are worth seeing.
-    if (hot < 1.) lit += coreLight(i, p, uMisc.x * t * detail, l, dist, wall) * mix(g, wisps, smoothstep(.99, 1.16, wall.y)) * (1. - hot);
+    // What leaves through the mouth is one even disc overhead. Of that only the wisps are worth seeing, in the colours of
+    // the gas: white light made a grey ceiling of them, and from inside a vessel that is all there is of the sky.
+    if (hot < 1.) {
+      vec3 e = coreLight(i, p, uMisc.x * t * detail, l, dist, wall);
+      lit += e * mix(vec3(g), wisps * hueOf(a, b) * 1.5, smoothstep(.99, 1.16, wall.y)) * (1. - hot);
+    }
     if (hot > 0.) lit += aurora(i, p, uMisc.x * t * detail, b, c) * hot * (.6 + .5 * g);
   }
   return lit;
@@ -208,7 +212,7 @@ vec3 heavens(vec3 ro, vec3 rd, float detail, float sharp, vec3 fire) {
     vec4 a, b, f;
     float g = gasAt(p, a, b, f);
     vec3 beyond = space(p, rd, sharp, g, a, b) * smoothstep(0., .5, uMood.w);
-    vec3 thrown = projection(p, t, detail, g, fire, b, f) * 1.15;
+    vec3 thrown = projection(p, t, detail, g, fire, a, b, f) * 1.15;
     thrown *= mix(hueOf(a, b), vec3(1), smoothstep(.006, .06, max3(thrown)));
     beyond += thrown * smoothstep(.05, .8, uMood.w);
     beyond += airglow(p, t);
