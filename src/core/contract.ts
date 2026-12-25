@@ -386,6 +386,8 @@ export interface SoundHost {
   knock(id: number, v: number, force: number): void
   /** A scan has reached the vessel: everything on its wall answers once, foot to rim, like a sonar echo. */
   ping(id: number, force: number): void
+  /** The ear is inside this vessel: the others are heard through its wall. Null: back in the room. */
+  attend(id: number | null): void
   setVolume(volume: number): void
   /** For recording a performance. Null until running. */
   readonly output: AudioNode | null

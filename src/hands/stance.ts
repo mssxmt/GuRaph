@@ -55,6 +55,13 @@ export function stanceOf(vessel: Vessel, runtime?: VesselRuntime, pose: Readonly
 export const swellAt = (s: Pick<Stance, 'spread' | 'wind'>, v: number): number => s.spread * Math.max(0.2, 1 + s.wind * Math.sin(v * Math.PI))
 export const radiusOf = (s: Pick<Stance, 'vessel' | 'spread' | 'wind'>, v: number): number => radiusAt(s.vessel.profile, v) * swellAt(s, v)
 export const axisOf = (s: Stance, v: number): [number, number] => [s.x + s.bendX * bendAt(v), s.z + s.bendZ * bendAt(v)]
+/** Horizontal distance to the wall, negative inside. Above the lip and below the foot there is no inside. */
+export function clearanceOf(s: Stance, [x, y, z]: Vec3): number {
+  const v = (y - s.y) / s.height
+  if (v < 0 || v > 1) return Infinity
+  const [ax, az] = axisOf(s, v)
+  return Math.hypot(x - ax, z - az) - radiusOf(s, v)
+}
 export function wallOf(s: Stance, angle: number, v: number): Vec3 {
   const r = radiusOf(s, v)
   const [x, z] = axisOf(s, v)

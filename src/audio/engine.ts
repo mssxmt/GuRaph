@@ -21,6 +21,8 @@ export const ENGINE_LATENCY = 96
 
 /** Columns per block below which a straight line between two readings is as good as reading every sample. */
 const STROLL = 1.5
+/** What a wall takes from the sounds on its other side: this share of all of them, and most of what lies above this pitch. */
+const [BEHIND, DULL] = [0.4, 650]
 const GLASS_LIKE = [1, 1.506, 2.271, 3.02]
 const SEAM = [1, 1.471, 2.093, 3.36]
 const WALL = [1, 1.583, 2.241, 2.917]
@@ -36,6 +38,8 @@ export class Engine {
   private readonly reverb: Reverb
   readonly master: Master
   private readonly pots: Pot[] = []
+  /** The vessel the ear is in. */
+  private attended: number | null = null
   /** Taken away, but still fading: cutting them off would leave a crack in the sound. */
   private readonly sunken: Pot[] = []
   private readonly env = new Float32Array(BLOCK)
@@ -139,6 +143,9 @@ export class Engine {
         pot.echoForce = clamp(m.force, 0, 1)
         return
       }
+      case 'attend':
+        this.attended = m.id
+        return
       case 'volume':
         this.master.volume = clamp(m.volume, 0, 1.5)
         return
@@ -510,9 +517,13 @@ export class Engine {
     const { busL, busR, nextL, nextR, spec, mood } = pot
     let away = 0
     for (const link of this.stage.links) if (link.kind === 'water' && link.from === pot.id && this.pot(link.to)) away += link.amount
-    const pan = clamp(spec.x / 5.5, -1, 1) * 0.78
-    const far = clamp((2.5 - spec.z) / 11, 0, 1)
-    const near = (1 - 0.5 * far) * Math.max(0, 1 - away)
+    const ease = this.air.blockEase(0.22)
+    pot.around += (Number(pot.id === this.attended) - pot.around) * ease
+    pot.veil += (Number(this.attended !== null && pot.id !== this.attended) - pot.veil) * ease
+    // From inside, it is neither to one side nor far away.
+    const pan = clamp(spec.x / 5.5, -1, 1) * 0.78 * (1 - pot.around)
+    const far = clamp((2.5 - spec.z) / 11, 0, 1) * (1 - pot.around)
+    const near = (1 - 0.5 * far) * (1 - BEHIND * pot.veil) * Math.max(0, 1 - away)
     const toL = near * Math.cos(((pan + 1) * Math.PI) / 4) * Math.SQRT2
     const toR = near * Math.sin(((pan + 1) * Math.PI) / 4) * Math.SQRT2
     const toSend = (0.05 + 0.85 * mood.wet ** 1.3) * (0.7 + 0.6 * far) * Math.max(0, 1 - away)
@@ -534,7 +545,9 @@ export class Engine {
     let low = 0
     let high = 0
     let given = 0
-    let { lpL, lpH, deepL, deepR } = pot
+    let { lpL, lpH, deepL, deepR, veilL, veilR } = pot
+    const { veil } = pot
+    const dull = 1 - Math.exp((-2 * Math.PI * DULL) / this.rate)
     for (let i = 0; i < BLOCK; i++) {
       gl += sl
       gr += sr
@@ -543,15 +556,19 @@ export class Engine {
       const r = busR[i]!
       nextL[i] = l
       nextR[i] = r
-      const heardL = l * gl
-      const heardR = r * gr
+      veilL += (l - veilL) * dull
+      veilR += (r - veilR) * dull
+      const throughL = l + (veilL - l) * veil
+      const throughR = r + (veilR - r) * veil
+      const heardL = throughL * gl
+      const heardR = throughR * gr
       mixL[i]! += heardL
       mixR[i]! += heardR
       deepL += (heardL - deepL) * 0.022
       deepR += (heardR - deepR) * 0.022
       given += (heardL - deepL) * (heardL - deepL) + (heardR - deepR) * (heardR - deepR)
-      sendL[i]! += (l * 0.8 + r * 0.2) * gs
-      sendR[i]! += (r * 0.8 + l * 0.2) * gs
+      sendL[i]! += (throughL * 0.8 + throughR * 0.2) * gs
+      sendR[i]! += (throughR * 0.8 + throughL * 0.2) * gs
       const m = (l + r) * 0.5
       lpL += (m - lpL) * 0.022
       lpH += (m - lpH) * 0.26
@@ -561,6 +578,8 @@ export class Engine {
     }
     pot.gainL = endL
     pot.gainR = endR
+    pot.veilL = veilL
+    pot.veilR = veilR
     pot.send = endS
     pot.lpL = lpL
     pot.lpH = lpH

@@ -73,7 +73,8 @@ export class ObsidianVoice implements Voice {
     const { hz, low } = this
     const fade = (seconds: number): number => Math.exp(-1 / (this.air.rate * seconds * (1 + 0.8 * wet)))
     // Starting over in the middle of a cycle clicks, so what was left of the old one slides to zero underneath.
-    this.ghost += this.last
+    // Not added to the ghost of the one before: the last sample already holds that, and in a tone it would double with every strike.
+    this.ghost = this.last
     this.asleep = false
     this.force = force
     this.phaseA = this.phaseB = this.phaseC = this.phaseD = 0

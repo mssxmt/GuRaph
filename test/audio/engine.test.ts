@@ -200,6 +200,57 @@ describe('hands on the wheel', () => {
   })
 })
 
+describe('an ear inside a vessel', () => {
+  /** A drone on the left and one with a bright partial on the right, both for ever. */
+  const pair = (): World => {
+    const world: World = { ...fixtureWorld(), links: [], space: 0, bpm: 120 }
+    const vessels = [1, 2].map((id): Vessel => ({ ...bareVessel(id, `${id}`, id === 1 ? -4 : 4, 0, 5), wet: 0, heat: 0 }))
+    const [low, high] = [teethOf(vessels[0]!, world).v[8]!, teethOf(vessels[1]!, world).v[30]!]
+    ring(vessels[0]!.field, 5, low, 0.7)
+    ring(vessels[1]!.field, 5, high, 0.7)
+    return { ...world, vessels }
+  }
+  const heard = (attend: (engine: Engine, second: number) => void, seconds = 4): { left: Float32Array; right: Float32Array } => {
+    const engine = new Engine(RATE)
+    for (const m of mirror(pair())) engine.post(m)
+    engine.post({ kind: 'play' })
+    const [left, right] = [new Float32Array(seconds * RATE), new Float32Array(seconds * RATE)]
+    for (let at = 0; at < left.length; at += RATE / 10) {
+      attend(engine, at / RATE)
+      engine.process(left.subarray(at, at + RATE / 10), right.subarray(at, at + RATE / 10))
+    }
+    return { left, right }
+  }
+  const hz = (k: number, i: 0 | 1): number => teethOf(pair().vessels[i]!, pair()).hz[k]!
+  const last = (x: Float32Array): Float32Array => x.subarray(x.length - RATE)
+
+  test('hears the others through its wall: softer, and dull', () => {
+    const open = heard(() => {})
+    const shut = heard((engine) => engine.post({ kind: 'attend', id: 1 }))
+    expect(pitchIn(last(shut.right), hz(30, 1))).toBeLessThan(0.45 * pitchIn(last(open.right), hz(30, 1)))
+    // The vessel itself has come to the middle, and is as loud as it was.
+    const both = (s: typeof open, pitch: number): number => Math.hypot(pitchIn(last(s.left), pitch), pitchIn(last(s.right), pitch))
+    expect(both(shut, hz(8, 0)) / both(open, hz(8, 0))).toBeGreaterThan(0.8)
+    expect(both(shut, hz(8, 0)) / both(open, hz(8, 0))).toBeLessThan(1.25)
+    expect(pitchIn(last(shut.right), hz(8, 0)) / pitchIn(last(shut.left), hz(8, 0))).toBeGreaterThan(0.85)
+  })
+
+  test('and everything as before once it is out again', () => {
+    const open = heard(() => {})
+    const back = heard((engine, second) => engine.post({ kind: 'attend', id: second < 1.5 ? 1 : null }))
+    for (const [k, i] of [[8, 0], [30, 1]] as const) expect(pitchIn(last(back.left), hz(k, i)) / pitchIn(last(open.left), hz(k, i))).toBeCloseTo(1, 1)
+  })
+
+  test('nothing cracks on the way in and out', () => {
+    const steps = ({ left }: { left: Float32Array }): number => {
+      let most = 0
+      for (let i = RATE; i < left.length; i++) most = Math.max(most, Math.abs(left[i]! - left[i - 1]!))
+      return most
+    }
+    expect(steps(heard((engine, second) => engine.post({ kind: 'attend', id: Math.floor(second / 0.7) % 2 ? 2 : null })))).toBeLessThan(1.4 * steps(heard(() => {})))
+  })
+})
+
 describe('what is taken away', () => {
   /** How sharply the curve breaks: near nothing for the sung clays, a multiple of it where a sound is cut off. */
   const kink = (x: Float32Array): number => {

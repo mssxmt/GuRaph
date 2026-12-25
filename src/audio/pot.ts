@@ -101,6 +101,12 @@ export class Pot {
   given = 0
   deepL = 0
   deepR = 0
+  /** 0 heard as it stands in the room … 1 through the wall of the vessel the ear is in. */
+  veil = 0
+  veilL = 0
+  veilR = 0
+  /** 1 while the ear is in this one. */
+  around = 0
   gainL = 0
   gainR = 0
   send = 0
