@@ -38,7 +38,7 @@ void main() {
   vec4 swirl = texture(uGas, vec3(vAt * .16 + vec2(.5), TIME * .02 + V3[i].y * .17));
   float waves = sin(r * 26. - TIME * 5.) * exp(-r * 1.6);
   float lag = 180. + 760. * smoothstep(0., 1.1, r + (swirl.r - .5) * .9) + 70. * waves + 90. * V2[i].w;
-  vec3 tint = strain(lag);
+  vec3 tint = sheen(lag);
   float f = .10 + .90 * pow(1. - nv, 3.);
   float edge = exp(-sq((r - .985) / .02));
   float open = smoothstep(1., .985, r);

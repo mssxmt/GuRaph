@@ -134,7 +134,8 @@ void main() {
 }
 `
 
-const SHELL = [
+/** Colour of the bare wall by the clay it is made of. */
+export const SHELL = [
   [0.79, 0.805, 0.81],
   [0.72, 0.785, 0.76],
   [0.79, 0.745, 0.71],

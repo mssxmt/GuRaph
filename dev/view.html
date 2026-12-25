@@ -18,7 +18,7 @@
       ?q=0.5..1   quality             ?measure=1  GPU timing in window.view.timing
       ?tiles=earth,0,line  the tray with this in hand   ?over=2  pointer above the third tile
       ?touch=1,0.02,0.6,0.2,0.5,hand[,AI];…   fingers: vessel, world angle, v, radius, pressure, element, whose
-      ?hover=1,rim          where a hand is about to touch
+      ?hover=1,rim          where a hand is about to touch   ?mound=1.6,2,1.2,2  scooped up: x, z, height, clay
     -->
     <script type="module">
       import { COLS, COMB_ANGLE, LAYERS, ROWS } from '/src/core/contract.ts'
@@ -98,13 +98,16 @@
       }))
       const hover = query.has('hover') ? { vessel: Number(query.get('hover').split(',')[0]), zone: query.get('hover').split(',')[1] } : null
 
+      const [mx, mz, mh, mc] = (query.get('mound') ?? '').split(',').map(Number)
+      const mound = query.has('mound') ? { x: mx, z: mz, height: mh, clay: mc } : null
+
       const look = (query.get('look') ?? '-0.15,0.86,0').split(',').map(Number)
       function draw(dt) {
         view.resize(innerWidth, innerHeight, devicePixelRatio)
         view.render({
           time: seconds(beat) + 20, dt, dusk, runtime: runtime(dt),
           camera: { target: look, yaw: num('yaw', 0.012), pitch: num('pitch', 0.034), distance: num('dist', 8.6), fov: num('fov', 0.094) },
-          contacts, hover, draft: null, mound: null, poses: new Map(), scans: [], tiles: trayAt(dt), engravings: [],
+          contacts, hover, draft: null, mound, poses: new Map(), scans: [], tiles: trayAt(dt), engravings: [],
         })
       }
 

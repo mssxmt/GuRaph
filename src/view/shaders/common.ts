@@ -22,7 +22,7 @@ export const WAVE_SPEED = 2.4
  * layer belongs to each, because layers must not move when another vessel is removed.
  */
 const VESSEL_ROWS = 9
-export const HEAD_FLOATS = 16 + 4 * 8
+export const HEAD_FLOATS = 16 + 4 * 9
 export const TOUCH_START = HEAD_FLOATS + MAX_VESSELS * 4 * VESSEL_ROWS
 export const SCENE_FLOATS = TOUCH_START + MAX_TOUCHES * 4 * 3
 /** Texels of the row that knows, for every height of a wall, where the nearest tooth of its comb is. */
@@ -63,6 +63,7 @@ layout(std140) uniform Scene {
   vec4 uRoom;   // wetness of the ground, vessel count, exposure, beat
   vec4 uSize;   // width, height, 1/width, 1/height
   vec4 uMisc;   // angle of one pixel, history head, master level, mirrored
+  vec4 uMound;  // ground being scooped up: x, z, height (0: none), clay
   vec4 V0[MAXV]; // x, z, height, twist
   vec4 V1[MAXV]; // phase, rate, glow, heat
   vec4 V2[MAXV]; // wheel radius, beats, wet, level

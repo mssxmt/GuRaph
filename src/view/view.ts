@@ -8,7 +8,7 @@ import { type Stance, combPoint, combReach, stanceOf } from '../hands/stance.ts'
 import { Fingers, MAX_TOUCHES } from './fingers.ts'
 import { WHOLE, packLayers, splitDirty, unionDirty } from './field.ts'
 import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced } from './gl.ts'
-import { coreOf, outlineOf, wallAtComb } from './layout.ts'
+import { coreOf, outlineOf, unfolded, wallAtComb } from './layout.ts'
 import { type Grid, sweepGrid } from './mesh.ts'
 import { Needles } from './needles.ts'
 import { CORE_V, LUT_N, elevationTable } from './rays.ts'
@@ -19,6 +19,7 @@ import {
 } from './shaders/common.ts'
 import { FILM_FRAG, FILM_VERT } from './shaders/film.ts'
 import { GROUND_FRAG, SCREEN_VERT } from './shaders/ground.ts'
+import { MOUND_FRAG, MOUND_SHEET, MOUND_VERT } from './shaders/mound.ts'
 import { AIR_FRAG, DEVELOP_FRAG, DOWN_FRAG, FINISH_FRAG, UP_FRAG } from './shaders/post.ts'
 import { VESSEL_FRAG, VESSEL_VERT } from './shaders/vessel.ts'
 import { createTiles, heldClay } from './tiles.ts'
@@ -62,10 +63,12 @@ interface Slot {
   due: number
   tuning: string
   needles: Needles
+  /** When it left the floor, on the clock of the view, and how much of it is there. */
+  born: number
   presence: number
   /** The outline last sent to the GPU, and what it was derived from. */
   outline: Float32Array
-  stood: readonly [spread: number, wind: number, height: number]
+  stood: readonly [spread: number, wind: number, height: number, open: number]
 }
 
 interface Arc {
@@ -128,6 +131,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     line: program('line', LINE_VERT, LINE_FRAG),
     glow: program('glow', GLOW_VERT, GLOW_FRAG),
     film: program('film', FILM_VERT, FILM_FRAG),
+    mound: program('mound', MOUND_VERT, MOUND_FRAG),
     air: program('air', SCREEN_VERT, AIR_FRAG),
     develop: program('develop', SCREEN_VERT, DEVELOP_FRAG),
     down: program('down', SCREEN_VERT, DOWN_FRAG),
@@ -196,6 +200,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     gl.bindVertexArray(null)
     return { vao, count: indices.length, size: [around, up] }
   }
+  const hill = sheetOf(MOUND_SHEET)
   const half = ([around, up]: readonly [number, number]): [number, number] => [around / 2, up / 2]
   const sheets = {
     full: { fine: sheetOf(LAMP_FINE), wide: sheetOf(LAMP_WIDE), spectrum: SPECTRUM },
@@ -307,10 +312,15 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     }
   }
 
+  let clock = 0
+
   // ---- what the workshop changed since the last frame ---------------------------------------------------------------
   const slots = new Map<number, Slot>()
   const fingers = new Fingers()
   const free = Array.from({ length: MAX_VESSELS }, (_, i) => i)
+
+  /** Vessels that came in this same frame: a piece that is opened grows out of the floor one after the other. */
+  let births = 0
 
   function slotFor(vessel: Vessel): Slot | null {
     const known = slots.get(vessel.id)
@@ -318,8 +328,8 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     const layer = free.shift()
     if (layer === undefined) return null
     const slot: Slot = {
-      layer, field: WHOLE, shape: true, lamp: 'full', due: 0, tuning: '', needles: new Needles(teethOf(vessel, workshop.world)), presence: 1,
-      outline: new Float32Array(PROFILE_N), stood: [0, 0, 0],
+      layer, field: WHOLE, shape: true, lamp: 'full', due: 0, tuning: '', needles: new Needles(teethOf(vessel, workshop.world)),
+      born: clock + 0.09 * births++, presence: 0, outline: new Float32Array(PROFILE_N), stood: [0, 0, 0, 0],
     }
     slots.set(vessel.id, slot)
     return slot
@@ -353,9 +363,9 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
   const teethRow = new Float32Array(TEETH_W * 4)
   const rayRow = new Float32Array(LUT_N * 4)
 
-  function uploadShape(slot: Slot, at: Stance): void {
-    const profile = outlineOf(at, slot.outline)
-    slot.stood = [at.spread, at.wind, at.height]
+  function uploadShape(slot: Slot, at: Stance, open: number): void {
+    const profile = outlineOf(at, open, slot.outline)
+    slot.stood = [at.spread, at.wind, at.height, open]
     for (let i = 0; i < PROFILE_N; i++) {
       // The stored profile is piecewise linear; its raw slope would light the pot in 63 flat bands.
       const at = (k: number): number => profile[clamp(k, 0, PROFILE_N - 1)]!
@@ -453,7 +463,6 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     gl.bufferData(gl.UNIFORM_BUFFER, SCENE_FLOATS * 4, gl.DYNAMIC_DRAW)
   }
 
-  let clock = 0
   let written = -1
   const arcs: Arc[] = []
   const meters = new Float32Array(MAX_VESSELS * 4)
@@ -477,6 +486,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
 
   function gather(frame: FrameState): Actor[] {
     const actors: Actor[] = []
+    births = 0
     fingers.step(frame.contacts, frame.runtime, heldClay(frame.tiles), frame.dt)
     const { world } = workshop
     for (const vessel of world.vessels) {
@@ -490,8 +500,11 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
         slot.needles = new Needles(teethOf(vessel, world))
         uploadTeeth(slot)
       }
-      if (slot.shape || slot.stood[0] !== at.spread || slot.stood[1] !== at.wind || slot.stood[2] !== at.height) {
-        uploadShape(slot, at)
+      const age = clock - slot.born
+      const open = unfolded(age)
+      slot.presence = smoothstep(0, 0.45, age)
+      if (slot.shape || slot.stood[0] !== at.spread || slot.stood[1] !== at.wind || slot.stood[2] !== at.height || slot.stood[3] !== open) {
+        uploadShape(slot, at, open)
         // A swaying or swelling vessel keeps its map of light: the marks move with the wall, only the stored shape bends them anew.
         if (slot.shape) touch(slot)
         slot.shape = false
@@ -535,6 +548,8 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
       o.set([workshop.world.space, actors.length, 1.32 + 0.35 * dusk, frame.runtime.beat], 36)
       o.set([width, height, 1 / width, 1 / height], 40)
       o.set([(2 * tan) / height, (clock * HISTORY_RATE - 1) % HISTORY, frame.runtime.level, flip < 0 ? 1 : 0], 44)
+      const { mound } = frame
+      o.set(mound ? [mound.x, mound.z, mound.height, mound.clay] : [0, 0, 0, 0], 48)
     }
     head(scene, vp, 1)
     const flip = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
@@ -548,7 +563,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
       put(1, frac(at.phase), run?.rate ?? 0, glow, heat)
       put(2, wheelRadius(vessel.beats), vessel.beats, vessel.wet, run?.level ?? 0)
       put(3, vessel.body, slot.layer, at.y, at.y + CORE_V * at.height)
-      put(4, at.bendX, at.bendZ, 0, at.girth)
+      put(4, at.bendX, at.bendZ, 0, slot.stood[3] === 1 ? at.girth : Math.max(...slot.outline))
       put(5, vessel.x, vessel.z, slot.presence, combReach(vessel))
       put(6, run?.low ?? 0, run?.mid ?? 0, run?.high ?? 0, run?.cooling ?? 0)
       put(7, eager[0]!, eager[1]!, eager[2]!, eager[3]!)
@@ -585,7 +600,9 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
       needles.step(vessel, at.twist, at.phase, dt)
       const [px, , pz] = combPoint(vessel, 0)
       const sink = 0.03
-      const top = HOVER + vessel.height + 0.12
+      const here = slot.presence
+      if (here < 0.01) continue
+      const top = (HOVER + vessel.height + 0.12) * here
       posts.push(px, -sink, pz, 0.0125 + 0.0045 * reached, reached, 0, 0, top + sink, 0)
       posts.push(px, -sink, pz, 0.05, 0, 0, 0, 0.022, 0)
       const core = coreOf(at)
@@ -593,7 +610,8 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
       for (let i = 0; i < teeth.n; i++) {
         const v = teeth.v[i]!
         const y = HOVER + v * vessel.height
-        const e = needles.energy[i]! * live
+        if (y > top) break
+        const e = needles.energy[i]! * live * here
         const [r, g, b] = [needles.color[i * 3]!, needles.color[i * 3 + 1]!, needles.color[i * 3 + 2]!]
         const shine = e * e * (3 + 9 * night)
         const rest = night * (0.07 * glow + 0.55 * reached)
@@ -684,6 +702,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     p.i('uPlain', plain ? 1 : 0)
     const order = actors.map((a, i) => ({ i, d: Math.hypot(a.at.x - eye[0], a.at.z - eye[2]) })).sort((a, b) => a.d - b.d)
     for (const { i, d } of order) {
+      if (actors[i]!.slot.presence < 0.002) continue
       const mesh = !plain && d < 5 ? fine : coarse
       p.i('uIndex', i)
       gl.bindVertexArray(mesh.vao)
@@ -748,6 +767,14 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SIDES + 1) * 2, posts.count)
     programs.ground.use()
     fullscreen()
+    if (frame.mound) {
+      gl.enable(gl.BLEND)
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+      programs.mound.use()
+      gl.bindVertexArray(hill.vao)
+      gl.drawElements(gl.TRIANGLES, hill.count, gl.UNSIGNED_INT, 0)
+      gl.disable(gl.BLEND)
+    }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.main.framebuffer)
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.resolved.framebuffer)
     gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST)

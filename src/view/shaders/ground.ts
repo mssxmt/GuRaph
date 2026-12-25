@@ -1,4 +1,5 @@
 import { COMMON, HISTORY, HISTORY_RATE, LAMPS, WALLS, WAVE_SPEED, float } from './common.ts'
+import { SKIRT, TIP } from '../layout.ts'
 import { SKY } from './sky.ts'
 
 export const SCREEN_VERT = /* glsl */ `
@@ -23,11 +24,55 @@ float wellAt(int i, float r) {
   float bowl = 1. / (1. + sq(r / s));
   return V5[i].z * (.17 * bowl * sqrt(bowl) * (1. + .8 * h.x) + (.030 * h.y + .012 * h.z) * exp(-r * .22) * smoothstep(0., .8, r));
 }
+// A membrane pulled up by a fingertip: a round top, then a skirt that runs out into the floor.
+const float TIP = ${float(TIP)}, SKIRT = ${float(SKIRT)};
+float moundAt(float r) { return uMound.z * exp(-max(r - TIP * .8, 0.) / SKIRT); }
 float floorAt(vec2 p) {
   float y = 0.;
   for (int i = 0; i < COUNT; i++) y -= wellAt(i, length(p - V5[i].xy));
+  // only the skirt: the steep part is a mesh of its own (mound.ts)
+  if (uMound.z > 0.) y += .10 * (1. - exp(-moundAt(length(p - uMound.xy)) / .10));
   return y;
 }
+`
+
+/** The lines ruled into the floor. */
+export const LEVELS = /* glsl */ `
+// Distance to the wheels, melted together: its level lines run around every vessel and join between them.
+void contour(vec2 p, out float d, out vec2 g) {
+  const float K = 1.7;
+  float s = exp(-K * (length(p) + 2.5)) + 1e-30;
+  g = p / max(length(p), 1e-3) * s;
+  for (int i = 0; i < COUNT; i++) {
+    vec2 e = p - V5[i].xy;
+    float l = max(length(e), 1e-3);
+    float w = exp(-K * (l - V2[i].x)) * V5[i].z;
+    s += w;
+    g += w * e / l;
+  }
+  // Ground that is being scooped up gathers the lines around itself like the wheel it is going to have.
+  if (uMound.z > 0.) {
+    vec2 e = p - uMound.xy;
+    float l = max(length(e), 1e-3);
+    float w = exp(-K * (l - 1.25 * smoothstep(0., .7, uMound.z) + .9 * smoothstep(.5, 0., uMound.z)));
+    s += w;
+    g += w * e / l;
+  }
+  d = -log(s) / K;
+  g /= s;
+}
+
+// One family of cuts. x: how much of the pixel is cut, y: slope of its side.
+vec2 cuts(float d, float spacing, float width, float fw) {
+  float off = d - floor(d / spacing + .5) * spacing;
+  float w = sqrt(width * width + fw * fw * .3);
+  float c = exp(-off * off / (w * w)) * width / w;
+  float fade = 1. - smoothstep(.28, .75, fw / spacing);
+  return vec2(c, -off / w * c * 1.6) * fade;
+}
+
+// A slope narrower than the pixels must not steer a reflection, or the mirror image breaks up into scan lines.
+float steady(float fw, float width) { return 1. - smoothstep(.8, 2.4, fw / width); }
 `
 
 export const GROUND_FRAG = /* glsl */ `
@@ -36,6 +81,7 @@ ${WALLS}
 ${LAMPS}
 ${SKY}
 ${WELLS}
+${LEVELS}
 uniform sampler2D uMirrorImage;
 in vec2 vUv;
 out vec4 oColor;
@@ -54,12 +100,14 @@ float vesselSdf(int i, vec3 p) {
 float keyShadow(vec3 p) {
   float near = 1e3;
   for (int i = 0; i < COUNT; i++) near = min(near, length(p.xz - V0[i].xy) - V4[i].w);
+  if (uMound.z > .1) near = min(near, length(p.xz - uMound.xy));
   if (near > 4.) return 1.;
   float res = 1., t = .03;
   for (int k = 0; k < 20; k++) {
     vec3 q = p + KEY * t;
     float d = 1e3;
     for (int j = 0; j < COUNT; j++) d = min(d, vesselSdf(j, q) + (1. - V5[j].z) * 3.);
+    if (uMound.z > .1) d = min(d, q.y > uMound.z ? 9. : (length(q.xz - uMound.xy) - TIP - SKIRT * log(uMound.z / max(q.y, .02))) * .6 + .04);
     res = min(res, .5 + .5 * d / (t * .21 + .012));
     if (res < .01 || q.y > 3.6) break;
     t += clamp(d * .85, .045, .42);
@@ -82,31 +130,6 @@ float occlusion(vec3 p, vec3 n) {
   return open;
 }
 
-// Distance to the wheels, melted together: its level lines run around every vessel and join between them.
-void contour(vec2 p, out float d, out vec2 g) {
-  const float K = 1.7;
-  float s = exp(-K * (length(p) + 2.5)) + 1e-30;
-  g = p / max(length(p), 1e-3) * s;
-  for (int i = 0; i < COUNT; i++) {
-    vec2 e = p - V5[i].xy;
-    float l = max(length(e), 1e-3);
-    float w = exp(-K * (l - V2[i].x)) * V5[i].z;
-    s += w;
-    g += w * e / l;
-  }
-  d = -log(s) / K;
-  g /= s;
-}
-
-// One family of cuts. x: how much of the pixel is cut, y: slope of its side.
-vec2 cuts(float d, float spacing, float width, float fw) {
-  float off = d - floor(d / spacing + .5) * spacing;
-  float w = sqrt(width * width + fw * fw * .3);
-  float c = exp(-off * off / (w * w)) * width / w;
-  float fade = 1. - smoothstep(.28, .75, fw / spacing);
-  return vec2(c, -off / w * c * 1.6) * fade;
-}
-
 // Light of walls that glow by themselves.
 vec3 hearth(vec3 p, vec3 n) {
   vec3 sum = vec3(0);
@@ -120,9 +143,6 @@ vec3 hearth(vec3 p, vec3 n) {
   }
   return sum;
 }
-
-// A slope narrower than the pixels must not steer a reflection, or the mirror image breaks up into scan lines.
-float steady(float fw, float width) { return 1. - smoothstep(.8, 2.4, fw / width); }
 
 vec3 ground(vec3 ro, vec3 rd) {
   float t = -ro.y / rd.y;
