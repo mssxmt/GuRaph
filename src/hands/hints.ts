@@ -4,8 +4,8 @@ import type { Held } from './tray.ts'
 
 /** Everything a hand can do, by the name under which its use is counted. */
 export type Deed =
-  | 'knead' | 'fold' | 'knock' | 'shape' | 'twist' | 'stretch' | 'move' | 'throw' | 'merge' | 'lean' | 'transpose' | 'tune' | 'beats' | 'look'
-  | 'scan' | 'lay' | 'chord' | 'rope' | 'chatter' | 'tear' | 'raise' | 'smooth' | 'pour' | 'space' | 'kindle' | 'heat' | 'trail' | 'dusk'
+  | 'knead' | 'fold' | 'knock' | 'shape' | 'twist' | 'stretch' | 'move' | 'throw' | 'merge' | 'copy' | 'lean' | 'transpose' | 'tune' | 'beats' | 'late' | 'look'
+  | 'scan' | 'lay' | 'chord' | 'rope' | 'chatter' | 'tear' | 'raise' | 'smooth' | 'pour' | 'space' | 'kindle' | 'heat' | 'trail' | 'burn' | 'dusk'
   | 'spin' | 'blow' | 'tempo' | 'scrape' | 'cut' | 'sink' | 'amount'
 
 export interface Hint {
@@ -26,10 +26,12 @@ const WORDS: Readonly<Record<Deed, string>> = {
   move: '動かす',
   throw: '放り投げる　割れて継がれる',
   merge: '重ねる　ひとつになる',
-  lean: '芯をずらす　拍がよれる',
+  copy: '⌥ で引く　もう一つ写す',
+  lean: '⇧ で引く　芯がずれて拍がよれる',
   transpose: 'ずらす　音の高さが変わる',
   tune: '叩く　音階が替わる',
   beats: '広げる　拍が増える',
+  late: '輪に沿って引く　頭がずれる',
   look: '回り込む',
   scan: '長く押す　波で確かめる',
   lay: '盛る　ここが鳴る',
@@ -44,6 +46,7 @@ const WORDS: Readonly<Record<Deed, string>> = {
   kindle: '火を入れる',
   heat: '上へ引く　灼ける',
   trail: '隣の器へなぞる　火の道',
+  burn: '外へ引く　長く燃える',
   dusk: '上下に　部屋の明るさ',
   spin: '払う　速く回る',
   blow: '隣の器へ引く　動きを送る',
@@ -79,14 +82,17 @@ const ON_FLOOR: Readonly<Record<Element, readonly Deed[]>> = {
   hand: ['look', 'scan'], earth: ['raise'], water: ['space'], fire: ['dusk'], wind: ['tempo'], void: ['scan'],
 }
 
+/** Keys that turn one deed into another. */
+export type Keys = Readonly<{ shift: boolean; alt: boolean }>
+
 /** What this hand can do right here, most important first. */
-export function deedsAt(held: Held, hit: Hit): readonly Deed[] {
+export function deedsAt(held: Held, hit: Hit, keys?: Keys): readonly Deed[] {
   const { element } = held
   switch (hit.kind) {
     case 'comb':
       return ['transpose', 'tune']
     case 'wheel':
-      return element === 'wind' ? ['spin'] : ['beats']
+      return element === 'wind' ? ['spin'] : element === 'fire' ? ['burn'] : ['beats', 'late']
     case 'link':
       return element === 'void' ? ['cut'] : ['amount']
     case 'ground':
@@ -100,7 +106,10 @@ export function deedsAt(held: Held, hit: Hit): readonly Deed[] {
   const onWheel = hit.zone === 'foot' && hit.point[1] <= 0
   if (hit.zone === 'foot') {
     if (element === 'void') return ['sink']
-    if (element === 'hand' || (onWheel && element !== 'fire' && element !== 'wind')) return ['move', 'throw', 'lean']
+    if (element === 'hand' || (onWheel && element !== 'fire' && element !== 'wind')) {
+      if (element === 'hand' && keys?.shift) return ['lean']
+      return keys?.alt ? ['copy'] : ['move', 'throw', 'copy', 'lean']
+    }
     if (element === 'fire') return ['trail', 'kindle']
   }
   if (element === 'hand' && hit.zone === 'rim') return ['twist', 'stretch']
@@ -109,8 +118,10 @@ export function deedsAt(held: Held, hit: Hit): readonly Deed[] {
 }
 
 /** The first thing on offer here that has not become second nature yet. */
-export function hintAt(held: Held, hit: Hit, burning: boolean, uses: Readonly<Partial<Record<Deed, number>>>, always = false): Hint | null {
-  const deeds = deedsAt(held, hit)
+export function hintAt(
+  held: Held, hit: Hit, burning: boolean, uses: Readonly<Partial<Record<Deed, number>>>, always = false, keys?: Keys,
+): Hint | null {
+  const deeds = deedsAt(held, hit, keys)
   const deed = deeds.find((d) => (uses[d] ?? 0) < LEARNT) ?? (always ? deeds[0] : undefined)
   if (!deed) return null
   return { deed, words: deed === 'kindle' && burning ? PUT_OUT : WORDS[deed] }

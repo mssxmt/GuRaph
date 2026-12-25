@@ -218,6 +218,16 @@ export const TOOLS: readonly ToolSpec[] = [
     },
   },
   {
+    name: 'copy', title: '写す', changes: true,
+    about: '器をもう一つ写し取る。壁の跡も形も同じで、結び目は写さない。少し変えた繰り返しは、写してから片方をこねて作る。',
+    params: {
+      vessel,
+      name: { type: 'text', max: 12, optional: true, about: '新しい器の銘' },
+      lit: { type: 'flag', optional: true, about: '火を入れるか。省くと元の器と同じ' },
+      x: place('置く場所（左右）'), z: place('置く場所（前後）'),
+    },
+  },
+  {
     name: 'merge', title: '重ねる', changes: true, about: '一つの器をもう一つへ重ねて、一つにする。重ねた方の器は無くなる。',
     params: { into: { ...vessel, about: '残る器' } as Param, other: { ...vessel, about: '重ねて無くなる器' } as Param },
   },

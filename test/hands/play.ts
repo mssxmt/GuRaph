@@ -6,7 +6,7 @@
  *
  * Without names everything is played. Exits 1 when something did not do what it should, or the page complained.
  */
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { type Page, chromium } from 'playwright-core'
 import type { World } from '../../src/core/contract.ts'
 import type { App } from '../../src/app/app.ts'
@@ -48,7 +48,7 @@ class Player {
   picture = async (name: string): Promise<void> => void (await this.page.screenshot({ path: `${out}/${name}.png` }))
   world = <T>(look: (world: World) => T): Promise<T> =>
     this.page.evaluate(`(${look.toString()})(window.guraph.workshop.world)`) as Promise<T>
-  app = <T>(look: (app: App) => T): Promise<T> => this.page.evaluate(`(${look.toString()})(window.guraph)`) as Promise<T>
+  app = <T>(look: (app: App) => T | Promise<T>): Promise<T> => this.page.evaluate(`(${look.toString()})(window.guraph)`) as Promise<T>
   see = (p: Vec3): Promise<Point> => this.page.evaluate((q) => window.guraph.hands.lens.spot(q), p)
   wall = (id: number, v: number, aside = 0): Promise<Point> =>
     this.page.evaluate(([i, h, dx]) => {
@@ -263,12 +263,74 @@ scene('手 投げる', 'one', async (p, check) => {
   await p.by(4, -330, 0.13)
   await p.up()
   await p.wait(0.12)
+  const lip = await p.mouth(1)
   await p.picture('16-airborne')
+  check('宙にいる間も、縁まで画面に収まる', lip.y > 0, lip.y)
   await p.wait(1.4)
   await p.picture('17-mended')
   check('投げると割れて継がれる', (await p.app((a) => a.hands.uses.throw ?? 0)) === 1)
   check('割れ目に金が入る', (await p.world((w) => w.vessels[0]!.field.slice(6 * 131072, 7 * 131072).reduce((a, b) => a + b, 0))) > 10)
   check('元の場所に戻る', Math.abs(await p.world((w) => w.vessels[0]!.x)) < 0.15, await p.world((w) => w.vessels[0]!.x))
+})
+
+scene('手 写す', 'one', async (p, check) => {
+  await p.app((a) => {
+    for (let i = 0; i < 5; i++) a.workshop.lay(1, i % 2 ? 1 : 5, { u: i / 5, v: 0.3 + i * 0.1 }, { u: i / 5 + 0.12, v: 0.3 + i * 0.1 }, { amount: 0.9 })
+  })
+  await p.key('1')
+  await p.tap(await p.mouth(1))
+  await p.page.keyboard.down('Alt')
+  await p.go(await p.wall(1, 0.03))
+  await p.wait(0.6)
+  const words = await p.app((a) => a.hands.whisper.words)
+  check('⌥ で写せることが、触る前に分かる', words.includes('写す'), words)
+  await p.down(await p.wall(1, 0.03))
+  await p.by(150, 0, 0.3)
+  await p.picture('17a-copying')
+  await p.by(230, 0, 0.4)
+  await p.up()
+  await p.page.keyboard.up('Alt')
+  await p.wait(0.5)
+  await p.picture('17b-copied')
+  check('同じ器が二つになる', (await p.world((w) => w.vessels.length)) === 2)
+  check('写しもすぐ鳴る', await p.app((a) => a.frame.runtime.vessels.get(2)!.burning))
+  await p.key('z')
+  check('一手で戻る', (await p.world((w) => w.vessels.length)) === 1)
+})
+
+scene('ろくろの輪', 'one', async (p, check) => {
+  await p.app((a) => {
+    for (let i = 0; i < 4; i++) a.workshop.lay(1, 3, { u: i / 4, v: 0.3 }, { u: i / 4, v: 0.3 }, { amount: 0.9 })
+  })
+  const rim = (turns: number, away = 0): Promise<Point> =>
+    p.see([Math.sin(turns * 6.2832) * (0.62 + 0.2 * 2 + away), 0, Math.cos(turns * 6.2832) * (0.62 + 0.2 * 2 + away)])
+  await p.tap(await p.mouth(1))
+  await p.key('1')
+  await p.down(await rim(0.02))
+  for (let i = 1; i <= 8; i++) await p.slide(await rim(0.02 + i * 0.016), 0.08)
+  await p.wait(0.3)
+  await p.picture('17c-late')
+  const told = await p.app((a) => a.hands.whisper.words)
+  await p.up()
+  check('輪に沿って引くと、頭が十六分ずつずれる', (await p.world((w) => w.vessels[0]!.offset)) === 0.875, await p.world((w) => w.vessels[0]!.offset))
+  check('ずれた分が読める', told.includes('遅れる'), told)
+  check('拍数は変わらない', (await p.world((w) => w.vessels[0]!.beats)) === 4)
+  await p.key('4')
+  await p.go(await rim(0.12))
+  await p.wait(0.6)
+  await p.picture('17d-over-the-ring-with-fire')
+  await p.down(await rim(0.12))
+  await p.slide(await rim(0.12, -0.5), 0.5)
+  await p.wait(0.2)
+  await p.picture('17e-stoking')
+  const turns = await p.world((w) => w.vessels[0]!.burn)
+  check('火で輪を内へ引くと、燃える周の数が決まる', turns > 0 && turns < 64, turns)
+  await p.slide(await rim(0.12, 1.4), 0.5)
+  await p.up()
+  check('外へ引ききると、消すまで燃える', (await p.world((w) => w.vessels[0]!.burn)) === 0)
+  await p.key('z')
+  await p.key('z')
+  check('二手で元に戻る', await p.world((w) => w.vessels[0]!.offset === 0 && w.vessels[0]!.burn === 0))
 })
 
 scene('手 重ねる', 'two', async (p, check) => {
@@ -495,6 +557,21 @@ scene('走査', 'two', async (p, check) => {
   await p.wait(0.6)
   await p.page.keyboard.up('p')
   check('P でも放てる', (await p.app((a) => a.hands.uses.scan ?? 0)) === 2)
+  await p.app((a) => {
+    for (let i = 0; i < 12; i++) a.workshop.lay(1, i % 3 ? 5 : 3, { u: i / 12, v: 0.25 + (i % 5) * 0.1 }, { u: i / 12 + 0.03, v: 0.25 + (i % 5) * 0.1 }, { amount: 0.9 })
+  })
+  await p.wait(3)
+  await p.go(await p.wall(1, 0.6))
+  await p.wait(0.2)
+  await p.key('p')
+  await p.wait(0.5)
+  await p.picture('31a-peeling')
+  await p.wait(1)
+  await p.picture('31b-rolled-out')
+  check('器の上で P を叩くと、波はその器の足元から出る', await p.app((a) => {
+    const v = a.workshop.vessel(1)!
+    return a.frame.scans.some((s) => Math.hypot(s.x - v.x, s.z - v.z) < 1e-6)
+  }))
 })
 
 scene('鍵盤', 'two', async (p, check) => {
@@ -516,12 +593,16 @@ scene('鍵盤', 'two', async (p, check) => {
 })
 
 scene('目次と保存', 'first', async (p, check) => {
-  await p.page.getByRole('button', { name: 'GuRaph', exact: true }).click()
+  const title = p.page.getByRole('button', { name: 'GuRaph', exact: true })
+  await title.click()
   await p.wait(0.8)
   await p.picture('33-contents')
   await p.page.getByRole('button', { name: '白紙' }).click()
   await p.wait(0.5)
   check('白紙になる', (await p.world((w) => w.vessels.length)) === 0)
+  check('選ぶと目次は閉じる', (await title.getAttribute('aria-expanded')) === 'false')
+  await title.click()
+  await p.wait(0.5)
   check('前の作品が残る', (await p.page.getByRole('button', { name: 'ひとつ前の作品' }).count()) === 1)
   await p.page.getByRole('button', { name: 'ひとつ前の作品' }).click()
   await p.wait(0.6)
@@ -532,6 +613,76 @@ scene('目次と保存', 'first', async (p, check) => {
   await p.page.reload({ waitUntil: 'load' })
   await p.page.waitForFunction('window.guraph')
   check('開き直すと続きから', (await p.world((w) => w.vessels[0]?.name)) === '試し', await p.world((w) => w.vessels.map((v) => v.name)))
+})
+
+scene('ファイル', 'two', async (p, check) => {
+  const { page } = p
+  const title = page.getByRole('button', { name: 'GuRaph', exact: true })
+  const names = (): Promise<string[]> => p.world((w) => w.vessels.map((v) => v.name))
+  const drop = (name: string, text: string): Promise<void> =>
+    page.evaluate(([n, t]) => {
+      const carried = new DataTransfer()
+      carried.items.add(new File([t!], n!))
+      document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: 700, clientY: 500, dataTransfer: carried }))
+    }, [name, text])
+
+  await title.click()
+  await p.wait(0.5)
+  const [saved] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '作品のファイル' }).click()])
+  const path = `${out}/${saved.suggestedFilename()}`
+  await saved.saveAs(path)
+  const text = readFileSync(path, 'utf8')
+  check('作品をファイルにできる', path.endsWith('.guraph') && text.length > 100, path)
+  await page.keyboard.press('Escape')
+
+  await p.app((a) => a.open({ ...a.workshop.world, vessels: [], links: [] }))
+  await title.click()
+  await p.wait(0.5)
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: '読み込む' }).click()])
+  await chooser.setFiles(path)
+  await p.wait(1)
+  check('選んで読み込める', (await names()).join() === '一,二', await names())
+
+  await p.app((a) => a.open({ ...a.workshop.world, vessels: [], links: [] }))
+  await drop('作品.guraph', text)
+  await p.wait(1)
+  check('落としても読み込める', (await names()).join() === '一,二', await names())
+
+  await drop('壊れた.guraph', '{"format":"guraph"')
+  await p.wait(0.4)
+  const remark = await page.evaluate(() => document.body.innerText)
+  check('壊れたファイルでは、いまの作品が残る', (await names()).join() === '一,二', await names())
+  check('壊れていることを言葉で伝える', /ファイル|読み|作品では/.test(remark), remark.slice(-120))
+  complaints.splice(0, complaints.length, ...complaints.filter((c) => !c.startsWith('ファイル: ')))
+})
+
+scene('音なし', 'first', async (p, check) => {
+  const loudest = (): Promise<number> =>
+    p.app(async (a) => {
+      const node = a.sound.output!
+      const ear = node.context.createAnalyser()
+      node.connect(ear)
+      let top = 0
+      const heard = new Float32Array(ear.fftSize)
+      for (let i = 0; i < 40; i++) {
+        await new Promise((next) => setTimeout(next, 25))
+        ear.getFloatTimeDomainData(heard)
+        for (const x of heard) top = Math.max(top, Math.abs(x))
+      }
+      return top
+    })
+  await p.wait(1)
+  await p.tap(await p.mouth(1))
+  await p.wait(1)
+  const loud = await loudest()
+  check('ふだんは口に触れると鳴る', loud > 0.01, loud)
+  await p.page.goto(`${url}?mute`, { waitUntil: 'load' })
+  await p.page.waitForFunction('window.guraph')
+  await p.wait(1)
+  await p.tap(await p.mouth(1))
+  await p.wait(1)
+  check('?mute を付けると、触れても何も鳴らない', (await loudest()) === 0, await loudest())
+  check('それでもろくろは回る', (await p.app((a) => a.frame.runtime.beat)) > 0)
 })
 
 const only = args.filter((a) => !a.startsWith('--'))

@@ -260,6 +260,8 @@ export interface Workshop {
   move(id: number, x: number, z: number): void
   /** Press one vessel into another; the second one disappears. */
   merge(into: number, other: number): void
+  /** A second vessel just like this one. The edges stay with the first. */
+  copy(id: number, x: number, z: number): Vessel | null
   /** Tear a lump of the wall off and set it down as a vessel of its own. */
   tear(id: number, at: At, radius: number, x: number, z: number): Vessel | null
   rename(id: number, name: string): void

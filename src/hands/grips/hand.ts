@@ -7,10 +7,10 @@ import {
   standing, touching,
 } from '../grip.ts'
 import { wordsFor } from '../hints.ts'
-import { gain, signed, tidy } from '../measure.ts'
+import { gain, lateness, signed, tidy } from '../measure.ts'
 import { noteName } from '../../trace/units.ts'
 import { createMotion, createShaker, isTap } from '../motion.ts'
-import type { Hit, WallPoint } from '../pick.ts'
+import { type Hit, type WallPoint, rimAxes } from '../pick.ts'
 import { axisOf, radiusOf, swellAt } from '../stance.ts'
 
 const GRAB_PX = 54
@@ -200,11 +200,14 @@ export function wringing(bench: Bench, hit: VesselHit, finger: Finger): Grip {
 const FLING = 1000
 const CALM = 420
 
+/** Where the vessel in the hand came from, when it did not stand on the floor before. */
+type Origin = { deed: 'tear' } | { deed: 'copy'; of: number } | null
+
 /** Carrying a vessel over the floor, onto another one, or up into the air and letting it fall. */
-export function carrying(bench: Bench, id: number, finger: Finger, commit = openStep(bench.workshop), torn = false): Grip {
+export function carrying(bench: Bench, id: number, finger: Finger, commit = openStep(bench.workshop), origin: Origin = null): Grip {
   const { workshop, sound, bodies } = bench
   const motion = createMotion(finger.x, finger.y, finger.t)
-  const shown: Partial<Shown> = { over: { vessel: id, zone: 'foot' }, words: wordsFor(torn ? 'tear' : 'move') }
+  const shown: Partial<Shown> = { over: { vessel: id, zone: 'foot' }, words: wordsFor(origin?.deed ?? 'move') }
   const first = workshop.vessel(id)!
   const floor = bench.lens.floor(finger.x, finger.y)
   const offset = floor ? [first.x - floor[0], first.z - floor[1]] as const : [0, 0] as const
@@ -213,6 +216,8 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
   let airborne = false
 
   const depthOf = (x: number, z: number): number => bench.lens.spot([x, HOVER, z]).depth
+  /** Put back where it was taken from, a copy has never been. */
+  const home = (under: number | null): boolean => origin?.deed === 'copy' && under === origin.of
 
   function land(speed: number): void {
     const vessel = workshop.vessel(id)
@@ -246,7 +251,7 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
       if (!vessel) return
       const { lens } = bench
       motion.add(f.x, f.y, f.t)
-      if (motion.reach <= SLOP && !torn) return
+      if (motion.reach <= SLOP && !origin) return
       const [vx, vy] = motion.velocity(f.t, 0.07)
       if (!airborne && -vy > FLING && -vy > 1.4 * Math.abs(vx)) {
         // Going up the picture also means going away over the floor. Take back what the flick has already moved.
@@ -259,7 +264,7 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
         const aside = (f.x - calm.px) / lens.scale(depth)
         workshop.move(id, calm.x + lens.right[0] * aside, calm.z + lens.right[2] * aside)
         const lift = clamp(lens.rise(calm.py - f.y, depth), 0, 3.6)
-        bodies.carry(id, lift, 40)
+        bodies.raise(id, lift)
         bodies.pull(id, 0, 0)
         shown.words = wordsFor('throw')
         shown.figures = `${lift.toFixed(2)} m`
@@ -275,20 +280,24 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
       if (Math.abs(dx) + Math.abs(dz) > 1e-5) workshop.move(id, spot.x, spot.z)
       onto = spot.onto
       const under = onto === null ? undefined : workshop.vessel(onto)
-      bodies.carry(id, under ? under.height + 0.16 : torn ? 0.3 : 0.07)
+      // On top of the other one it would stick out of the picture, and the eye cannot follow: the ground under the finger
+      // would slip away. Half sunk into it, the two already look like the one they are about to become.
+      bodies.carry(id, under ? under.height * 0.5 : origin ? 0.3 : 0.07)
       // Jelly: the rim trails behind.
       if (dt > 0) bodies.pull(id, (-dx / dt) * 0.045, (-dz / dt) * 0.045)
       if (Math.hypot(vx, vy) < CALM) calm = { x: spot.x, z: spot.z, px: f.x, py: f.y }
-      shown.words = under ? wordsFor('merge') : wordsFor(torn ? 'tear' : 'move')
+      shown.words = under && !home(onto) ? wordsFor('merge') : wordsFor(origin?.deed ?? 'move')
       shown.figures = under ? `${vessel.name} + ${under.name}` : `x ${signed(spot.x, 2)}  z ${signed(spot.z, 2)}`
     },
     end(f) {
       const vessel = workshop.vessel(id)
       if (!vessel) return commit()
-      if (isTap(motion, f.t) && !torn) {
+      if (isTap(motion, f.t) && !origin) {
         bodies.loosen(id)
         sound.knock(id, 0.04, 0.5 + 0.5 * f.pressure)
         bench.did('knock')
+      } else if (home(onto)) {
+        workshop.sink(id)
       } else if (airborne) {
         const up = -motion.velocity(f.t, 0.07)[1] / bench.lens.scale(depthOf(vessel.x, vessel.z))
         return bodies.toss(id, clamp(up, 0, 8), land)
@@ -300,7 +309,7 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
         bench.did('merge')
       } else {
         bodies.loosen(id)
-        bench.did(torn ? 'tear' : 'move')
+        bench.did(origin?.deed ?? 'move')
       }
       commit()
     },
@@ -309,6 +318,37 @@ export function carrying(bench: Bench, id: number, finger: Finger, commit = open
       if (airborne) sound.hold(id, false)
       commit()
     },
+  }
+}
+
+/** Pulls a second one out of a vessel. Nothing is made before the hand moves, or a mere touch would leave a twin behind. */
+export function copying(bench: Bench, id: number, finger: Finger): Grip {
+  const motion = createMotion(finger.x, finger.y, finger.t)
+  let carried: Grip | null = null
+  return {
+    get shown() {
+      return carried?.shown ?? { over: { vessel: id, zone: 'foot' }, words: wordsFor('copy') }
+    },
+    get vessel() {
+      return carried?.vessel ?? id
+    },
+    step(f, dt) {
+      motion.add(f.x, f.y, f.t)
+      if (!carried && motion.reach > SLOP) {
+        const { workshop } = bench
+        const { x, z } = workshop.vessel(id)!
+        const commit = openStep(workshop)
+        const twin = workshop.copy(id, x, z)
+        if (twin && isBurning(bench, id)) setAlight(bench, twin.id, true)
+        carried = twin ? carrying(bench, twin.id, finger, commit, { deed: 'copy', of: id }) : carrying(bench, id, finger, commit)
+      }
+      carried?.step(f, dt)
+    },
+    end(f) {
+      if (carried) carried.end(f)
+      else bench.sound.knock(id, 0.04, 0.5 + 0.5 * f.pressure)
+    },
+    cancel: () => carried?.cancel(),
   }
 }
 
@@ -386,36 +426,73 @@ export const BEATS: readonly number[] = [0.25, 0.5, ...Array.from({ length: 32 }
 export const beatsFor = (radius: number): number =>
   BEATS.reduce((best, b) => (Math.abs(wheelRadius(b) - radius) < Math.abs(wheelRadius(best) - radius) ? b : best))
 
-/** The edge of the wheel follows the finger; a wider wheel takes more beats to go round. */
-export function widening(bench: Bench, hit: Extract<Hit, { kind: 'wheel' }>, finger: Finger): Grip {
+/** Loops of a beat and more slip by quarters of a beat, stutters by sixteenths of themselves. */
+const slip = (offset: number, beats: number): number => {
+  const grid = beats < 1 ? 16 : 4 * beats
+  return Math.round(offset * grid) / grid
+}
+
+/**
+ * The rim of the wheel. Away from the vessel it widens, and a wider wheel takes more beats to go round. Along the turn
+ * it slips against the beat, and everything on the wall comes in earlier or later. The first pixels decide which.
+ */
+export function wheeling(bench: Bench, hit: Extract<Hit, { kind: 'wheel' }>, finger: Finger): Grip {
   const { workshop, sound } = bench
   const { id } = hit
   const commit = openStep(workshop)
+  const motion = createMotion(finger.x, finger.y, finger.t)
   const shown: Partial<Shown> = { over: { vessel: id, zone: 'wheel' }, words: wordsFor('beats') }
   const vessel = workshop.vessel(id)!
-  const distance = (f: Finger): number | null => {
+  const { beats: first, offset } = vessel
+  const polar = (f: Finger): { r: number; a: number } | null => {
     const floor = bench.lens.floor(f.x, f.y)
-    return floor && Math.hypot(floor[0] - vessel.x, floor[1] - vessel.z)
+    if (!floor) return null
+    const [x, z] = [floor[0] - vessel.x, floor[1] - vessel.z]
+    return { r: Math.hypot(x, z), a: Math.atan2(x, z) / TAU }
   }
-  const slack = wheelRadius(vessel.beats) - (distance(finger) ?? hit.radius)
-  const first = vessel.beats
+  const slack = wheelRadius(first) - (polar(finger)?.r ?? hit.radius)
+  let way: 'beats' | 'late' | null = null
+  let last = polar(finger)
+  let turned = 0
   return {
     shown,
     vessel: id,
     step(f) {
+      motion.add(f.x, f.y, f.t)
       const now = workshop.vessel(id)
-      const r = distance(f)
-      if (!now || r === null) return
-      const beats = beatsFor(r + slack)
-      if (beats !== now.beats) {
-        workshop.setBeats(id, beats)
-        sound.knock(id, 0.02, 0.14)
+      const at = polar(f)
+      if (!now || !at) return
+      if (!way) {
+        if (motion.reach <= SLOP) return
+        const { out, along } = rimAxes(bench.lens, vessel, hit.angle)
+        const [dx, dy] = [f.x - finger.x, f.y - finger.y]
+        way = Math.abs(dx * out[0] + dy * out[1]) >= Math.abs(dx * along[0] + dy * along[1]) ? 'beats' : 'late'
       }
-      shown.words = `${tidy(now.beats)} 拍`
-      shown.figures = `${((now.beats * 60) / workshop.world.bpm).toFixed(2)} 秒/回`
+      if (way === 'beats') {
+        const beats = beatsFor(at.r + slack)
+        if (beats !== now.beats) {
+          workshop.setBeats(id, beats)
+          sound.knock(id, 0.02, 0.14)
+        }
+        shown.words = `${tidy(now.beats)} 拍`
+        shown.figures = `${((now.beats * 60) / workshop.world.bpm).toFixed(2)} 秒/回`
+        return
+      }
+      turned += last ? turnDelta(last.a, at.a) : 0
+      last = at
+      // The wall moves against the angle, so what is pulled along with the turn arrives at the comb later.
+      const to = f.alt ? offset - turned : slip(offset - turned, now.beats)
+      if (Math.abs(turnDelta(now.offset, to)) > 1e-6) {
+        workshop.setOffset(id, to)
+        if (!f.alt) sound.knock(id, 0.02, 0.1)
+      }
+      const late = lateness(now)
+      shown.words = late ? `頭が ${tidy(Math.abs(late))} 拍 ${late > 0 ? '遅れる' : '早まる'}` : '頭がそろう'
+      shown.figures = `${((Math.abs(late) * 60) / workshop.world.bpm).toFixed(2)} 秒`
     },
     end() {
-      if (workshop.vessel(id)?.beats !== first) bench.did('beats')
+      const now = workshop.vessel(id)
+      if (way && now && (now.beats !== first || now.offset !== offset)) bench.did(way)
       commit()
     },
     cancel: commit,

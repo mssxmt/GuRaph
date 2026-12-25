@@ -6,7 +6,8 @@ import { type Hands, type Uses, createHands } from '../hands/hands.ts'
 import type { Deed } from '../hands/hints.ts'
 import type { Hit } from '../hands/pick.ts'
 import { wallOf } from '../hands/stance.ts'
-import { type Trace, inkOver } from '../trace/trace.ts'
+import { inkOver } from '../trace/quill.ts'
+import type { Trace } from '../trace/trace.ts'
 import { cursorFor } from './cursor.ts'
 import { AT_REST, createDusk, duskWanted } from './dusk.ts'
 import { chooseFile, saveFile } from './files.ts'
@@ -94,6 +95,8 @@ async function firstWorld(shelf: Shelf, blank: boolean): Promise<World> {
     return openingWorld()
   }
 }
+
+const DENSITIES = ['触れた所だけ', '鳴っているもの', 'すべて'] as const
 
 export async function createApp(parts: Parts): Promise<App> {
   const { stage, words } = parts
@@ -321,6 +324,19 @@ export async function createApp(parts: Parts): Promise<App> {
     work?.()
     return work !== undefined
   })
+
+  const press = (code: string): void => {
+    const stroke = { code, repeat: false, shift: false, command: false }
+    if (!hands.key({ ...stroke, down: true })) keys.get(code)?.()
+    hands.key({ ...stroke, down: false })
+  }
+  menu.add('keys', { label: '火を入れる・消す', note: 'Space', run: () => press('Space') })
+  menu.add('keys', { label: '戻す', note: 'Z', stays: true, run: () => press('KeyZ') })
+  menu.add('keys', { label: '走査する', note: 'P', run: () => press('KeyP') })
+  menu.add('keys', { label: '計測の濃さ', note: () => `I  ${DENSITIES[trace.density]}`, stays: true, run: () => press('KeyI') })
+  menu.add('keys', { label: '手元の一言', note: () => `H  ${hands.guiding ? '出したまま' : '慣れるまで'}`, stays: true, run: () => press('KeyH') })
+  menu.add('keys', { label: '全体を見渡す', note: '0', run: () => press('Digit0') })
+  menu.add('keys', { label: '観る', note: 'V', run: () => press('KeyV') })
 
   let unseen = 0
   document.addEventListener('visibilitychange', () => {

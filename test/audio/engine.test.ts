@@ -163,3 +163,49 @@ describe('hands on the wheel', () => {
     expect(peakOf(run(0.3))).toBeGreaterThan(0.05)
   })
 })
+
+describe('what is taken away', () => {
+  /** How sharply the curve breaks: near nothing for the sung clays, a multiple of it where a sound is cut off. */
+  const kink = (x: Float32Array): number => {
+    let most = 0
+    for (let i = 3; i < x.length; i++) most = Math.max(most, Math.abs(x[i]! - 3 * x[i - 1]! + 3 * x[i - 2]! - x[i - 3]!))
+    return most
+  }
+  const humming = (clay: ClayId): { engine: Engine; run: (seconds: number) => Float32Array } => {
+    const engine = new Engine(RATE)
+    for (const m of mirror(alone((v, t) => ring(v.field, clay, t(16), 0.7)))) engine.post(m)
+    engine.post({ kind: 'play' })
+    return {
+      engine,
+      run(seconds) {
+        const l = new Float32Array(Math.round(seconds * RATE))
+        engine.process(l, new Float32Array(l.length))
+        return l
+      },
+    }
+  }
+
+  test.each([['jade', 1], ['copper', 2]] as const)('fades instead of breaking off: %s', (_, clay) => {
+    for (const farewell of [{ kind: 'sunk', id: 1 }, { kind: 'reset' }] as const) {
+      const { engine, run } = humming(clay)
+      run(1)
+      const before = run(0.5)
+      expect(peakOf(before)).toBeGreaterThan(0.01)
+      engine.post(farewell)
+      expect(kink(run(0.5))).toBeLessThan(2 * kink(before))
+      expect(peakOf(run(0.1))).toBeLessThan(1e-4)
+    }
+  })
+
+  test('makes room at once for another vessel of the same number', () => {
+    const { engine, run } = humming(1)
+    run(1)
+    engine.post({ kind: 'reset' })
+    for (const m of mirror(alone((v, t) => ring(v.field, 2, t(3), 0.7)))) engine.post(m)
+    engine.post({ kind: 'play' })
+    expect(engine.given().get(1)).toBe(0)
+    run(0.5)
+    expect(peakOf(run(0.5))).toBeGreaterThan(0.01)
+    expect([...engine.given().keys()]).toEqual([1])
+  })
+})

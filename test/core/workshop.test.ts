@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
-import type { Change, World } from '../../src/core/contract.ts'
+import { type Change, MAX_VESSELS, type World } from '../../src/core/contract.ts'
 import { fixtureWorld } from '../../src/core/fixture.ts'
-import { UNITS_PER_BEAT, angleOf, columnAt, lurch, wheelRadius } from '../../src/core/geometry.ts'
+import { UNITS_PER_BEAT, angleOf, columnAt, lurch, steady, wheelRadius } from '../../src/core/geometry.ts'
 import { NAME_COUNT } from '../../src/core/names.ts'
 import { packWorld, unpackWorld } from '../../src/core/pack.ts'
 import { nearestTooth, scaleSpec, teethOf } from '../../src/core/pitch.ts'
@@ -18,6 +18,33 @@ function hash(f: Float32Array): number {
   return h
 }
 
+describe('a copy', () => {
+  test('is the same vessel under a name and in a place of its own, tied to nobody', () => {
+    const shop = createWorkshop(fixtureWorld())
+    const source = shop.vessel(1)!
+    const before = picture(shop.world)
+    const twin = shop.copy(1, 2, 5)!
+    expect({ ...twin, id: 0, name: '', x: 0, z: 0 }).toEqual({ ...source, id: 0, name: '', x: 0, z: 0 })
+    expect([twin.x, twin.z]).toEqual([2, 5])
+    expect(new Set(shop.world.vessels.map((v) => v.name)).size).toBe(shop.world.vessels.length)
+    expect(shop.world.links.some((l) => l.from === twin.id || l.to === twin.id)).toBe(false)
+
+    const wall = hash(source.field)
+    shop.lay(twin.id, 5, { u: 0.1, v: 0.5 }, { u: 0.3, v: 0.6 })
+    shop.shape(twin.id, 0.5, 0.2, 0.1)
+    expect(hash(source.field)).toBe(wall)
+    while (shop.undo());
+    expect(picture(shop.world)).toBe(before)
+  })
+
+  test('needs room on the floor', () => {
+    const shop = createWorkshop(emptyWorld(1))
+    for (let i = 0; i < MAX_VESSELS; i++) shop.raise(i, 0, 0)
+    expect(shop.copy(1, 0, 3)).toBeNull()
+    expect(shop.copy(99, 0, 3)).toBeNull()
+  })
+})
+
 describe('undo', () => {
   test('walks back through every kind of change to the exact start, and forward to the exact end', () => {
     const shop = createWorkshop(fixtureWorld())
@@ -33,6 +60,7 @@ describe('undo', () => {
       () => shop.move(1, 1, 1),
       () => shop.merge(1, 3),
       () => void shop.tear(1, { u: 0.4, v: 0.5 }, 0.1, 5, 5),
+      () => void shop.copy(2, -3, 4),
       () => shop.sink(2),
       () => shop.setTempo(133),
       () => shop.tune('miyako', 5),
@@ -241,6 +269,7 @@ describe('tuning and geometry', () => {
   test('a lurching wheel never runs backwards and is on time once a turn', () => {
     for (let t = 0; t < 2; t += 0.001) expect(lurch(t + 0.001, 1)).toBeGreaterThan(lurch(t, 1))
     expect(lurch(3, 0.7)).toBeCloseTo(3, 9)
+    for (let t = 0; t < 2; t += 0.037) expect(steady(lurch(t, 0.9), 0.9)).toBeCloseTo(t, 6)
   })
 })
 

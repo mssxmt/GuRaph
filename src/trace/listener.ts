@@ -32,6 +32,21 @@ export interface Reading {
   teeth: { hz: number; v: number; peak: number; clay: number; marks: number }[]
 }
 
+/** One mark on a wall that has been rolled out flat, in the order it is heard. */
+export interface Strip {
+  clay: number
+  v: number
+  /** Turns into the loop. Never runs across the downbeat. */
+  from: number
+  to: number
+  /** Thickness of the clay at evenly spaced points from beginning to end. */
+  levels: number[]
+}
+
+/** Points around the wall at which it is read for a drawing; the shortest dab still covers two of them. */
+const GRAIN = 512
+const BARE = 0.04
+
 interface Track {
   hz: Float32Array
   v: Float32Array
@@ -138,6 +153,31 @@ export class Listener {
     return {
       marks, clays: clays.size, density: marks / beats, teeth, lowest: teeth[0]?.hz ?? 0, highest: teeth[teeth.length - 1]?.hz ?? 0,
     }
+  }
+
+  /** The whole wall at once, the far side included: every mark at the pitch and the moment at which it is heard. */
+  unroll(id: number, twist: number): Strip[] {
+    const track = this.tracks.get(id)
+    const strips: Strip[] = []
+    if (!track) return strips
+    for (const [slot, lane] of track.lanes) {
+      const clay = (slot / MAX_TEETH) | 0
+      if (lane.peak < BARE || clay >= CLAYS) continue
+      const v = track.v[slot % MAX_TEETH]!
+      const ahead = twist * (v - 0.5)
+      let open: Strip | null = null
+      for (let i = 0; i < GRAIN; i++) {
+        const level = lane.at(frac(i / GRAIN - ahead) * COLS)
+        if (level < BARE) {
+          open = null
+          continue
+        }
+        if (!open) strips.push((open = { clay, v, from: i / GRAIN, to: 0, levels: [] }))
+        open.levels.push(level)
+        open.to = (i + 1) / GRAIN
+      }
+    }
+    return strips
   }
 
   private take(m: EngineMessage): void {

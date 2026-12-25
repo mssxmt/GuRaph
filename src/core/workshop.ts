@@ -362,6 +362,14 @@ export function createWorkshop(initial: World = emptyWorld()): Workshop {
         workshop.sink(other)
       })
     },
+    copy(id, x, z) {
+      const source = find(id)
+      if (!source || world.vessels.length >= MAX_VESSELS) return null
+      return step(() => {
+        const { id: own, name, x: atX, z: atZ } = mould(x, z, source.body, source.height)
+        return add({ ...source, id: own, name, x: atX, z: atZ, profile: source.profile.slice(), field: source.field.slice() })
+      })
+    },
     tear(id, at, radius, x, z) {
       const source = find(id)
       if (!source || world.vessels.length >= MAX_VESSELS) return null

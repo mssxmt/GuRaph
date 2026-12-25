@@ -134,14 +134,22 @@ describe('手', () => {
     s.hold('hand')
     s.press(s.floor(0.4, 1))
     s.wait(0.1)
+    const eye = structuredClone(s.hands.rig.camera)
     s.by(5, -330, 0.13)
     s.lift()
     let top = 0
+    let highest = Infinity
     for (let i = 0; i < 120; i++) {
       s.wait(1 / 60)
-      top = Math.max(top, s.hands.bodies.poseOf(1).lift)
+      const { lift } = s.hands.bodies.poseOf(1)
+      top = Math.max(top, lift)
+      highest = Math.min(highest, s.see([0.4, lift + 2, 0.3]).y)
     }
     expect(top).toBeGreaterThan(1)
+    // The eye goes up with it: the lip never leaves the picture.
+    expect(highest).toBeGreaterThan(0)
+    s.wait(1.5)
+    expect(s.hands.rig.camera.target[1]).toBeCloseTo(eye.target[1], 2)
     expect(s.count('shatter')).toBe(1)
     expect(s.verbs.find((v) => v.name === 'shatter')!.args[1]).toBeGreaterThan(0.4)
     expect(s.workshop.vessel(1)!.x).toBeCloseTo(0.4, 1)
@@ -160,13 +168,53 @@ describe('手', () => {
     s.wait(0.2)
     const gap = Math.hypot(s.workshop.vessel(1)!.x - 1.7, s.workshop.vessel(1)!.z)
     expect(gap).toBeGreaterThan(2 * wheelRadius(4))
+    const eye = structuredClone(s.hands.rig.camera)
     s.slide(s.floor(1.6, 0.7), 0.4)
     s.wait(0.4)
-    expect(s.hands.bodies.poseOf(1).lift).toBeGreaterThan(1.5)
+    // Half sunk into the other one, both can be seen whole; the ground under the finger must not move.
+    const { lift } = s.hands.bodies.poseOf(1)
+    expect(lift).toBeGreaterThan(0.6)
+    expect(s.see([1.7, lift + 2, 0]).y).toBeGreaterThan(0)
+    expect(s.hands.rig.camera).toEqual(eye)
     s.lift()
     expect(s.verbs.at(-1)).toEqual({ name: 'merge', args: [2, 1] })
     expect(s.workshop.world.vessels.map((v) => v.id)).toEqual([2])
     expect(s.open()).toBe(0)
+  })
+
+  test('⌥ を押しながら足を引くと、同じ器がもう一つ付いてくる', () => {
+    const w = world(jar(1, -1.7, 0))
+    dab(w.vessels[0]!.field, 0, 0.3, 0.5, 0.9, 0.03)
+    const s = createStage(w)
+    s.hold('hand')
+    s.press(s.floor(-1.7, 0.7), { alt: true })
+    s.slide(s.floor(1.9, 0.7), 0.6)
+    s.wait(0.3)
+    s.lift()
+    const [first, twin] = s.workshop.world.vessels
+    expect(first!.x).toBeCloseTo(-1.7, 6)
+    expect(twin!.x).toBeCloseTo(1.9, 1)
+    expect(Buffer.from(twin!.field.buffer).equals(Buffer.from(first!.field.buffer))).toBe(true)
+    expect(s.open()).toBe(0)
+    s.workshop.undo()
+    expect(s.workshop.world.vessels.map((v) => v.id)).toEqual([1])
+  })
+
+  test('写しを元の器の上で放すか、⌥ を押して触れただけなら、何も起きなかったことになる', () => {
+    const s = createStage(world(jar(1, -1.7, 0)))
+    s.hold('hand')
+    const { profile } = structuredClone(s.workshop.vessel(1)!)
+    s.press(s.floor(-1.7, 0.7), { alt: true })
+    s.slide(s.floor(-1.5, 0.75), 0.3)
+    s.wait(0.2)
+    expect(s.workshop.world.vessels).toHaveLength(2)
+    s.lift()
+    s.press(s.floor(-1.7, 0.7), { alt: true })
+    s.lift()
+    expect(s.workshop.world.vessels.map((v) => v.id)).toEqual([1])
+    expect(s.workshop.vessel(1)!.profile).toEqual(profile)
+    expect(s.open()).toBe(0)
+    expect(s.workshop.undo()).toBe(false)
   })
 
   test('櫛を上へずらすと歯の段ごとに高くなり、叩くと世界の音階が替わる', () => {
@@ -200,6 +248,22 @@ describe('手', () => {
     s.slide(edge(0.5), 0.5)
     s.lift()
     expect(s.workshop.vessel(1)!.beats).toBe(0.5)
+  })
+
+  test('ろくろの外周を回る向きに沿って引くと、ループの頭が十六分ずつずれ、跡は指についてくる', () => {
+    const w = world(jar())
+    const s = createStage(w)
+    s.hold('hand')
+    const r = wheelRadius(4)
+    const at = (turns: number) => s.floor(Math.sin(turns * Math.PI * 2) * r, Math.cos(turns * Math.PI * 2) * r)
+    s.press(at(0.02))
+    for (let i = 1; i <= 8; i++) s.slide(at(0.02 + i * 0.016), 0.06)
+    s.lift()
+    expect(s.workshop.vessel(1)!.beats).toBe(4)
+    // Pulled an eighth of a turn against the wheel, everything on the wall comes half a beat later.
+    expect(turnDelta(0, s.workshop.vessel(1)!.offset)).toBeCloseTo(-0.125, 6)
+    s.workshop.undo()
+    expect(s.workshop.vessel(1)!.offset).toBe(0)
   })
 
   test('シフトを押しながら足を引くと、芯がずれる', () => {
@@ -455,6 +519,25 @@ describe('水', () => {
 })
 
 describe('火', () => {
+  test('ろくろの外周を外へ引くと燃える周の数が増え、引ききると消すまで燃える', () => {
+    const s = createStage()
+    s.workshop.setBurn(1, 4)
+    s.hold('fire')
+    const a = 0.12 * Math.PI * 2
+    const edge = (away: number) => s.floor(Math.sin(a) * (wheelRadius(4) + away), Math.cos(a) * (wheelRadius(4) + away))
+    s.press(edge(0))
+    s.slide(edge(0.5), 0.4)
+    const more = s.workshop.vessel(1)!.burn
+    expect(more).toBeGreaterThan(4)
+    s.slide(edge(6), 0.4)
+    expect(s.workshop.vessel(1)!.burn).toBe(0)
+    s.slide(edge(-0.9), 0.4)
+    s.lift()
+    expect(s.workshop.vessel(1)!.burn).toBe(1)
+    expect(s.workshop.vessel(1)!.beats).toBe(4)
+    expect(s.open()).toBe(0)
+  })
+
   test('口に触れると火が入り、もう一度触れると消える。何を持っていても同じ', () => {
     for (const element of ['hand', 'earth', 'water', 'fire', 'wind', 'void'] as const) {
       const s = createStage()
@@ -717,14 +800,29 @@ describe('走査', () => {
     expect(s.verbs).toHaveLength(0)
   })
 
-  test('鍵でも放てて、押した長さが強さになる', () => {
-    const s = createStage()
+  const scanning = (seconds: number, point?: (s: ReturnType<typeof createStage>) => { x: number; y: number }) => {
+    const s = createStage(pair())
     const key = (down: boolean) => s.hands.key({ code: 'KeyP', down, repeat: false, shift: false, command: false })
+    if (point) s.hands.point({ ...point(s), t: 0, pressure: 0.5, shift: false, alt: false })
+    s.wait(0.05)
     key(true)
-    s.wait(1.2)
+    s.wait(seconds)
     key(false)
-    s.wait(1)
-    expect(s.sound.calls.filter((c) => c.name === 'ping')).toHaveLength(1)
+    const wave = { ...s.hands.scans.waves[0]! }
+    s.wait(1.5)
+    return { wave, pings: s.sound.calls.filter((c) => c.name === 'ping') }
+  }
+
+  test('鍵でも放てて、押した長さが強さになる。軽く叩くだけでもよい', () => {
+    const [short, long] = [scanning(0.05), scanning(1.4)]
+    expect(short.pings).toHaveLength(2)
+    expect(long.pings).toHaveLength(2)
+    expect(long.wave.strength).toBeGreaterThan(2 * short.wave.strength)
+  })
+
+  test('器の上で放つと、壁のどこを指していても、波はその器の足元から出る', () => {
+    const { wave } = scanning(0.05, (s) => s.wall(2, 0, 0.9))
+    expect(wave).toMatchObject({ x: 1.7, z: 0 })
   })
 })
 

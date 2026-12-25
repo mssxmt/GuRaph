@@ -1,6 +1,7 @@
 import {
   type Contact, type Element, type FrameState, type Mark, type Runtime, type SoundHost, type TileFace, type Vessel, type Workshop, CLAY_SPECS,
 } from '../core/contract.ts'
+import { HOVER } from '../core/geometry.ts'
 import { type Vec3, ease } from '../core/math.ts'
 import { type Bodies, createBodies } from './bodies.ts'
 import { type Bench, type Finger, type Grip, footprintOf } from './grip.ts'
@@ -10,8 +11,8 @@ import { type Deed, LEARNT, deedOf, hintAt } from './hints.ts'
 import { type Lens, createLens } from './lens.ts'
 import { figuresAt } from './measure.ts'
 import { type Hit, type Scene, pick } from './pick.ts'
-import { type Rig, createRig } from './rig.ts'
-import { type Scans, createScans } from './scans.ts'
+import { LATE, type Rig, createRig } from './rig.ts'
+import { CHARGE, type Scans, chargeOf, createScans } from './scans.ts'
 import { type Stance, stanceOf } from './stance.ts'
 import { ELEMENTS, type Held, MARKS, type Tray, createTray } from './tray.ts'
 
@@ -314,7 +315,9 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
         if (down && !repeat) probing = 0
         if (!down && probing !== null) {
           probing = null
-          if (scans.send()) did('scan')
+          // Whoever only taps the key means it too; a finger on the floor has other things to do.
+          if (!scans.send()) scans.emit(...scanFrom(), chargeOf(CHARGE.least))
+          did('scan')
         }
         return true
       }
@@ -394,6 +397,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
         guarded(t.work)
       }
       bodies.step(dt)
+      rig.heed(highestThrown())
       rig.step(dt)
       survey()
       scans.step(dt, workshop.world.vessels, (id, strength) => {
@@ -409,8 +413,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       hit = pointer && !grip && !face && !watching ? pick(lens, scene, pointer.x, pointer.y) : null
       if (probing !== null) {
         probing += dt
-        const at = (pointer && lens.floor(pointer.x, pointer.y)) ?? [rig.camera.target[0], rig.camera.target[2]]
-        scans.charge(at[0], at[1], probing)
+        scans.charge(...scanFrom(), probing)
       }
       tray.step(dt, { ...size, held, pointer, busy: grip !== null, hidden: watching })
 
@@ -425,6 +428,24 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       }
       speak(dt, face)
     },
+  }
+
+  /** A vessel is scanned from its own foot, wherever on it the finger is: the floor under that pixel may be far behind it. */
+  function scanFrom(): [number, number] {
+    const id = grip ? grip.vessel : hit && 'id' in hit && hit.kind !== 'link' ? hit.id : null
+    const vessel = id === null ? undefined : workshop.vessel(id)
+    if (vessel) return [vessel.x, vessel.z]
+    return (pointer && lens.floor(pointer.x, pointer.y)) ?? [rig.camera.target[0], rig.camera.target[2]]
+  }
+
+  /** The lip of whatever flies highest, by the time the eye gets there. */
+  function highestThrown(): Vec3 | null {
+    let top: Vec3 | null = null
+    for (const { id, x, z, height: tall } of workshop.world.vessels) {
+      const lift = bodies.flight(id, LATE)
+      if (lift !== null && (!top || HOVER + lift + tall > top[1])) top = [x, HOVER + lift + tall, z]
+    }
+    return top
   }
 
   function speak(dt: number, face: TileFace | null): void {
@@ -456,7 +477,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       rested = here === place ? rested + dt : 0
       place = here
       const burning = runtime.vessels.get(id)?.burning ?? false
-      words = hintAt(held, hit, burning, uses, guiding)?.words ?? ''
+      words = hintAt(held, hit, burning, uses, guiding, pointer)?.words ?? ''
       figures = figuresAt(hit, held, workshop.world, runtime, lens)
       wanted = rested > HESITATION && hit.kind !== 'sky' ? 1 : 0
     }
