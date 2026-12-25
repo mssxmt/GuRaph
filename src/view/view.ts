@@ -641,6 +641,10 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, film?:
         if (needles.strike[i]! > 0.42 && glow > 0.2 && night > 0.05 && arcs.length < 32)
           arcs.push({ vessel: vessel.id, tooth: i, color: [r, g, b], born: time, seed: Math.floor(time * 977) + i * 13, strength: needles.strike[i]! * glow })
       }
+      if (glow > 0.003 || night > 0)
+        // Seen from an arm's length away it fills half the picture: at full strength its face was a white plate. And there it
+        // stands before the open sky, whose clouds must not be seen through it; from outside there is a wall between them.
+        glows.push(core[0], core[1], core[2], STAR_R * CORONA, glow, here * Math.max(glow, night) * (1 - 0.5 * within * glow), here * within, 1, heat, slot.layer * 0.173 + 0.1, run?.level ?? 0, 0)
       if (slot.broken) {
         // The star shines out through the wall that is no longer there, and the gold flies.
         const { since, force, sparks } = slot.broken
@@ -654,10 +658,6 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, film?:
           glows.push(sparks[k]! + sparks[k + 3]! * run, sparks[k + 1]! + sparks[k + 4]! * run, sparks[k + 2]! + sparks[k + 5]! * run, 0.045 + 0.05 * left, bright, 0.52 * bright, 0.13 * bright, 0, 0, 0, 0, 0)
         }
       }
-      if (glow > 0.003 || night > 0)
-        // Seen from an arm's length away it fills half the picture: at full strength its face was a white plate. And there it
-        // stands before the open sky, whose clouds must not be seen through it; from outside there is a wall between them.
-        glows.push(core[0], core[1], core[2], STAR_R * CORONA, glow, here * Math.max(glow, night) * (1 - 0.5 * within * glow), here * within, 1, heat, slot.layer * 0.173 + 0.1, run?.level ?? 0, 0)
     }
     for (let k = arcs.length - 1; k >= 0; k--) {
       const arc = arcs[k]!

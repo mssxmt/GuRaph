@@ -481,7 +481,9 @@ void main() {
       keep = mix(keep, 1. - a, ray);
     }
 #ifdef SHARDS
-    color += fresh;
+    // The inner face is made to be looked at over the lip, and turned to the light it was one flat colour.
+    vec4 vein = texture(uGas, m * 1.3);
+    color = color * (.30 + 1.25 * sq(smoothstep(.22, .74, vein.r)) + .9 * pow(vein.g, 6.)) + fresh;
 #endif
     color = squash(max(color, 0.));
     oColor = vec4(color, 1. - keep * (1. - max3(color)));
