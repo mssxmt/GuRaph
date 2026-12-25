@@ -434,9 +434,10 @@ export function createWorkshop(initial: World = emptyWorld()): Workshop {
       history.begin()
     },
     commit() {
-      if (depth === 0) return
-      history.commit()
+      if (depth === 0) return false
+      const made = history.commit()
       if (--depth === 0) grabs.clear()
+      return made
     },
     undo() {
       return travel(history.undo())

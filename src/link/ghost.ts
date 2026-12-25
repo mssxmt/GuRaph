@@ -26,7 +26,7 @@ export interface Gesture {
 
 export interface Ghost {
   /** Queued behind everything asked for earlier. Resolves when the last act is done. */
-  perform(gesture: Gesture): Promise<void>
+  perform(gesture: Gesture): Promise<boolean>
   /** Call often, with the seconds that have passed. */
   step(dt: number): void
   /** The finger, for as long as there is one. */
@@ -50,7 +50,7 @@ interface Job extends Gesture {
   clock: number
   next: number
   due: number
-  done(): void
+  done(made: boolean): void
   failed(error: unknown): void
 }
 
@@ -59,7 +59,7 @@ interface Job extends Gesture {
  * gets there, so what the machine does can be watched, and one instruction is one step of undo. Given a voice, it is
  * heard as well.
  */
-export function createGhost(workshop: Workshop, voice?: Voice): Ghost {
+export function createGhost(workshop: Workshop, voice?: Voice, unseen: () => boolean = () => false): Ghost {
   const queue: Job[] = []
   let job: Job | null = null
   let waiting = false
@@ -119,6 +119,8 @@ export function createGhost(workshop: Workshop, voice?: Voice): Ghost {
     } finally {
       acting = false
     }
+    // What it did may have called it off itself.
+    if (job !== j) return
     if (j.next < j.acts.length) j.due += Math.max(0, j.acts[j.next]!.after)
     else end()
   }
@@ -127,10 +129,18 @@ export function createGhost(workshop: Workshop, voice?: Voice): Ghost {
     const j = job!
     job = null
     idle = 0
-    workshop.commit()
-    if (error === undefined) j.done()
+    const made = workshop.commit()
+    if (error === undefined) j.done(made)
     else j.failed(error)
   }
+
+  workshop.subscribe(({ kind }) => {
+    if (kind !== 'reset') return
+    const gone = [...(job ? [job] : []), ...queue.splice(0)]
+    job = null
+    reach = from = null
+    for (const j of gone) j.failed(new Error('その間に別の作品が開かれたので、やめました'))
+  })
 
   const ghost: Ghost = {
     get working() {
@@ -142,6 +152,10 @@ export function createGhost(workshop: Workshop, voice?: Voice): Ghost {
     perform(gesture) {
       return new Promise((resolve, reject) => {
         queue.push({ ...gesture, clock: 0, next: 0, due: 0, done: resolve, failed: reject })
+        while (unseen() && !waiting && (job || queue.length > 0)) {
+          if (!job) start()
+          while (job) act()
+        }
       })
     },
     step(dt) {

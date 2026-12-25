@@ -183,11 +183,11 @@ export function createDrift(workshop: Workshop, ghost: Ghost, seed: number): Dri
         loyal = dice.between(...LOYALTY)
         // Every comb changes key at once and the marks stay where they are, so nothing has to be written for it.
         const root = (world.root + dice.pick([5, 7, 10, 3, 9])) % 12
-        void ghost.perform({ element: 'wind', radius: 0.1, acts: [{ after: 0, run: () => workshop.tune(world.scale, root) }] })
+        void ghost.perform({ element: 'wind', radius: 0.1, acts: [{ after: 0, run: () => workshop.tune(world.scale, root) }] }).catch(() => {})
         return
       }
       const gesture = next(runtime, drift.mood, touching)
-      if (gesture) void ghost.perform(gesture)
+      if (gesture) void ghost.perform(gesture).catch(() => {})
     },
   }
   workshop.subscribe(({ kind }) => {

@@ -280,7 +280,8 @@ export interface Workshop {
 
   /** Everything between begin and commit is one step of undo. Nested calls join the outer step. */
   begin(): void
-  commit(): void
+  /** True when there is now one step more to go back. */
+  commit(): boolean
   undo(): boolean
   redo(): boolean
 
