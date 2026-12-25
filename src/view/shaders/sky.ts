@@ -71,14 +71,20 @@ float gasAt(vec3 p, out vec4 a, out vec4 b) {
   return .34 + .62 * cloud + strands * (.35 + cloud) + (c.b - .5) * .18;
 }
 
+// What the gas makes of light too faint to have a colour of its own: indigo to violet, blue-green along the thinnest threads.
+vec3 hueOf(vec4 a, vec4 b) {
+  vec3 c = mix(vec3(.34, .56, 1.08), vec3(.64, .50, 1.04), smoothstep(.38, .68, a.g * .6 + b.b * .4));
+  return mix(c, vec3(.22, 1.15, 1.10), pow(b.g, 3.) * 1.3 * smoothstep(.40, .62, a.b));
+}
+
 // Space itself: stars, the band of the galaxy with its dust, a breath of glowing gas.
 vec3 space(vec3 p, vec3 rd, float sharp, float g, vec4 a, vec4 b) {
   vec3 d = p / SKY_R;
   float band = exp(-sq(dot(d, normalize(GALAXY)) / .26));
   float dust = smoothstep(.42, .72, b.a * .55 + a.b * .55) * band;
   float haze = band * (.35 + .9 * a.r) * (1. - .85 * dust);
-  vec3 c = mix(vec3(.30, .38, .55), vec3(.62, .50, .38), smoothstep(.2, 1., band * a.b * 1.6)) * haze * .0070;
-  c += vec3(.08, .20, .36) * smoothstep(.45, .95, a.r) * .0055 + vec3(.40, .13, .08) * smoothstep(.55, .9, a.g) * .0045 * g;
+  vec3 c = mix(vec3(.24, .33, .74), vec3(.55, .40, .66), smoothstep(.2, 1., band * a.b * 1.6)) * haze * .0070;
+  c += hueOf(a, b) * (smoothstep(.40, .95, a.r) * .0060 + smoothstep(.55, .9, a.g) * .0035 * g);
   if (sharp > .5) {
     float fill = .30 + .62 * band * (1. - .8 * dust);
     vec3 s = starField(rd, 230., 1., fill) * .0105 + starField(rd.yzx, 117., 2., .45) * .016 + starField(rd.zxy, 71., 3., .35) * .02;
@@ -110,7 +116,7 @@ vec4 veil(vec3 d) {
   float k = uMood.w;
   float y = max(d.y, 0.);
   float tall = 2.1 * pow(1. - k, 3.4) + .012;
-  float cover = (1. - smoothstep(tall * .55, tall * 1.9, y)) * smoothstep(1., .86, k);
+  float cover = (1. - smoothstep(tall * .55, tall * 1.9, y)) * smoothstep(.92, .80, k);
   vec3 white = mix(vec3(.875, .902, .93), vec3(.60, .665, .735), smoothstep(-.02, .72, y)) * uMood.y;
   float h = y / tall;
   float toSun = dot(normalize(d.xz + 1e-5), normalize(SUN.xz));
@@ -119,6 +125,16 @@ vec4 veil(vec3 d) {
   limb = mix(limb, vec3(.07, .22, .70), smoothstep(.45, 1.6, h));
   limb *= (.16 + 1.25 * near) * smoothstep(1.0, .62, k) * exp(-h * 1.15);
   return vec4(mix(white, white * .6 + limb, smoothstep(.10, .5, k)), cover);
+}
+
+// Air that glows by itself at night, seen edge on where the disc ends: one thread of green, and under it a breath of blue.
+vec3 airglow(vec3 p, float t) {
+  float fine = uMisc.x * t, h = max(p.y, 0.);
+  float along = texture(uGas, vec3(normalize(p.xz + 1e-5) * .21, TIME * .0013)).r;
+  // sharp above, where the air ends, and soft below
+  float wide = max(h > .15 ? .016 : .045, fine * .8), line = exp(-sq((h - .15) / wide));
+  vec3 c = vec3(.14, .95, .74) * line * .60 + vec3(.05, .26, 1.) * exp(-h / .11) * .22;
+  return c * exp((9. - t) * .15) * (.40 + 1.1 * smoothstep(.30, .72, along)) * smoothstep(.80, .96, uMood.w);
 }
 
 vec3 heavens(vec3 ro, vec3 rd, float detail, float sharp) {
@@ -130,7 +146,10 @@ vec3 heavens(vec3 ro, vec3 rd, float detail, float sharp) {
     vec4 a, b;
     float g = gasAt(p, a, b);
     vec3 beyond = space(p, rd, sharp, g, a, b) * smoothstep(0., .5, uMood.w);
-    beyond += projection(p, t, detail, g) * 1.15 * smoothstep(.05, .8, uMood.w);
+    vec3 thrown = projection(p, t, detail, g) * 1.15;
+    thrown *= mix(hueOf(a, b), vec3(1), smoothstep(.006, .06, max3(thrown)));
+    beyond += thrown * smoothstep(.05, .8, uMood.w);
+    if (p.y < 1.2) beyond += airglow(p, t);
     c = mix(beyond, wall.rgb + beyond * .25, wall.a);
   }
   return c;
