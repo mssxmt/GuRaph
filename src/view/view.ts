@@ -1,0 +1,804 @@
+import {
+  COLS, type Change, type Dirty, type FrameState, LAYERS, MAX_VESSELS, PROFILE_N, ROWS, type Vessel, type VesselRuntime, type View, type Workshop,
+} from '../core/contract.ts'
+import { wheelRadius } from '../core/geometry.ts'
+import { TAU, type Vec3, clamp, cross, frac, lookAt, multiply, normalize, perspective, scale, smoothstep, sub } from '../core/math.ts'
+import { eyeOf } from '../core/geometry.ts'
+import { teethOf } from '../core/pitch.ts'
+import { WHOLE, packLayers, splitDirty, unionDirty } from './field.ts'
+import { type GL, GpuTimer, type Target, createProgram, createTarget, createTexture } from './gl.ts'
+import { REST, type Standing, combDistance, coreOf, maxRadius, standing, wallAtComb } from './layout.ts'
+import { type Grid, sweepGrid } from './mesh.ts'
+import { Needles } from './needles.ts'
+import { CORE_V, LUT_N, elevationTable } from './rays.ts'
+import { GAS_FRAG, LAMP_FINE, LAMP_FRAG, LAMP_VERT, LAMP_WIDE } from './shaders/bake.ts'
+import { GLOW_FRAG, GLOW_VERT, LINE_FRAG, LINE_VERT, POST_FRAG, POST_VERT } from './shaders/comb.ts'
+import { HISTORY, HISTORY_RATE, LAMP_H, LAMP_LARGE, LAMP_W, SCENE_FLOATS } from './shaders/common.ts'
+import { GROUND_FRAG, SCREEN_VERT } from './shaders/ground.ts'
+import { AIR_FRAG, DEVELOP_FRAG, DOWN_FRAG, FINISH_FRAG, UP_FRAG } from './shaders/post.ts'
+import { VESSEL_FRAG, VESSEL_VERT } from './shaders/vessel.ts'
+
+const LONG_SIDE = 2560
+const BLOOM_LEVELS = 6
+const GAS_SIZE = 128
+
+/** Bend and colour of each strand of white light. Three strands split into bare red, green and blue; six blend into a rainbow. */
+const SPECTRUM = [
+  [-1, 0.42, 0.0, 0.03],
+  [-0.6, 0.36, 0.1, 0.0],
+  [-0.2, 0.18, 0.33, 0.0],
+  [0.2, 0.0, 0.36, 0.12],
+  [0.6, 0.0, 0.18, 0.35],
+  [1, 0.04, 0.03, 0.5],
+] as const
+/** Enough while a hand is still moving. */
+const SPECTRUM_DRAFT = [
+  [-0.7, 0.8, 0.12, 0.02],
+  [0, 0.16, 0.7, 0.1],
+  [0.7, 0.04, 0.18, 0.88],
+] as const
+const WHITE = [[0, 1, 1, 1]] as const
+/** Milliseconds a vessel has to be left alone before its light is worked out in full. */
+const REST_BEFORE_FULL = 160
+
+/** Fixed texture units, so that no pass has to re-bind what another one needs. */
+const UNIT = {
+  fieldA: 0, fieldB: 1, profile: 2, rays: 3, lamp: 4, gas: 5, history: 6, mirror: 7, depth: 8, scene: 9, air: 10, image: 11, bloom: 12, work: 13,
+} as const
+
+interface Slot {
+  layer: number
+  field: Dirty | null
+  shape: boolean
+  /** Which pass the map of light still needs, and from when on (0: at once, there is nothing to show yet). */
+  lamp: 'done' | 'draft' | 'full'
+  due: number
+  tuning: string
+  needles: Needles
+  presence: number
+  profile: Float32Array
+}
+
+interface Arc {
+  vessel: number
+  tooth: number
+  color: [number, number, number]
+  born: number
+  seed: number
+  strength: number
+}
+
+interface Actor {
+  vessel: Vessel
+  slot: Slot
+  run: VesselRuntime | undefined
+  at: Standing
+  comb: number
+  heat: number
+  glow: number
+}
+
+export interface GuraphView extends View {
+  /** GPU milliseconds per pass, smoothed. Filled only while `measure` is on. */
+  readonly timing: Readonly<Record<string, number>>
+  measure: boolean
+}
+
+class Batch {
+  data: Float32Array
+  count = 0
+  readonly stride: number
+  readonly buffer: WebGLBuffer
+  constructor(gl: GL, stride: number, capacity: number) {
+    this.stride = stride
+    this.data = new Float32Array(stride * capacity)
+    this.buffer = gl.createBuffer()
+  }
+  push(...values: number[]): void {
+    const o = this.count * this.stride
+    if (o + this.stride > this.data.length) {
+      const bigger = new Float32Array(this.data.length * 2)
+      bigger.set(this.data)
+      this.data = bigger
+    }
+    this.data.set(values, o)
+    this.count++
+  }
+  upload(gl: GL): void {
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
+    gl.bufferData(gl.ARRAY_BUFFER, this.data.subarray(0, this.count * this.stride), gl.DYNAMIC_DRAW)
+  }
+}
+
+export function createView(canvas: HTMLCanvasElement, workshop: Workshop): GuraphView {
+  const gl = canvas.getContext('webgl2', {
+    alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance',
+  })!
+  if (!gl) throw new Error('WebGL2 が使えません')
+  for (const name of ['EXT_color_buffer_float', 'OES_texture_float_linear'])
+    if (!gl.getExtension(name)) throw new Error(`${name} が使えません`)
+  const timer = new GpuTimer(gl)
+
+  const programs = {
+    vessel: createProgram(gl, 'vessel', VESSEL_VERT, VESSEL_FRAG),
+    ground: createProgram(gl, 'ground', SCREEN_VERT, GROUND_FRAG),
+    sky: createProgram(gl, 'sky', SCREEN_VERT, `#define MIRROR\n${GROUND_FRAG}`),
+    lamp: createProgram(gl, 'lamp', LAMP_VERT, LAMP_FRAG),
+    copy: createProgram(gl, 'copy', SCREEN_VERT, `precision highp float; uniform sampler2D uSource; uniform float uLevel; in vec2 vUv; out vec4 oColor;
+void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
+    gas: createProgram(gl, 'gas', SCREEN_VERT, GAS_FRAG),
+    post: createProgram(gl, 'post', POST_VERT, POST_FRAG),
+    line: createProgram(gl, 'line', LINE_VERT, LINE_FRAG),
+    glow: createProgram(gl, 'glow', GLOW_VERT, GLOW_FRAG),
+    air: createProgram(gl, 'air', SCREEN_VERT, AIR_FRAG),
+    develop: createProgram(gl, 'develop', SCREEN_VERT, DEVELOP_FRAG),
+    down: createProgram(gl, 'down', SCREEN_VERT, DOWN_FRAG),
+    up: createProgram(gl, 'up', SCREEN_VERT, UP_FRAG),
+    finish: createProgram(gl, 'finish', SCREEN_VERT, FINISH_FRAG),
+  }
+  const samplers: Record<string, number> = {
+    uFieldA: UNIT.fieldA, uFieldB: UNIT.fieldB, uProfile: UNIT.profile, uRays: UNIT.rays, uLamp: UNIT.lamp, uGas: UNIT.gas,
+    uHistory: UNIT.history, uMirrorImage: UNIT.mirror, uDepth: UNIT.depth, uScene: UNIT.scene, uAir: UNIT.air, uImage: UNIT.image,
+    uBloom: UNIT.bloom, uSource: UNIT.work,
+  }
+  for (const p of Object.values(programs)) {
+    p.use()
+    for (const [name, unit] of Object.entries(samplers)) p.i(name, unit)
+  }
+
+  const bind = (unit: number, target: number, texture: WebGLTexture | null): void => {
+    gl.activeTexture(gl.TEXTURE0 + unit)
+    gl.bindTexture(target, texture)
+  }
+
+  // ---- persistent textures ------------------------------------------------------------------------------------------
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+  const fieldTexture = (unit: number): WebGLTexture => {
+    gl.activeTexture(gl.TEXTURE0 + unit)
+    return createTexture(gl, {
+      target: gl.TEXTURE_2D_ARRAY, width: COLS, height: ROWS, depth: MAX_VESSELS, format: gl.RGBA16F, wrapS: gl.REPEAT,
+    })
+  }
+  const fields = [fieldTexture(UNIT.fieldA), fieldTexture(UNIT.fieldB)] as const
+  gl.activeTexture(gl.TEXTURE0 + UNIT.profile)
+  const profiles = createTexture(gl, { width: PROFILE_N, height: MAX_VESSELS, format: gl.RGBA32F })
+  gl.activeTexture(gl.TEXTURE0 + UNIT.rays)
+  const rays = createTexture(gl, { width: LUT_N, height: MAX_VESSELS, format: gl.RGBA32F })
+  gl.activeTexture(gl.TEXTURE0 + UNIT.history)
+  const history = createTexture(gl, { width: HISTORY, height: MAX_VESSELS, format: gl.RGBA16F, wrapS: gl.REPEAT })
+  gl.activeTexture(gl.TEXTURE0 + UNIT.gas)
+  const gas = createTexture(gl, {
+    target: gl.TEXTURE_3D, width: GAS_SIZE, height: GAS_SIZE, depth: GAS_SIZE, levels: Math.log2(GAS_SIZE) + 1, format: gl.RGBA8,
+    wrapS: gl.REPEAT, wrapT: gl.REPEAT, wrapR: gl.REPEAT, mip: gl.LINEAR_MIPMAP_LINEAR,
+  })
+
+  // ---- geometry -------------------------------------------------------------------------------------------------------
+  const empty = gl.createVertexArray()
+  const upload = (grid: Grid): { vao: WebGLVertexArrayObject; count: number } => {
+    const vao = gl.createVertexArray()
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+    gl.bufferData(gl.ARRAY_BUFFER, grid.vertices, gl.STATIC_DRAW)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0)
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, grid.indices, gl.STATIC_DRAW)
+    gl.bindVertexArray(null)
+    return { vao, count: grid.indices.length }
+  }
+  const fine = upload(sweepGrid(1024, 256))
+  const coarse = upload(sweepGrid(512, 128))
+  const sheetOf = ([around, up]: readonly [number, number]): { vao: WebGLVertexArrayObject; count: number; size: readonly [number, number] } => {
+    const vao = gl.createVertexArray()
+    gl.bindVertexArray(vao)
+    const indices = new Uint32Array(around * up * 6)
+    let o = 0
+    for (let j = 0; j < up; j++)
+      for (let i = 0; i < around; i++) {
+        const a = j * (around + 1) + i
+        const b = a + around + 1
+        indices[o++] = a; indices[o++] = a + 1; indices[o++] = b
+        indices[o++] = b; indices[o++] = a + 1; indices[o++] = b + 1
+      }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW)
+    gl.bindVertexArray(null)
+    return { vao, count: indices.length, size: [around, up] }
+  }
+  const half = ([around, up]: readonly [number, number]): [number, number] => [around / 2, up / 2]
+  const sheets = {
+    full: { fine: sheetOf(LAMP_FINE), wide: sheetOf(LAMP_WIDE), spectrum: SPECTRUM },
+    draft: { fine: sheetOf(half(LAMP_FINE)), wide: sheetOf(half(LAMP_WIDE)), spectrum: SPECTRUM_DRAFT },
+  }
+
+  const instanced = (batch: Batch, sizes: number[], first: number): void => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, batch.buffer)
+    let offset = 0
+    sizes.forEach((size, k) => {
+      gl.enableVertexAttribArray(first + k)
+      gl.vertexAttribPointer(first + k, size, gl.FLOAT, false, batch.stride * 4, offset * 4)
+      gl.vertexAttribDivisor(first + k, 1)
+      offset += size
+    })
+  }
+  const SIDES = 20
+  const posts = new Batch(gl, 9, 1400)
+  const postVao = gl.createVertexArray()
+  gl.bindVertexArray(postVao)
+  {
+    const strip = new Float32Array((SIDES + 1) * 2 * 3)
+    for (let i = 0; i <= SIDES; i++)
+      for (let k = 0; k < 2; k++) strip.set([Math.sin((i / SIDES) * TAU), Math.cos((i / SIDES) * TAU), k], (i * 2 + k) * 3)
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+    gl.bufferData(gl.ARRAY_BUFFER, strip, gl.STATIC_DRAW)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0)
+    instanced(posts, [4, 4, 1], 1)
+  }
+  const lines = new Batch(gl, 14, 2048)
+  const lineVao = gl.createVertexArray()
+  gl.bindVertexArray(lineVao)
+  instanced(lines, [4, 4, 4, 2], 0)
+  const glows = new Batch(gl, 12, 512)
+  const glowVao = gl.createVertexArray()
+  gl.bindVertexArray(glowVao)
+  instanced(glows, [4, 4, 4], 0)
+  gl.bindVertexArray(null)
+
+  const fullscreen = (): void => {
+    gl.bindVertexArray(empty)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+
+  // ---- baked once -------------------------------------------------------------------------------------------------------
+  const bakeTarget = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER, bakeTarget)
+  gl.viewport(0, 0, GAS_SIZE, GAS_SIZE)
+  programs.gas.use()
+  for (let z = 0; z < GAS_SIZE; z++) {
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gas, 0, z)
+    programs.gas.f('uSlice', (z + 0.5) / GAS_SIZE)
+    fullscreen()
+  }
+  gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, null, 0, 0)
+  bind(UNIT.gas, gl.TEXTURE_3D, gas)
+  gl.generateMipmap(gl.TEXTURE_3D)
+
+  /** Lamp maps of all vessels, and the sheet one is drawn on before it is filed. Reallocated when the crowd outgrows it. */
+  let lamps: { texture: WebGLTexture; layers: number; width: number; height: number; levels: number; rough: Target; sheet: Target } | null = null
+  function lampsFor(layers: number): NonNullable<typeof lamps> {
+    if (lamps && layers <= lamps.layers) return lamps
+    if (lamps) {
+      gl.deleteTexture(lamps.texture)
+      lamps.rough.dispose()
+      lamps.sheet.dispose()
+    }
+    const k = layers <= LAMP_LARGE ? 1 : 2
+    const size = { width: LAMP_W / k, height: LAMP_H / k }
+    const levels = Math.log2(size.width) + 1
+    gl.activeTexture(gl.TEXTURE0 + UNIT.lamp)
+    const count = layers <= LAMP_LARGE ? LAMP_LARGE : MAX_VESSELS
+    const texture = createTexture(gl, {
+      ...size, target: gl.TEXTURE_2D_ARRAY, depth: count, levels, format: gl.R11F_G11F_B10F, wrapS: gl.REPEAT, mip: gl.LINEAR_MIPMAP_LINEAR,
+    })
+    gl.activeTexture(gl.TEXTURE0 + UNIT.work)
+    // Folds are thinner than a texel; without multisampling they break up into dots.
+    const rough = createTarget(gl, { ...size, format: gl.R11F_G11F_B10F, samples: 4 })
+    const sheet = createTarget(gl, { ...size, format: gl.R11F_G11F_B10F, levels })
+    lamps = { texture, layers: count, ...size, levels, rough, sheet }
+    for (const s of slots.values()) { s.lamp = 'full'; s.due = 0 }
+    return lamps
+  }
+
+  // ---- targets that follow the size of the window --------------------------------------------------------------------
+  let width = 0
+  let height = 0
+  let css: [number, number, number] = [canvas.clientWidth || 1, canvas.clientHeight || 1, 1]
+  let quality = 1
+  let targets: { main: Target; resolved: Target; mirror: Target; air: Target; image: Target; bloom: Target[] } | null = null
+
+  function allocate(): void {
+    const [w, h, dpr] = css
+    const long = Math.max(w, h) * dpr
+    const k = Math.min(1, (LONG_SIDE * quality) / long) * dpr
+    const nw = Math.max(16, Math.round(w * k))
+    const nh = Math.max(16, Math.round(h * k))
+    if (targets && nw === width && nh === height) return
+    width = nw
+    height = nh
+    canvas.width = nw
+    canvas.height = nh
+    if (targets) for (const t of [targets.main, targets.resolved, targets.mirror, targets.air, targets.image, ...targets.bloom]) t.dispose()
+    gl.activeTexture(gl.TEXTURE0 + UNIT.work)
+    const hw = Math.max(1, nw >> 1)
+    const hh = Math.max(1, nh >> 1)
+    const bloom: Target[] = []
+    for (let i = 1; i <= BLOOM_LEVELS; i++)
+      bloom.push(createTarget(gl, { width: Math.max(2, nw >> i), height: Math.max(2, nh >> i), format: gl.R11F_G11F_B10F }))
+    targets = {
+      main: createTarget(gl, { width: nw, height: nh, format: gl.RGBA16F, samples: 4, depth: 'buffer' }),
+      resolved: createTarget(gl, { width: nw, height: nh, format: gl.RGBA16F, depth: 'texture', filter: gl.NEAREST }),
+      mirror: createTarget(gl, { width: hw, height: hh, format: gl.RGBA16F, levels: 7, depth: 'buffer' }),
+      air: createTarget(gl, { width: Math.max(1, nw >> 2), height: Math.max(1, nh >> 2), format: gl.R11F_G11F_B10F }),
+      image: createTarget(gl, { width: nw, height: nh, format: gl.RGBA16F, filter: gl.NEAREST }),
+      bloom,
+    }
+  }
+
+  // ---- what the workshop changed since the last frame ---------------------------------------------------------------
+  const slots = new Map<number, Slot>()
+  const free = Array.from({ length: MAX_VESSELS }, (_, i) => i)
+
+  function slotFor(vessel: Vessel): Slot | null {
+    const known = slots.get(vessel.id)
+    if (known) return known
+    const layer = free.shift()
+    if (layer === undefined) return null
+    const slot: Slot = {
+      layer, field: WHOLE, shape: true, lamp: 'full', due: 0, tuning: '', needles: new Needles(teethOf(vessel, workshop.world)), presence: 1, profile: vessel.profile,
+    }
+    slots.set(vessel.id, slot)
+    return slot
+  }
+  function drop(id: number): void {
+    const slot = slots.get(id)
+    if (!slot) return
+    slots.delete(id)
+    free.unshift(slot.layer)
+  }
+  const unsubscribe = workshop.subscribe((change: Change) => {
+    if (change.kind === 'reset') {
+      const alive = new Set(workshop.world.vessels.map((v) => v.id))
+      for (const id of [...slots.keys()]) if (!alive.has(id)) drop(id)
+      for (const s of slots.values()) { s.field = WHOLE; s.shape = true; s.lamp = 'full'; s.due = 0 }
+    } else if (change.kind === 'vessel-removed') drop(change.id)
+    else if (change.kind === 'vessel') {
+      const s = slots.get(change.id)
+      if (s) s.shape = true
+    } else if (change.kind === 'field') {
+      const s = slots.get(change.id)
+      if (s) s.field = s.field ? unionDirty(s.field, change.dirty) : change.dirty
+    } else if (change.kind === 'shatter') {
+      const s = slots.get(change.info.id)
+      if (s) s.field = WHOLE
+    }
+  })
+
+  const profileRow = new Float32Array(PROFILE_N * 4)
+  const rayRow = new Float32Array(LUT_N * 4)
+
+  function uploadShape(slot: Slot, vessel: Vessel, profile: Float32Array): void {
+    for (let i = 0; i < PROFILE_N; i++) {
+      // The stored profile is piecewise linear; its raw slope would light the pot in 63 flat bands.
+      const at = (k: number): number => profile[clamp(k, 0, PROFILE_N - 1)]!
+      const wide = (at(i + 2) - at(i - 2)) / (clamp(i + 2, 0, PROFILE_N - 1) - clamp(i - 2, 0, PROFILE_N - 1))
+      const tight = (at(i + 1) - at(i - 1)) / (clamp(i + 1, 0, PROFILE_N - 1) - clamp(i - 1, 0, PROFILE_N - 1))
+      profileRow[i * 4] = profile[i]!
+      profileRow[i * 4 + 1] = (wide * 0.6 + tight * 0.4) * (PROFILE_N - 1)
+    }
+    bind(UNIT.profile, gl.TEXTURE_2D, profiles)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, slot.layer, PROFILE_N, 1, gl.RGBA, gl.FLOAT, profileRow)
+    elevationTable(profile, vessel.height, rayRow)
+    bind(UNIT.rays, gl.TEXTURE_2D, rays)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, slot.layer, LUT_N, 1, gl.RGBA, gl.FLOAT, rayRow)
+  }
+
+  function uploadField(slot: Slot, vessel: Vessel, dirty: Dirty): void {
+    for (const r of splitDirty(dirty)) {
+      bind(r.set === 0 ? UNIT.fieldA : UNIT.fieldB, gl.TEXTURE_2D_ARRAY, fields[r.set])
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, r.col0, r.row0, slot.layer, r.cols, r.rows, 1, gl.RGBA, gl.FLOAT, packLayers(vessel.field, r))
+    }
+  }
+
+  function bakeLamp(index: number, slot: Slot, quality: 'draft' | 'full'): void {
+    const { fine: fineSheet, wide: wideSheet, spectrum } = sheets[quality]
+    const { texture, width: w, height: h, levels, rough, sheet: smooth } = lamps!
+    gl.disable(gl.DEPTH_TEST)
+    gl.disable(gl.CULL_FACE)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, rough.framebuffer)
+    gl.viewport(0, 0, w, h)
+    gl.clearColor(0, 0, 0, 1)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.ONE, gl.ONE)
+    const p = programs.lamp
+    p.use()
+    p.i('uIndex', index)
+    p.f('uTexels', w, h)
+    // Three focal lengths: a tight one keeps every mark readable where it is, a longer one unfolds its light into
+    // wings, and the last throws faint sheets across half the sky. Real glass does all of it at once with one lens, but
+    // then nothing stays where the score says it is.
+    const draw = (sheet: typeof fineSheet, soft: readonly [number, number], power: number, gain: number, bare: number, spread: number): void => {
+      gl.bindVertexArray(sheet.vao)
+      gl.uniform2i(gl.getUniformLocation(p.handle, 'uSheet'), sheet.size[0], sheet.size[1])
+      p.f('uSoft', soft[0], soft[1])
+      p.f('uBare', bare)
+      for (const [bend, r, g, b] of spread ? spectrum : WHITE) {
+        p.f('uGain', gain * r, gain * g, gain * b)
+        p.f('uPower', power * (1 + bend * spread))
+        gl.drawElements(gl.TRIANGLES, sheet.count, gl.UNSIGNED_INT, 0)
+      }
+    }
+    draw(fineSheet, [3, 1], 0.026, 0.6, 1, 0)
+    draw(fineSheet, [3.6, 1.15], 0.066, 0.75, 0, 0.03)
+    draw(wideSheet, [6, 1.9], 0.3, 2.2, 0, 0.022)
+    gl.disable(gl.BLEND)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, rough.framebuffer)
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, smooth.framebuffer)
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+    bind(UNIT.work, gl.TEXTURE_2D, smooth.color)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bakeTarget)
+    programs.copy.use()
+    for (let level = 0; level < levels; level++) {
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, texture, level, slot.layer)
+      gl.viewport(0, 0, Math.max(1, w >> level), Math.max(1, h >> level))
+      programs.copy.f('uLevel', level)
+      fullscreen()
+    }
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, null, 0, 0)
+  }
+
+  // ---- the block of constants every shader reads ----------------------------------------------------------------------
+  const scene = new Float32Array(SCENE_FLOATS)
+  const mirrored = new Float32Array(SCENE_FLOATS)
+  const sceneBuffer = gl.createBuffer()
+  const mirrorBuffer = gl.createBuffer()
+  for (const b of [sceneBuffer, mirrorBuffer]) {
+    gl.bindBuffer(gl.UNIFORM_BUFFER, b)
+    gl.bufferData(gl.UNIFORM_BUFFER, SCENE_FLOATS * 4, gl.DYNAMIC_DRAW)
+  }
+
+  let clock = 0
+  let written = -1
+  const arcs: Arc[] = []
+  const meters = new Float32Array(MAX_VESSELS * 4)
+
+  function remember(actors: Actor[], dt: number): void {
+    clock += dt
+    const tick = Math.floor(clock * HISTORY_RATE)
+    meters.fill(0)
+    for (const { slot, run } of actors) if (run) meters.set([run.level, run.low, run.mid, run.high], slot.layer * 4)
+    bind(UNIT.history, gl.TEXTURE_2D, history)
+    for (let t = Math.max(written + 1, tick - HISTORY + 1); t <= tick; t++)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, t % HISTORY, 0, 1, MAX_VESSELS, gl.RGBA, gl.FLOAT, meters)
+    written = tick
+  }
+
+  function touch(slot: Slot): void {
+    if (slot.lamp === 'full' && slot.due === 0) return
+    slot.lamp = 'draft'
+    slot.due = performance.now() + REST_BEFORE_FULL
+  }
+
+  function gather(frame: FrameState): Actor[] {
+    const actors: Actor[] = []
+    const { world } = workshop
+    for (const vessel of world.vessels) {
+      const slot = slotFor(vessel)
+      if (!slot) continue
+      const run = frame.runtime.vessels.get(vessel.id)
+      const at = standing(vessel, run, frame.poses.get(vessel.id) ?? REST)
+      const tuning = `${world.scale}/${world.root}/${vessel.height}/${vessel.shift}`
+      if (slot.tuning !== tuning) {
+        slot.tuning = tuning
+        slot.needles = new Needles(teethOf(vessel, world))
+      }
+      if (slot.shape || at.profile !== slot.profile || at.profile !== vessel.profile) {
+        uploadShape(slot, vessel, at.profile)
+        if (slot.shape) touch(slot)
+        slot.shape = false
+        slot.profile = at.profile
+      }
+      if (slot.field) {
+        uploadField(slot, vessel, slot.field)
+        slot.field = null
+        touch(slot)
+      }
+      actors.push({
+        vessel, slot, run, at,
+        comb: combDistance(vessel),
+        heat: clamp(vessel.heat + (run?.gust.heat ?? 0), 0, 1),
+        glow: run?.glow ?? 0,
+      })
+    }
+    return actors
+  }
+
+  function describe(frame: FrameState, actors: Actor[]): void {
+    const { camera, dusk } = frame
+    const eye = eyeOf(camera)
+    const aspect = width / height
+    const forward = normalize(sub(camera.target, eye))
+    const right = normalize(cross(forward, [0, 1, 0]))
+    const up = cross(right, forward)
+    const tan = Math.tan((camera.fov * TAU) / 2)
+    const vp = multiply(perspective(camera.fov, aspect, 0.05, 90), lookAt(eye, camera.target))
+    const x = scale(right, tan * aspect)
+    const y = scale(up, tan)
+    const head = (o: Float32Array, m: Float32Array, flip: number): void => {
+      o.set(m, 0)
+      const row = (k: number, v: Vec3, w: number): void => o.set([v[0], v[1] * flip, v[2], w], 16 + k * 4)
+      row(0, eye, frame.time)
+      row(1, x, 0)
+      row(2, y, 0)
+      row(3, forward, 0)
+      const noon = 1 - clamp(dusk, 0, 1)
+      o.set([dusk, noon ** 2.1, smoothstep(0.22, 0.95, dusk), clamp(dusk, 0, 1)], 32)
+      o.set([workshop.world.space, actors.length, 1.32 + 0.35 * dusk, frame.runtime.beat], 36)
+      o.set([width, height, 1 / width, 1 / height], 40)
+      o.set([(2 * tan) / height, (clock * HISTORY_RATE - 1) % HISTORY, frame.runtime.level, flip < 0 ? 1 : 0], 44)
+    }
+    head(scene, vp, 1)
+    const flip = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+    head(mirrored, multiply(vp, flip), -1)
+    actors.forEach(({ vessel, slot, run, at, comb, heat, glow }, i) => {
+      const pose = frame.poses.get(vessel.id) ?? REST
+      const put = (k: number, a: number, b: number, c: number, d: number): void => {
+        const o = 48 + (k * MAX_VESSELS + i) * 4
+        scene[o] = a; scene[o + 1] = b; scene[o + 2] = c; scene[o + 3] = d
+      }
+      put(0, at.x, at.z, at.height, at.twist)
+      put(1, frac(at.phase), run?.rate ?? 0, glow, heat)
+      put(2, wheelRadius(vessel.beats), vessel.beats, vessel.wet, run?.level ?? 0)
+      put(3, vessel.body, slot.layer, at.foot, at.foot + CORE_V * at.height * (1 - pose.squash))
+      put(4, pose.bendX, pose.bendZ, pose.squash, maxRadius(at.profile))
+      put(5, vessel.x, vessel.z, slot.presence, comb)
+      put(6, run?.low ?? 0, run?.mid ?? 0, run?.high ?? 0, run?.cooling ?? 0)
+    })
+    mirrored.set(scene.subarray(48), 48)
+    gl.bindBuffer(gl.UNIFORM_BUFFER, sceneBuffer)
+    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, scene)
+    gl.bindBuffer(gl.UNIFORM_BUFFER, mirrorBuffer)
+    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, mirrored)
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, sceneBuffer)
+  }
+
+  const hash = (n: number): number => frac(Math.sin(n * 127.1) * 43758.5453)
+
+  /** Posts, needles, sparks, arcs and stars of this frame. */
+  function furnish(frame: FrameState, actors: Actor[]): void {
+    const { time, dt, dusk } = frame
+    posts.count = lines.count = glows.count = 0
+    const day = (1 - clamp(dusk, 0, 1)) ** 2.1
+    const night = smoothstep(0.1, 0.8, dusk)
+    for (const actor of actors) {
+      const { vessel, slot, at, comb, run, glow, heat } = actor
+      const { needles } = slot
+      const { teeth } = needles
+      needles.step(vessel, at.twist, at.phase, dt)
+      const px = vessel.x - comb
+      const pz = vessel.z
+      const sink = 0.03
+      const top = at.foot + at.height + 0.12
+      posts.push(px, -sink, pz, 0.0125, 0, 0, 0, top + sink, 0)
+      posts.push(px, -sink, pz, 0.05, 0, 0, 0, 0.022, 0)
+      const core = coreOf(at)
+      const live = Math.max(glow, 0.25 * day)
+      for (let i = 0; i < teeth.n; i++) {
+        const v = teeth.v[i]!
+        const y = at.foot + v * at.height
+        const e = needles.energy[i]! * live
+        const [r, g, b] = [needles.color[i * 3]!, needles.color[i * 3 + 1]!, needles.color[i * 3 + 2]!]
+        const shine = e * e * (3 + 9 * night)
+        posts.push(px, y - 0.0028, pz, 0.0165, r * shine + 0.05 * night * glow, g * shine + 0.06 * night * glow, b * shine + 0.08 * night * glow, 0.0056, 1)
+        const tip = wallAtComb(at, v, needles.relief[i]!)
+        const idle = 0.05 * night * (0.25 + glow) + 0.0
+        // In daylight a beam cannot outshine the room, so it is drawn as ink: a hair of grey that takes on colour when struck.
+        const ink = (0.34 + 0.6 * Math.min(1, e * 1.6)) * day
+        const beam = shine * (1 - 0.85 * day)
+        const tone = (c: number): number => (0.16 + 0.10 * c + 0.30 * c * e) * ink
+        lines.push(
+          px + 0.016, y, pz, 0.0011 + 0.0034 * e,
+          tip[0], tip[1], tip[2], 0,
+          r * beam * 1.6 + 0.55 * idle + tone(r), g * beam * 1.6 + 0.75 * idle + tone(g), b * beam * 1.6 + idle + tone(b), ink,
+          0.55, 1,
+        )
+        if (e > 0.03) {
+          const k = e * e * (0.9 + 1.6 * night)
+          glows.push(tip[0], tip[1], tip[2], 0.09 + 0.09 * e, (0.35 + 0.65 * r) * k, (0.35 + 0.65 * g) * k, (0.35 + 0.65 * b) * k, 0, 0, i, 0, 0)
+        }
+        if (needles.strike[i]! > 0.42 && glow > 0.2 && night > 0.05 && arcs.length < 32)
+          arcs.push({ vessel: vessel.id, tooth: i, color: [r, g, b], born: time, seed: Math.floor(time * 977) + i * 13, strength: needles.strike[i]! * glow })
+      }
+      if (glow > 0.003)
+        glows.push(core[0], core[1], core[2], 0.25 * (0.9 + 0.12 * (run?.level ?? 0)), glow, glow, glow, 1, heat, slot.layer * 0.173 + 0.1, run?.level ?? 0, 0.0)
+    }
+    for (let k = arcs.length - 1; k >= 0; k--) {
+      const arc = arcs[k]!
+      const age = (time - arc.born) / 0.17
+      const actor = actors.find((a) => a.vessel.id === arc.vessel)
+      if (age > 1 || age < 0 || !actor || arc.tooth >= actor.slot.needles.teeth.n) {
+        arcs.splice(k, 1)
+        continue
+      }
+      const v = actor.slot.needles.teeth.v[arc.tooth]!
+      const from = coreOf(actor.at)
+      const to = wallAtComb(actor.at, v, 0)
+      const flicker = Math.floor(time * 48)
+      const n = 44
+      const gain = arc.strength * night * (1 - age) ** 1.4 * (0.7 + 0.6 * hash(flicker + arc.seed))
+      const point = (j: number): Vec3 => {
+        const t = j / n
+        const swing = Math.sin(Math.PI * t) * 0.09
+        const wander = (axis: number): number => {
+          let s = 0
+          for (const [f, a] of [[3, 1], [7, 0.5], [17, 0.26], [38, 0.13]] as const) {
+            const x = t * f
+            const i0 = Math.floor(x)
+            const w = x - i0
+            const h = (q: number): number => hash(arc.seed + flicker * 7 + axis * 31 + f * 101 + q) * 2 - 1
+            s += a * (h(i0) * (1 - w) + h(i0 + 1) * w)
+          }
+          return s * swing
+        }
+        return [from[0] + (to[0] - from[0]) * t + wander(0), from[1] + (to[1] - from[1]) * t + wander(1), from[2] + (to[2] - from[2]) * t + wander(2)]
+      }
+      let a = point(0)
+      for (let j = 1; j <= n; j++) {
+        const b = point(j)
+        const c = arc.color
+        const k2 = gain * 7
+        lines.push(...a, 0.0015, ...b, 0.42, (0.5 + 0.5 * c[0]) * k2, (0.55 + 0.45 * c[1]) * k2, (0.65 + 0.35 * c[2]) * k2, 0, 1, 1)
+        a = b
+      }
+    }
+    posts.upload(gl)
+    lines.upload(gl)
+    glows.upload(gl)
+  }
+
+  function drawVessels(actors: Actor[], eye: Vec3, plain: boolean): void {
+    const p = programs.vessel
+    p.use()
+    p.i('uPlain', plain ? 1 : 0)
+    const order = actors.map((a, i) => ({ i, d: Math.hypot(a.at.x - eye[0], a.at.z - eye[2]) })).sort((a, b) => a.d - b.d)
+    for (const { i, d } of order) {
+      const mesh = !plain && d < 5 ? fine : coarse
+      p.i('uIndex', i)
+      gl.bindVertexArray(mesh.vao)
+      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0)
+    }
+  }
+
+  function render(frame: FrameState): void {
+    if (gl.isContextLost()) return
+    allocate()
+    const t = targets!
+    timer.enabled = view.measure
+    timer.poll()
+    const actors = gather(frame)
+    remember(actors, frame.dt)
+    describe(frame, actors)
+
+    timer.begin(view.measure ? 'frame' : '')
+    lampsFor(Math.max(1, ...actors.map((a) => a.slot.layer + 1)))
+    const now = performance.now()
+    let refined = false
+    actors.forEach(({ slot }, i) => {
+      if (slot.lamp === 'draft') {
+        bakeLamp(i, slot, 'draft')
+        slot.lamp = 'full'
+      } else if (slot.lamp === 'full' && (slot.due === 0 || (now >= slot.due && !refined))) {
+        refined ||= slot.due > 0
+        bakeLamp(i, slot, 'full')
+        slot.lamp = 'done'
+      }
+    })
+    furnish(frame, actors)
+    const eye = eyeOf(frame.camera)
+
+    // mirror image of everything above the floor
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, mirrorBuffer)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.mirror.framebuffer)
+    gl.viewport(0, 0, t.mirror.width, t.mirror.height)
+    gl.enable(gl.DEPTH_TEST)
+    gl.depthMask(true)
+    gl.depthFunc(gl.LEQUAL)
+    gl.clear(gl.DEPTH_BUFFER_BIT)
+    gl.enable(gl.CULL_FACE)
+    gl.frontFace(gl.CW)
+    drawVessels(actors, eye, true)
+    gl.frontFace(gl.CCW)
+    gl.disable(gl.CULL_FACE)
+    programs.sky.use()
+    fullscreen()
+    bind(UNIT.mirror, gl.TEXTURE_2D, t.mirror.color)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, sceneBuffer)
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
+    gl.viewport(0, 0, width, height)
+    gl.clear(gl.DEPTH_BUFFER_BIT)
+    gl.enable(gl.CULL_FACE)
+    drawVessels(actors, eye, false)
+    gl.disable(gl.CULL_FACE)
+    programs.post.use()
+    gl.bindVertexArray(postVao)
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SIDES + 1) * 2, posts.count)
+    programs.ground.use()
+    fullscreen()
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.main.framebuffer)
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.resolved.framebuffer)
+    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST)
+    gl.disable(gl.DEPTH_TEST)
+    bind(UNIT.depth, gl.TEXTURE_2D, t.resolved.depth)
+    bind(UNIT.scene, gl.TEXTURE_2D, t.resolved.color)
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.air.framebuffer)
+    gl.viewport(0, 0, t.air.width, t.air.height)
+    if (frame.dusk > 0.1) {
+      programs.air.use()
+      fullscreen()
+    } else {
+      gl.clearColor(0, 0, 0, 1)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+    }
+    bind(UNIT.air, gl.TEXTURE_2D, t.air.color)
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.image.framebuffer)
+    gl.viewport(0, 0, width, height)
+    programs.develop.use()
+    fullscreen()
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    programs.line.use()
+    gl.bindVertexArray(lineVao)
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lines.count)
+    programs.glow.use()
+    gl.bindVertexArray(glowVao)
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, glows.count)
+    gl.disable(gl.BLEND)
+    bind(UNIT.image, gl.TEXTURE_2D, t.image.color)
+
+    programs.down.use()
+    let from: Target = t.image
+    t.bloom.forEach((to, i) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to.framebuffer)
+      gl.viewport(0, 0, to.width, to.height)
+      bind(UNIT.work, gl.TEXTURE_2D, from.color)
+      programs.down.f('uTexel', 1 / from.width, 1 / from.height)
+      programs.down.f('uFirst', i === 0 ? 1 : 0)
+      fullscreen()
+      from = to
+    })
+    programs.up.use()
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.ONE, gl.ONE)
+    for (let i = t.bloom.length - 1; i > 0; i--) {
+      const src = t.bloom[i]!
+      const to = t.bloom[i - 1]!
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to.framebuffer)
+      gl.viewport(0, 0, to.width, to.height)
+      bind(UNIT.work, gl.TEXTURE_2D, src.color)
+      programs.up.f('uTexel', 1 / src.width, 1 / src.height)
+      programs.up.f('uGain', 0.8)
+      fullscreen()
+    }
+    gl.disable(gl.BLEND)
+    bind(UNIT.bloom, gl.TEXTURE_2D, t.bloom[0]!.color)
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.viewport(0, 0, width, height)
+    programs.finish.use()
+    programs.finish.f('uBloomGain', 0.012 + 0.022 * frame.dusk)
+    fullscreen()
+    timer.end()
+  }
+
+  const view: GuraphView = {
+    timing: timer.ms,
+    measure: false,
+    get quality() { return quality },
+    set quality(q) { quality = clamp(q, 0.25, 1) },
+    resize(w, h, dpr) { css = [Math.max(1, w), Math.max(1, h), dpr] },
+    render,
+    dispose() {
+      unsubscribe()
+      gl.getExtension('WEBGL_lose_context')?.loseContext()
+    },
+  }
+  return view
+}
+
+if (LAYERS !== 8) throw new Error('the relief textures hold exactly eight layers')
