@@ -18,6 +18,8 @@ const LINGER = 2.2
 const PEEL = 0.5
 const TOP = 66
 const SIDE = 44
+/** Between a vessel and its sheet beside it: the scan still draws its ticks there, and the sheet has names on its left. */
+const GAP = 92
 /** Decibels at the edge of the little silhouette beside it. */
 const GAIN_SPAN = 12
 const GAIN_WIDTH = 11
@@ -79,8 +81,8 @@ export function createSheets(quill: Quill, ear: Listener, workshop: Workshop): S
     const above = box[1] - 40 - h
     if (above >= TOP) return [clamp((box[0] + box[2] - w) / 2, SIDE, width - w - SIDE), above]
     const beside = clamp((box[1] + box[3] - h) / 2, TOP, Math.max(TOP, height - h - 130))
-    if (box[2] + SIDE + 12 + w + SIDE <= width) return [box[2] + SIDE + 12, beside]
-    if (box[0] - SIDE - 12 - w >= SIDE) return [box[0] - SIDE - 12 - w, beside]
+    if (box[2] + GAP + w + SIDE <= width) return [box[2] + GAP, beside]
+    if (box[0] - GAP - w >= SIDE) return [box[0] - GAP - w, beside]
     return [clamp((box[0] + box[2] - w) / 2, SIDE, width - w - SIDE), TOP]
   }
 

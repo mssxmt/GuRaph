@@ -36,6 +36,8 @@ interface Star extends Strike {
 interface Echo {
   vessel: number
   born: number
+  /** Its wall is being rolled out, so what the teeth found is written there. */
+  rolled: boolean
   reading: Reading
 }
 interface Memory {
@@ -490,7 +492,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
         const reached = scan.radius - away(vessel)
         const fresh = scan.radius > 0 && reached >= 0 && reached < SCAN_SPEED * Math.max(0.05, frame.dt * 1.5)
         if (!fresh || echoes.some((e) => e.vessel === vessel.id && frame.time - e.born < 0.3)) continue
-        echoes.push({ vessel: vessel.id, born: frame.time - reached / SCAN_SPEED, reading: ear.survey(vessel.id, vessel.beats) })
+        echoes.push({ vessel: vessel.id, born: frame.time - reached / SCAN_SPEED, rolled: meant !== undefined, reading: ear.survey(vessel.id, vessel.beats) })
         if (meant) sheets.open(vessel.id, frame.time)
       }
     }
@@ -531,7 +533,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       inkFor(p.x + length, p.y)
       pen.strokeStyle = light(t.clay, alpha * (0.55 + 0.45 * flash))
       line(p.x, p.y, p.x + length, p.y)
-      if (labelled - p.y < 11) continue
+      if (echo.rolled || labelled - p.y < 11) continue
       labelled = p.y
       pen.fillStyle = light(t.clay, alpha * (0.6 + 0.4 * flash))
       write(`${noteName(t.hz)} ${t.peak.toFixed(2)}${t.marks > 1 ? ` ×${t.marks}` : ''}`, p.x + length + 5, p.y + 3, 9)
