@@ -1,5 +1,5 @@
 import type { App } from '../app/app.ts'
-import { COLS, ROWS } from '../core/contract.ts'
+import { COLS, ROWS, type Runtime } from '../core/contract.ts'
 import { clamp } from '../core/math.ts'
 import type { Floor } from './desk.ts'
 import { SLOW, STRAIGHT } from './engrave-image.ts'
@@ -13,6 +13,10 @@ import { createFinder } from './viewfinder.ts'
 const EVERY = 0.09
 /** Seconds a column is written before it stands under the comb. Sound that is on its way to the loudspeaker is written already. */
 const AHEAD = 0.12
+/** The same while the page is hidden. Steps come less evenly there, and a column that is missed sounds as it was a turn ago. */
+const HIDDEN = 0.4
+/** Seconds between two steps of a hidden page. */
+const STEP = 0.04
 /** Share of a picture that may be line. A room full of things would be one single cluster otherwise. */
 const COVER = 0.045
 /** What is left of a look in the next one. The grain of a camera is gone after three. */
@@ -154,13 +158,14 @@ async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLC
   /** Phase up to which the wall has been written. */
   let written = NaN
   const finder = overlay && createFinder(app, overlay, video, mirrored, track.label)
-  const leave = app.onFrame((_, { time, runtime }) => {
+  const step = (time: number, { vessels }: Runtime): void => {
     if (!isThere()) return void end()
     if (!looking && time - looked > EVERY && video.readyState >= 2) void look(time)
-    const wheel = runtime.vessels.get(pot.id)
+    const wheel = vessels.get(pot.id)
     if (!wheel) return
+    const ahead = document.hidden ? HIDDEN : AHEAD
     // Where the wall is twisted, some of it reaches the comb sooner.
-    const front = wheel.phase + Math.max(0, wheel.rate) * AHEAD + Math.abs(pot.twist) / 2
+    const front = wheel.phase + Math.max(0, wheel.rate) * ahead + Math.abs(pot.twist) / 2
     if (!(Math.abs(front - written) < 0.5)) written = front
     const from = Math.round(written * COLS)
     const n = Math.min(MOST, Math.floor(front * COLS) - from)
@@ -169,7 +174,30 @@ async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLC
     wrote ||= columns.some((x) => x > 0)
     workshop.expose(pot.id, from, n, columns)
     written = (from + n) / COLS
-  })
+  }
+  const leave = app.onFrame((_, { time, runtime }) => step(time, runtime))
+
+  let ringing = false
+  /**
+   * The window that is scanned often hides this page, and then there are no frames. Writing far enough ahead for the
+   * one tick a second that is left would make a camera that sees one picture a second.
+   */
+  const ring = async (): Promise<void> => {
+    if (ringing) return
+    ringing = true
+    try {
+      while (document.hidden) {
+        step(performance.now() / 1000, sound.runtime())
+        if (!scanned.has(pot)) return
+        await helper.ask('wait', { seconds: STEP })
+      }
+    } catch {
+      // Sent home in the middle of it.
+    } finally {
+      ringing = false
+    }
+  }
+
   const varnish = app.onPaint(() => {
     const wheel = app.frame.runtime.vessels.get(pot.id)
     if (wheel && !hands.watching) finder?.draw(pot, wheel.phase, sight, delay)
@@ -179,6 +207,7 @@ async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLC
   })
   const end = (): string => {
     leave()
+    document.removeEventListener('visibilitychange', ring)
     varnish()
     unsubscribe()
     helper.dismiss()
@@ -191,6 +220,9 @@ async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLC
     return wrote && !isEmpty ? '見えたものを刻みました' : '線が見つかりませんでした'
   }
   track.addEventListener('ended', () => app.menu.remark(end()))
+  document.addEventListener('visibilitychange', ring)
+  // Whoever picks another tab to be scanned is taken there at once.
+  void ring()
   return {
     source,
     get seconds() {

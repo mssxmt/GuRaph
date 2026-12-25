@@ -1,10 +1,11 @@
+import { vi } from 'vitest'
 import type { App } from '../../src/app/app.ts'
 import type { MenuLine } from '../../src/app/menu.ts'
 import type { Contact, FrameState, View, VesselRuntime } from '../../src/core/contract.ts'
 import { createWorkshop, emptyWorld } from '../../src/core/workshop.ts'
 import { plugKiln } from '../../src/kiln/plug.ts'
 
-/** A room without a page, with everything of the kiln in it. Its wheels go round for as long as a test says. */
+/** A room without a page, with everything of the kiln in it. Its wheels go round for as long as a test says; timers have to be fake. */
 export function openRoom() {
   const workshop = createWorkshop({ ...emptyWorld(3), bpm: 120 })
   const wheels = new Map<number, VesselRuntime>()
@@ -14,10 +15,21 @@ export function openRoom() {
   const lines = new Map<string, MenuLine>()
   const remarks: string[] = []
   const at: { touching: number | null } = { touching: null }
+  let last = 0
+  /** Turns the wheels to where they are now. */
+  function runtime(): FrameState['runtime'] {
+    const passed = performance.now() / 1000 - last
+    last += passed
+    for (const { id, beats, speed, kindled } of workshop.world.vessels) {
+      const rate = (speed * workshop.world.bpm) / 60 / beats
+      wheels.set(id, { ...wheels.get(id)!, phase: (wheels.get(id)?.phase ?? 0) + rate * passed, rate, burning: kindled })
+    }
+    return frame.runtime
+  }
   const app = {
     workshop, frame, keys, contacts: [] as Contact[], receivers: [],
     camera: { target: [0, 0, 0] },
-    sound: { running: true, output: { context: {} }, start: async () => {}, ignite: () => {}, touch: () => {}, release: () => {} },
+    sound: { running: true, output: { context: {} }, runtime, start: async () => {}, ignite: () => {}, touch: () => {}, release: () => {} },
     hands: { watching: false, held: { clay: 0 }, beholdAll: () => {} },
     menu: {
       add(_: string, line: MenuLine) {
@@ -39,13 +51,13 @@ export function openRoom() {
 
   /** Whatever was asked for elsewhere arrives between two frames. */
   const settled = (): Promise<void> => new Promise((done) => setImmediate(done))
-  async function pass(seconds: number, every = 1 / 60): Promise<void> {
+  /** Time goes by, a picture at a time or, with nobody looking, without any. */
+  async function pass(seconds: number, every = 1 / 60, seen = true): Promise<void> {
     for (let n = Math.round(seconds / every); n > 0; n--) {
-      frame.time += every
-      for (const { id, beats, speed, kindled } of workshop.world.vessels) {
-        const rate = (speed * workshop.world.bpm) / 60 / beats
-        wheels.set(id, { ...wheels.get(id)!, phase: (wheels.get(id)?.phase ?? 0) + rate * every, rate, burning: kindled })
-      }
+      await vi.advanceTimersByTimeAsync(1000 * every)
+      if (!seen) continue
+      app.sound.runtime()
+      frame.time = performance.now() / 1000
       for (const each of [...work]) each(every, frame)
       await settled()
     }

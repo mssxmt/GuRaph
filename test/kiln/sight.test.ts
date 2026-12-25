@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest'
-import type { Vessel, World } from '../../src/core/contract.ts'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { COLS, type Vessel, type World } from '../../src/core/contract.ts'
 import { createWorkshop, emptyWorld } from '../../src/core/workshop.ts'
 import { CHUNK } from '../../src/kiln/engrave-voice.ts'
 import type { Listener } from '../../src/kiln/microphone.ts'
@@ -22,29 +22,43 @@ vi.mock('../../src/kiln/microphone.ts', () => ({
 }))
 
 const pen = { setTransform: () => {}, drawImage: () => {}, getImageData: () => ({ data: null }) }
-/** Finds the lines, in a browser. */
+/** Finds the lines, in a browser, and has a clock of its own. */
 class Helper {
   onmessage: ((event: { data: unknown }) => void) | null = null
-  postMessage({ order: { picture: { width, height } } }: { order: { picture: { width: number; height: number } } }): void {
+  postMessage({ kind, order }: { kind: string; order: { seconds: number; picture: { width: number; height: number } } }): void {
+    const say = (answer: unknown): void => this.onmessage?.({ data: { answer } })
+    if (kind === 'wait') return void setTimeout(say, 1000 * order.seconds, null)
+    const { width, height } = order.picture
     const lines = new Float32Array(width * height).fill(1, width * 60, width * 63)
-    const answer = bar ? { lines, clays: new Int8Array(width * height).fill(2) } : null
-    queueMicrotask(() => this.onmessage?.({ data: { answer } }))
+    queueMicrotask(() => say(bar ? { lines, clays: new Int8Array(width * height).fill(2) } : null))
   }
   terminate(): void {}
 }
+class Page extends EventTarget {
+  hidden = false
+  createElement = () => ({ play: async () => {}, readyState: 4, videoWidth: 640, videoHeight: 480 })
+  hide(): void {
+    this.hidden = true
+    this.dispatchEvent(new Event('visibilitychange'))
+  }
+}
+let page: Page
 
 beforeEach(() => {
+  vi.useFakeTimers({ now: 0, toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   bar = false
+  page = new Page()
   const track = { label: 'desk', stop: () => {}, getSettings: () => ({}), addEventListener: () => {} }
   keyboard = { state: 'connected', name: '鍵盤', onmidimessage: null }
   vi.stubGlobal('navigator', {
     mediaDevices: { getUserMedia: async () => ({ getVideoTracks: () => [track] }) },
     requestMIDIAccess: async () => ({ inputs: new Map([['1', keyboard]]) }),
   })
-  vi.stubGlobal('document', { hidden: false, createElement: () => ({ play: async () => {}, readyState: 4, videoWidth: 640, videoHeight: 480 }) })
+  vi.stubGlobal('document', page)
   vi.stubGlobal('OffscreenCanvas', class { width = 0; getContext = () => pen })
   vi.stubGlobal('Worker', Helper)
 })
+afterEach(() => void vi.useRealTimers())
 
 /** A camera has been looking at the floor of an empty room for a second. */
 async function scanning() {
@@ -147,6 +161,37 @@ describe('while a camera writes a wall', () => {
     await press('KeyC')
     expect(names()).toEqual([])
     expect(remarks.at(-1)).toBe('線が見つかりませんでした')
+  })
+
+  test.each([
+    ['hidden on the way', false],
+    ['hidden before it begins, by the tab that was picked', true],
+  ])('the page may be %s, where frames come once a second: all that is heard has still been seen a moment ago', async (_, early) => {
+    bar = true
+    const { app, workshop, pass, press } = openRoom()
+    // Whatever changes on a wall is sent off to be heard when the sound is next asked how it is getting on.
+    const [written, told] = [new Set<number>(), new Float64Array(COLS).fill(-Infinity)]
+    workshop.subscribe((change) => {
+      if (change.kind === 'field') for (let k = 0; k < change.dirty.cols; k++) written.add((change.dirty.col0 + k) % COLS)
+    })
+    const { runtime } = app.sound
+    app.sound.runtime = () => {
+      for (const c of written) told[c] = performance.now()
+      written.clear()
+      return runtime()
+    }
+    if (early) page.hide()
+    await press('KeyC')
+    await pass(1, 1 / 60, !early)
+    if (!early) page.hide()
+    const pot = workshop.world.vessels[0]!
+    let late = 0
+    for (let k = 0; k < 2 * TURN * 50; k++) {
+      await pass(0.02, 0.02, k % 50 === 49)
+      const { phase } = runtime().vessels.get(pot.id)!
+      if (performance.now() - told[Math.floor((phase % 1) * COLS)]! > 1000) late++
+    }
+    expect(late).toBe(0)
   })
 
   test('and what it saw has gone again a turn ago, neither is that', async () => {

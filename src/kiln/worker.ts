@@ -32,6 +32,8 @@ const works = {
   sound: ({ sound, wall }: { sound: Sound; wall: Wall }, note: Note) => engraveSound(sound, wall, note),
   picture: ({ picture, wall, u }: { picture: Picture; wall: Wall; u: number }) => engravePicture(picture, wall, u),
   lines: ({ picture, room }: { picture: Picture; room: number }) => linesIn(picture, room, CAMERA),
+  /** The clock of a page that is hidden ticks once a second and no more. The one in here is not held back. */
+  wait: ({ seconds }: { seconds: number }) => new Promise<null>((done) => setTimeout(done, 1000 * seconds, null)),
 }
 export type Works = typeof works
 export type Order<K extends keyof Works> = Parameters<Works[K]>[0]
