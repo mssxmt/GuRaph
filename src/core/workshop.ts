@@ -237,8 +237,9 @@ export function createWorkshop(initial: World = emptyWorld()): Workshop {
           const fitted = fitPath(a, b, path)
           return { amount: old?.amount ?? 1, beats: beatsOf(fitted), path: fitted, zone: 'foot' }
         })
-        // A fire that never burns out never leaves: give the source a length once it has somewhere to go.
-        if (link && a.burn === 0) workshop.setBurn(from, 4)
+        // A fire that never burns out never leaves: give the source a length once it has somewhere to go. In beats and
+        // not in turns, or nothing would seem to happen for half a minute where the loop is a long one.
+        if (link && a.burn === 0) workshop.setBurn(from, Math.max(1, Math.round(16 / a.beats)))
         return link
       })
     },

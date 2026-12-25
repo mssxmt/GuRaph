@@ -141,6 +141,22 @@ describe('links', () => {
     expect(a.burn).toBeGreaterThan(0)
   })
 
+  test('a fire that would burn for ever is given about sixteen beats once it has somewhere to go', () => {
+    const shop = createWorkshop(emptyWorld(1))
+    const next = shop.raise(6, 0, 0)!
+    for (const [beats, turns] of [[4, 4], [8, 2], [16, 1], [3, 5], [32, 1]] as const) {
+      const from = shop.raise(0, 0, 0)!
+      shop.setBeats(from.id, beats)
+      shop.trail(from.id, next.id)
+      expect(shop.vessel(from.id)!.burn, `${beats} beats`).toBe(turns)
+      shop.sink(from.id)
+    }
+    const own = shop.raise(0, 0, 0)!
+    shop.setBurn(own.id, 7)
+    shop.trail(own.id, next.id)
+    expect(own.burn).toBe(7)
+  })
+
   test('only fire may return to where it came from', () => {
     const shop = createWorkshop(emptyWorld(1))
     const a = shop.raise(0, 0, 0)!
