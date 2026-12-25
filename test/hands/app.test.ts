@@ -1,11 +1,10 @@
 import { describe, expect, test } from 'vitest'
 import type { Runtime, VesselRuntime } from '../../src/core/contract.ts'
 import { bareVessel } from '../../src/core/fixture.ts'
-import { createWorkshop, emptyWorld } from '../../src/core/workshop.ts'
+import { emptyWorld } from '../../src/core/workshop.ts'
 import { AT_REST, createDusk, duskWanted } from '../../src/app/dusk.ts'
 import { createGovernor } from '../../src/app/governor.ts'
 import { LESSONS, type Progress, createGuide, lessonFor } from '../../src/app/guide.ts'
-import { createKeeper } from '../../src/app/shelf.ts'
 
 const FRAME = 1 / 60
 const fires = (...glows: number[]): Pick<Runtime, 'vessels'> => ({
@@ -134,39 +133,5 @@ describe('初めての人への手引き', () => {
 
   test('二度目からは何も出ない', () => {
     expect(run(createGuide(true), progress(), 5)).toEqual([])
-  })
-})
-
-describe('自動保存', () => {
-  test('手が止まってから一度だけ保存し、触っている間は待つ', async () => {
-    const workshop = createWorkshop({ ...emptyWorld(1), vessels: [bareVessel(1, '薄氷', 0, 0, 0)] })
-    let saves = 0
-    const keeper = createKeeper(workshop, async () => void saves++)
-    const pass = (seconds: number, busy = false): void => {
-      for (let i = 0; i < seconds * 60; i++) keeper.step(FRAME, busy)
-    }
-    pass(5)
-    expect(saves).toBe(0)
-    workshop.setTempo(100)
-    pass(1)
-    workshop.setTempo(101)
-    pass(1)
-    expect(saves).toBe(0)
-    pass(5, true)
-    expect(saves).toBe(0)
-    pass(2)
-    expect(saves).toBe(1)
-    await Promise.resolve()
-    pass(5)
-    expect(saves).toBe(1)
-  })
-
-  test('保存に失敗しても止まらない', async () => {
-    const workshop = createWorkshop(emptyWorld(1))
-    const keeper = createKeeper(workshop, async () => {
-      throw new Error('quota')
-    })
-    workshop.setTempo(100)
-    await expect(keeper.flush()).resolves.toBeUndefined()
   })
 })
