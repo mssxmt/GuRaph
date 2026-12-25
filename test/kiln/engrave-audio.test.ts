@@ -226,6 +226,11 @@ describe('the tempo a sound brings along', () => {
   test('is not asked for in a room that has one', () => {
     expect(brought(drums(120, 8), { open: false })[0]).toBeUndefined()
   })
+  test('is found behind a long stretch of next to nothing', () => {
+    const quiet = silence(46).map((_, i) => 0.002 * Math.sin(i * i * 0.37))
+    const [tempo] = brought(put(put(silence(58), quiet, 0), drums(120, 24), 46))
+    expect(tempo === undefined || Math.abs(tempo / 120 - 1) < 0.01 || Math.abs(tempo / 60 - 1) < 0.01, String(tempo)).toBe(true)
+  }, 30_000)
   test('what keeps no time has none: scattered strokes, a single one, surf, speech', () => {
     const scattered = silence(6)
     for (const at of [0, 0.41, 0.97, 1.32, 2.21, 2.52, 3.4, 3.93, 4.61, 5.37]) put(scattered, snare(), at)

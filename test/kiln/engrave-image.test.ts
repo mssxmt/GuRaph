@@ -114,6 +114,14 @@ describe('engraving a picture', () => {
       expect((high - low) / ROWS).toBeGreaterThan(0.4)
     }
   })
+  test('stripes that are all alike do not keep it busy for ever', () => {
+    for (const upright of [true, false])
+      for (const [apart, broad] of [[8, 2], [16, 4], [4, 1]] as const) {
+        const r = engrave(paint(256, 256, (x, y) => ((upright ? x : y) % apart < broad ? WHITE : BLACK)))
+        expect(r === null || reach(r).share < 0.6, `${apart}/${broad}`).toBe(true)
+      }
+  }, 20_000)
+
   test('an empty page engraves nothing', () => {
     expect(engrave(paint(256, 256, () => WHITE))).toBeNull()
     expect(engrave(paint(256, 256, () => null))).toBeNull()

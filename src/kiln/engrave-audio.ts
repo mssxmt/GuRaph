@@ -161,7 +161,7 @@ export function tempoOf(onsets: readonly Onset[], from: number, whole: number): 
   if (from < 0.05) for (let beats = 1; beats <= most; beats++) consider((60 * beats) / whole, 0, 1 - 0.5 * oddness(beats))
   if (best || onsets.length < 12) return best
   // Finer than what would carry the last stroke a quarter of a sixteenth away.
-  const fine = 1 + 1 / (16 * (FASTEST / 60) * (onsets.at(-1)!.at - from))
+  const fine = 1 + 1 / (16 * (FASTEST / 60) * (onsets.at(-1)!.at - onsets[0]!.at))
   for (let bpm: number = SLOWEST; bpm <= FASTEST; bpm *= fine) consider(bpm, onsets[0]!.at, 1)
   return best
 }

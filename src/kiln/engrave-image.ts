@@ -159,12 +159,13 @@ function linesOf({ l, paper }: Lab, w: number, h: number, room: number): Drawing
   const strong = out.toSorted()
   // The water rises until no more is above it than there is room for. Lines get thinner that way, but none of them breaks off.
   for (let share = 1.8; ; share *= 0.85) {
-    const least = Math.max(PAPER, strong[Math.max(0, Math.floor(strong.length - share * room))]!)
+    const top = strong.length - 1
+    const least = Math.max(PAPER, strong[clamp(Math.floor(strong.length - share * room), 0, top)]!)
     const pieces = piecesOf(out, w, least)
     const heaviest = pieces.reduce((m, p) => Math.max(m, p.weight), 0)
     // A speck is a click, and texture is a hundred of them.
     const kept = pieces.filter((p) => p.weight === heaviest || (p.cells.length >= 14 && p.weight > 0.02 * heaviest))
-    if (kept.reduce((sum, p) => sum + p.cells.length, 0) > room) continue
+    if (least < strong[top]! && kept.reduce((sum, p) => sum + p.cells.length, 0) > room) continue
     if (kept.length === 0) return null
     const above = kept.flatMap((p) => p.cells.map((i) => out[i]!)).toSorted((a, b) => a - b)
     const full = Math.max(1.2 * least, above[Math.floor(0.9 * (above.length - 1))]!)
