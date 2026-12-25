@@ -1,6 +1,7 @@
-import { CLAY_SPECS } from '../../core/contract.ts'
+import { CLAY_SPECS, SHARD_COLS, SHARD_ROWS } from '../../core/contract.ts'
 import { BLOCK, PART } from '../mesh.ts'
-import { COMMON, LAMPS, WALLS, vec3 } from './common.ts'
+import { MEND } from '../shards.ts'
+import { COMMON, LAMPS, WALLS, float, vec3 } from './common.ts'
 import { LEVELS, WELLS } from './ground.ts'
 import { HEAT } from './heat.ts'
 import { MATTER, STAR } from './matter.ts'
@@ -190,7 +191,17 @@ ${HEAT}
 ${PULSE}
 ${PROBE}
 uniform int uIndex;
+#ifdef SHARDS
+// Nobody looks through a shard for long. What a whole wall shows of the room behind it is left out, and with that a good
+// part of what there is to compile.
+const int uPlain = 1;
+#undef PROBED
+#define PROBED(i) false
+#undef FINGERS
+#define FINGERS 0
+#else
 uniform int uPlain;
+#endif
 in vec3 vP;
 in vec4 vG;
 out vec4 oColor;
@@ -270,6 +281,16 @@ float thicknessAt(vec2 uv, float layer) {
 ${WITHIN}
 #endif
 
+uniform vec4 uBroken; // the last blow: u, v; seconds since; force, 0 when all is healed
+#ifdef SHARDS
+in vec2 vAt;
+flat in vec4 vShares;
+flat in vec3 vEye; // where the eye is for somebody who sits on the shard
+#endif
+
+// What the fire leaves in a wall once it has gone.
+vec3 afterglow(int i, float share) { return incandescent(.33 + .36 * V6[i].w * share) * (1. - V1[i].z); }
+
 void main() {
   int i = uIndex;
   int part = int(vG.w + .5);
@@ -281,11 +302,27 @@ void main() {
   float turn = angleOf(u, v, twist, phase);
   float ang = turn * TAU;
   vec3 er = vec3(sin(ang), 0., cos(ang)), ea = vec3(cos(ang), 0., -sin(ang));
+#ifdef SHARDS
+  // The cut runs where half of the clay belongs to somebody else.
+  vec2 low = mix(vShares.xz, vShares.yw, vAt.x);
+  float mine = mix(low.x, low.y, vAt.y);
+  if (mine < .5) discard;
+  vec2 steep = vec2(mix(vShares.y - vShares.x, vShares.w - vShares.z, vAt.y) * ${float(SHARD_COLS)} / (TAU * w.x), (low.y - low.x) * ${float(SHARD_ROWS)} / H);
+  float cut = (mine - .5) / max(length(steep), 1.);
+  vec3 V = vEye - vP;
+#else
   vec3 V = uEye.xyz - vP;
+#endif
   float away = length(V);
   V /= away;
   float pixel = uMisc.x * away;
   float day = uMood.y;
+#ifdef SHARDS
+  // White-hot as it breaks, a dull line while it hangs there, and bright again as it closes. Never thinner than a pixel:
+  // multisampling does not smooth what is discarded, and from afar the line fell apart into dots.
+  float ardour = 9. * exp(-uBroken.z * 11.) + .55 + 2.6 * smoothstep(.42, .84, uBroken.z);
+  vec3 fresh = mix(vec3(1., .46, .10), vec3(1., .74, .40), clamp(ardour * .16, 0., 1.)) * ardour * (exp(-sq(cut / max(.0065, pixel * 1.3))) + .10 * exp(-cut / .022));
+#endif
   vec3 core = corePos(i);
   vec3 fromCore = vP - core;
   float dw = length(fromCore);
@@ -370,6 +407,7 @@ void main() {
       if (walls) {
         cave = walled(i, p, core, sun_, hot, seed);
         if (part == ${PART.inside}) scored(i, p, core, sun_, hot, seed, 1., cave.rgb, cave.a);
+        cave.rgb += afterglow(i, .8);
         if (uWithin > .99 && !PROBED(i)) {
           color = squash(max(cave.rgb, 0.));
           oColor = vec4(color, 1. - cave.a * (1. - max3(color)));
@@ -425,6 +463,7 @@ void main() {
       }
       keep *= 1. - min(max3(fire.light), 1.);
     }
+    if (part != ${PART.base}) color += afterglow(i, part == ${PART.lip} ? .62 : part == ${PART.inside} ? 1. - .45 * v : 1.);
 #ifdef WITHIN
     if (among && walls) {
       color = mix(color, cave.rgb, uWithin);
@@ -446,6 +485,11 @@ void main() {
       color = mix(color, mix(drawn * night, vec3(.045, .085, .13) * a, day), ray) + PULSE * climbing(i, height, pixel) * .5 * night;
       keep = mix(keep, 1. - a, ray);
     }
+#ifdef SHARDS
+    // The inner face is made to be looked at over the lip, and turned to the light it was one flat colour.
+    vec4 vein = texture(uGas, m * 1.3);
+    color = color * (.30 + 1.25 * sq(smoothstep(.22, .74, vein.r)) + .9 * pow(vein.g, 6.)) + fresh;
+#endif
     color = squash(max(color, 0.));
     oColor = vec4(color, 1. - keep * (1. - max3(color)));
     return;
@@ -684,6 +728,18 @@ void main() {
   shining = mix(shining, vec3(1., .42, .095) * (lg * (.035 + .22 * leaf) * (1. + 1.6 * hot) + (1. - glow) * night * (.03 + .10 * leaf)), s.gold);
   keep *= (1. - cover) * (1. - s.gold) * (1. - clamp(max3(F), 0., 1.));
 
+  // Water on the wall is a skin that never stops running down. It darkens the clay and mirrors whatever is around. Drops
+  // would say more plainly that it is wet, but drops of glass are notes here.
+  float wet = uPlain == 0 ? smoothstep(.12, 1., V2[i].z) * (1. - hot) : 0.;
+  if (wet > .003) {
+    vec4 run = texture(uGas, m * vec3(1.5, .30, 1.5) + vec3(0., TIME * .016, 0.)), fine = texture(uGas, m * vec3(5.2, .8, 5.2) + vec3(0., TIME * .045, 0.));
+    vec3 tilt = (run.gbr - .5) * .22 + (fine.gbr - .5) * .07;
+    N = normalize(N + (tilt - Nw * dot(tilt, Nw)) * wet);
+    rough = mix(rough, .03, .85 * wet);
+    color *= 1. - .30 * wet;
+    shining *= 1. - .30 * wet * day;
+    F += (1. - F) * (.016 + .30 * f5) * wet;
+  }
   rough = max(rough, calm(N));
 
   vec3 R = reflect(-V, N);
@@ -725,6 +781,20 @@ void main() {
   color += fire.light * (1. - cover);
   keep *= 1. - min(max3(fire.light) * 1.5, 1.);
 
+  // The fire has gone and the glaze pings: heat lingers in the wall around the star, and one plate after another lets go of its neighbours.
+  float cooling = V6[i].w;
+  if (uPlain == 0 && cooling > .004) {
+    float rise = (v - CORE_V) * H / max(w.x, .3), around = floor(TAU * V4[i].w / .17 + .5);
+    vec2 plate = plates(vec2(u * around, v * H / .17) + (texture(uGas, m * 1.3).gb - .5) * .3, around);
+    float after = plate.y * .94 - cooling, ping = after > 0. ? exp(-after * 26.) : 0.;
+    float fine = max(.0018, pixel * .8), crack = exp(-sq(plate.x * TAU * w.x / around / fine)) * .0018 / fine;
+    // Kept low: a wall that glows all over is the same orange pot whatever it is made of, and glass would turn into brick.
+    vec3 warm = (1. - glow) * (incandescent(.33 + ((bodyId == 0 || bodyId == 5 ? .24 : .34) / (1. + 1.4 * rise * rise) + (texture(uGas, m * .5).r - .5) * .34) * cooling)
+      + vec3(1., .62, .30) * (crack * (3.2 * ping + .30 * cooling) + .10 * ping * exp(-plate.x * 9.)));
+    color += warm;
+    keep *= 1. - min(max3(warm) * 1.5, 1.);
+  }
+
   // ---- what a hand can do here
   if (uPlain == 0) {
     // The teeth of the comb, ruled into the wall as hairlines. Always drawn they would turn the vessel into a gauge, so
@@ -763,6 +833,17 @@ void main() {
     keep = mix(keep, through_ * (1. - a), ray);
     color = mix(color, vec3(.045, .085, .13), min(line_ * .5, .9) * day) + PULSE * line_ * night;
     keep *= 1. - min(line_, 1.);
+  }
+
+  // Gold that has only just been laid is still hot, and a light runs through all of it, away from the blow.
+  if (uBroken.w > 0.) {
+#ifdef SHARDS
+    color += fresh + vec3(1., .50, .13) * s.gold * ardour * .35;
+    keep *= 1. - min(max3(fresh), 1.);
+#else
+    float since = uBroken.z - ${float(MEND)}, run = abs(fract(u - uBroken.x + .5) - .5) * TAU * w.x + abs(v - uBroken.y) * H;
+    color += vec3(1., .50, .13) * s.gold * (2.2 * exp(-since * 2.3) + 6. * exp(-sq((run - since * 2.8) / .11)) * exp(-since * .7));
+#endif
   }
 
   color = squash(max(color, 0.));

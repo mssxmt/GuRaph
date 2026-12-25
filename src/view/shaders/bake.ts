@@ -132,12 +132,17 @@ void main() {
  *
  * A line of light keeps an eighth of its brightness when it is averaged over eight texels, a loose spark a sixty-fourth.
  * Sparks are what is left of a fold that the sheet was too coarse for; blurred by a mirror each became a coloured lamp.
+ *
+ * A fold thinner than the gap between two samples is hit, missed and hit again while it crosses their rows, and every colour
+ * misses it somewhere else: the net of blown glass hung in the sky as strings of red, green and blue beads. What lies flat
+ * enough for that is joined along its slope first. Steeper lines cross a row with each texel and need no help.
  */
 export const SIFT_FRAG = /* glsl */ `
 precision highp float;
 uniform sampler2D uSource;
 uniform vec4 uPart; // the part of it that the light lies on: its size, and that of the wide strands above it, or 0
 uniform float uClear;
+uniform float uJoin; // 0: not worth its time while a hand is moving
 in vec2 vUv;
 layout(location = 0) out vec4 oMap;
 layout(location = 1) out vec4 oNext;
@@ -148,17 +153,41 @@ vec4 light(vec2 uv) {
   if (uPart.z > 0.) c += textureLod(uSource, vec2(0., uPart.y) + clamp(uv * uPart.zw, h, uPart.zw - h), 0.);
   return c;
 }
+vec4 joined(vec2 uv, vec2 t, vec4 c, out float much) {
+  vec4 best = vec4(0);
+  vec2 way = vec2(t.x, 0.);
+  float most = 0.;
+  for (int d = -4; d < 5; d++) {
+    vec2 along = t * vec2(1., .02 * float(d * (1 + abs(d) * 3))) * (d == 0 ? 2.8 : 1.6);
+    vec4 ahead = vec4(0), behind = vec4(0);
+    for (int k = 0; k < 4; k++) {
+      ahead += light(uv + along * (float(k) + .5));
+      behind += light(uv - along * (float(k) + .5));
+    }
+    // A spark or the end of a line has nothing on at least one side, and stays what it is.
+    vec4 line = min(ahead, behind) / 4.;
+    float b = dot(line.rgb, BRIGHT);
+    if (b > most) { most = b; best = line; way = along; }
+  }
+  vec4 beside = vec4(0);
+  for (int k = 0; k < 6; k++) beside += light(uv + way * float(k % 3 - 1) * 2. + vec2(0., k < 3 ? 2.6 : -2.6) * t) / 6.;
+  much = smoothstep(1.03, 1.3, most / max(dot(beside.rgb, BRIGHT), .001));
+  return mix(c, best, much);
+}
 vec3 clear(vec4 c) { return c.rgb * clamp(c.a / max(dot(c.rgb, BRIGHT), 1e-5), 0., 1.); }
 void main() {
   vec2 t = 1. / (vec2(textureSize(uSource, 0)) * uPart.xy);
   vec4 all = light(vUv), around = vec4(0);
   for (int k = 0; k < 9; k++) around += light(vUv + vec2(k % 3 - 1, k / 3 - 1) * 2.67 * t) / 9.;
-  vec3 c = min(all.rgb, around.rgb * 7.);
+  float much = 0.;
+  vec4 whole = all;
+  if (uJoin > .5 && dot(around.rgb, BRIGHT) > .0015) whole = joined(vUv, t, all, much);
+  vec3 c = min(whole.rgb, around.rgb * 7.);
   if (uClear > .5) {
     vec3 k = .25 * (clear(light(vUv + .6 * t * vec2(1., .5))) + clear(light(vUv + .6 * t * vec2(-.5, 1.))) + clear(light(vUv + .6 * t * vec2(-1., -.5))) + clear(light(vUv + .6 * t * vec2(.5, -1.))));
-    k = min(k, clear(around) * 7.);
+    k = min(mix(k, clear(whole), much), clear(around) * 7.);
     k /= 1. + max(max(k.r, k.g), k.b) / 9.;
-    c = max(c - clear(all), 0.) + k * smoothstep(.5, 2.2, dot(k, BRIGHT));
+    c = max(c - clear(whole), 0.) + k * smoothstep(.5, 2.2, dot(k, BRIGHT));
   }
   oMap = oNext = vec4(c, 1.);
 }

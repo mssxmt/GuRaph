@@ -8,6 +8,7 @@ import { type Stance, combPoint, combReach, stanceOf } from '../hands/stance.ts'
 import { Fingers, MAX_TOUCHES } from './fingers.ts'
 import { createEngravings } from './engravings.ts'
 import { type End, createWeave } from './links.ts'
+import { type Fracture, createFractures } from './fracture.ts'
 import { WHOLE, holdsAny, packLayers, smear, smearOf, splitDirty, unionDirty } from './field.ts'
 import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced, post } from './gl.ts'
 import { createLamps } from './lamps.ts'
@@ -16,6 +17,7 @@ import { type Grid, sweepGrid } from './mesh.ts'
 import { Needles } from './needles.ts'
 import { CORE_V, LUT_N, elevationTable } from './rays.ts'
 import { GAS_FRAG } from './shaders/bake.ts'
+import { MEND, SEAMS_GLOW } from './shards.ts'
 import { GLOW_FRAG, GLOW_VERT, LINE_FRAG, LINE_VERT, POST_FRAG, POST_VERT } from './shaders/comb.ts'
 import {
   EMBER_START, FAR, HEAD_FLOATS, HISTORY, HISTORY_RATE, MAX_SCANS, NEAR, SCAN_START, SCENE_FLOATS, TEETH_W, TOUCH_START,
@@ -27,6 +29,7 @@ import { MOUND_FRAG, MOUND_SHEET, MOUND_VERT } from './shaders/mound.ts'
 import { SCAN_SHOWS } from './shaders/probe.ts'
 import { TONGUES_FRAG } from './shaders/sky.ts'
 import { AIR_FRAG, DEVELOP_FRAG, DOWN_FRAG, ENLARGE_FRAG, FINISH_FRAG, UP_FRAG } from './shaders/post.ts'
+import { BREAK_FRAG, BREAK_VERT, SHARDS_FRAG, SHARDS_VERT } from './shaders/shards.ts'
 import { VESSEL_FRAG, VESSEL_VERT, WITHIN_FRAG } from './shaders/vessel.ts'
 import { createTiles, heldClay } from './tiles.ts'
 
@@ -66,9 +69,13 @@ interface Slot {
   /** When it left the floor, on the clock of the view, and how much of it is there. */
   born: number
   presence: number
+  /** How far it had turned in the last picture. */
+  turned: number
   /** Seconds since a scan reached its foot, and how strong it was. */
   probed: number
   echo: number
+  /** The last blow it took, as long as something of that can be seen. */
+  broken: Fracture | null
   /** The outline last sent to the GPU, and what it was derived from. */
   outline: Float32Array
   stood: readonly [spread: number, wind: number, height: number, open: number]
@@ -98,10 +105,13 @@ export interface GuraphView extends View {
   /** GPU milliseconds of each pass since `measure` was last switched on. */
   readonly timing: Readonly<Record<string, number>>
   measure: boolean
+  /** False for the first moments, while the programs that a first picture can do without are still being compiled. */
+  readonly complete: boolean
 }
 
-/** longSide: a film has time enough to work out every pixel of a larger picture; while somebody is playing nobody has. */
-export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSide = LONG_SIDE): GuraphView {
+/** film: the long side of the picture. A film has time enough to work out every pixel of it; while somebody is playing nobody has. */
+export function createView(canvas: HTMLCanvasElement, workshop: Workshop, film?: number): GuraphView {
+  const longSide = film ?? LONG_SIDE
   const gl = canvas.getContext('webgl2', {
     alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance',
   })!
@@ -121,7 +131,6 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
 
   const programs = {
     vessel: program('vessel', VESSEL_VERT, VESSEL_FRAG),
-    within: program('within', VESSEL_VERT, WITHIN_FRAG),
     swell: program('swell', SCREEN_VERT, SWELL_FRAG),
     ground: program('ground', SCREEN_VERT, GROUND_FRAG),
     sky: program('sky', SCREEN_VERT, `#define MIRROR\n${GROUND_FRAG}`),
@@ -208,6 +217,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     return { vao, count: indices.length, size: [around, up] }
   }
   const hill = sheetOf(MOUND_SHEET)
+  const fractures = createFractures(gl)
   const weave = createWeave(gl, program, sheetOf, UNIT.work)
   const lamps = createLamps(gl, program, sheetOf, { lamp: UNIT.lamp, work: UNIT.work, bend: UNIT.scene, shine: UNIT.image }, timer)
 
@@ -313,7 +323,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     if (layer === undefined) return null
     const slot: Slot = {
       layer, field: WHOLE, smear: 0, clear: false, shape: true, lamp: 'none', due: 0, tuning: '', needles: new Needles(teethOf(vessel, workshop.world)),
-      born: clock + 0.09 * births++, presence: 0, probed: Infinity, echo: 0, outline: new Float32Array(PROFILE_N), stood: [0, 0, 0, 0],
+      born: clock + 0.09 * births++, presence: 0, turned: 0, probed: Infinity, echo: 0, broken: null, outline: new Float32Array(PROFILE_N), stood: [0, 0, 0, 0],
     }
     slots.set(vessel.id, slot)
     return slot
@@ -322,6 +332,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     const slot = slots.get(id)
     if (!slot) return
     slots.delete(id)
+    if (slot.broken) fractures.end(slot.broken)
     fingers.forget(id)
     free.unshift(slot.layer)
   }
@@ -339,7 +350,12 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
       if (s) s.field = s.field ? unionDirty(s.field, change.dirty) : change.dirty
     } else if (change.kind === 'shatter') {
       const s = slots.get(change.info.id)
-      if (s) s.field = WHOLE
+      const vessel = workshop.world.vessels.find((v) => v.id === change.info.id)
+      if (s && vessel) {
+        s.field = WHOLE
+        if (s.broken) fractures.end(s.broken)
+        s.broken = fractures.begin(change.info, vessel, s.turned)
+      }
     }
   })
 
@@ -469,6 +485,11 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
       const open = unfolded(age)
       probe(slot, vessel, frame)
       slot.presence = smoothstep(0, 0.45, age)
+      slot.turned = at.phase
+      if (slot.broken && (slot.broken.since += frame.dt) > SEAMS_GLOW) {
+        fractures.end(slot.broken)
+        slot.broken = null
+      }
       if (slot.shape || slot.stood[0] !== at.spread || slot.stood[1] !== at.wind || slot.stood[2] !== at.height || slot.stood[3] !== open) {
         uploadShape(slot, at, open)
         // A swaying or swelling vessel keeps its map of light: the marks move with the wall, only the stored shape bends them anew.
@@ -604,7 +625,9 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
         const tip = wallAtComb(at, v, needles.relief[i]!)
         const idle = night * (0.05 * (0.25 + glow) + 0.34 * reached)
         // In daylight a beam cannot outshine the room, so it is drawn as ink: a hair of grey that takes on colour when struck.
-        const ink = Math.min(1, 0.34 + 0.6 * Math.min(1, e * 1.6) + 0.4 * reached) * day
+        // Teeth closer together than a few pixels would add up to a grey board with a hard upper edge.
+        const apart = clamp(room / (0.009 * far), 0, 1) ** 1.5
+        const ink = Math.min(1, 0.34 * apart + 0.6 * Math.min(1, e * 1.6) + 0.4 * reached) * day
         const beam = shine * (1 - 0.85 * day)
         const tone = (c: number): number => (0.16 + 0.10 * c + 0.30 * c * e) * ink
         lines.push(
@@ -624,6 +647,19 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
         // Seen from an arm's length away it fills half the picture: at full strength its face was a white plate. And there it
         // stands before the open sky, whose clouds must not be seen through it; from outside there is a wall between them.
         glows.push(core[0], core[1], core[2], STAR_R * CORONA, glow, here * Math.max(glow, night) * (1 - 0.5 * within * glow), here * within, 1, heat, slot.layer * 0.173 + 0.1, run?.level ?? 0, 0)
+      if (slot.broken) {
+        // The star shines out through the wall that is no longer there, and the gold flies.
+        const { since, force, sparks } = slot.broken
+        const flash = Math.exp(-since * 8) * (0.4 + 0.6 * force) * here
+        if (flash > 0.01) glows.push(core[0], core[1], core[2], 1.9, 1.5 * flash, 0.86 * flash, 0.42 * flash, 0, 0, 0, 0, 1)
+        for (let k = 0; k < sparks.length; k += 7) {
+          const left = 1 - since / sparks[k + 6]!
+          if (left <= 0) continue
+          const run = (1 - Math.exp(-3 * since)) / 3
+          const bright = left * left * (0.5 + 0.5 * night) * (0.6 + 0.4 * Math.sin(k + since * 60))
+          glows.push(sparks[k]! + sparks[k + 3]! * run, sparks[k + 1]! + sparks[k + 4]! * run, sparks[k + 2]! + sparks[k + 5]! * run, 0.045 + 0.05 * left, bright, 0.52 * bright, 0.13 * bright, 0, 0, 0, 0, 0)
+        }
+      }
     }
     for (let k = arcs.length - 1; k >= 0; k--) {
       const arc = arcs[k]!
@@ -683,6 +719,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
 
   const away = (a: Actor, eye: Vec3): number => Math.hypot(a.at.x - eye[0], a.at.z - eye[2])
   const seeThrough = (a: Actor): boolean => SEE_THROUGH[a.vessel.body]! || a.slot.probed < SCAN_SHOWS
+  const inPieces = ({ slot: { broken } }: Actor): boolean => broken !== null && broken.since < MEND && late !== null && late.shards.ready && late.breaks.ready
 
   /** pixel: angle of one, or 0 for the reflection. */
   function drawVessels(actors: readonly Actor[], which: readonly Actor[], eye: Vec3, pixel: number): void {
@@ -690,19 +727,78 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
       if (a.slot.presence < 0.002) continue
       const size = a.at.girth / (pixel * Math.max(away(a, eye), 0.1))
       const mesh = pixel ? meshes.find((m) => size < m.upTo)!.mesh : mirrorMesh
-      const within = pixel ? insideOf(a.at, eye) : 0
-      gl.bindVertexArray(mesh.vao)
-      const part = (p: Program, from: number, to: number): void => {
+      const within = pixel && late?.within.ready ? insideOf(a.at, eye) : 0
+      const { broken } = a.slot
+      const take = (p: Program): void => {
         p.use()
         p.i('uPlain', pixel ? 0 : 1)
         p.i('uRows', mesh.rows)
         p.i('uIndex', actors.indexOf(a))
         p.f('uWithin', within)
+        p.f('uBroken', broken?.u ?? 0, broken?.v ?? 0, broken?.since ?? 0, broken?.force ?? 0)
+      }
+      if (broken && inPieces(a)) {
+        const { shards, breaks } = late!
+        gl.bindVertexArray(broken.vao)
+        take(shards.program)
+        gl.cullFace(gl.FRONT)
+        shards.program.i('uFace', 1)
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, broken.count)
+        gl.cullFace(gl.BACK)
+        shards.program.i('uFace', 0)
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, broken.count)
+        gl.disable(gl.CULL_FACE)
+        take(breaks.program)
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, broken.seams)
+        gl.enable(gl.CULL_FACE)
+        continue
+      }
+      gl.bindVertexArray(mesh.vao)
+      const part = (p: Program, from: number, to: number): void => {
+        take(p)
         gl.drawElements(gl.TRIANGLES, to - from, gl.UNSIGNED_INT, from * 4)
       }
-      if (!pixel || !isUnderLip(a.at, eye)) part(programs.vessel, 0, within ? mesh.inner : mesh.count)
-      if (within) part(programs.within, mesh.inner, mesh.count)
+      if (within < 1 || !isUnderLip(a.at, eye)) part(programs.vessel, 0, within ? mesh.inner : mesh.count)
+      if (within) part(late!.within.program, mesh.inner, mesh.count)
     }
+  }
+
+  /**
+   * What nobody needs before climbing into a vessel. Compiled with the rest it held the first picture back by half a second
+   * on the first day, so it follows once that picture stands. Until it is there the program for the outside draws the inner
+   * side too, as it does for those who only look in.
+   */
+  interface Late { program: Program; practise: (() => void)[]; ready: boolean }
+  let late: { within: Late; shards: Late; breaks: Late } | null = null
+  let pictures = 0
+  function fetch(): void {
+    if (!late) {
+      if (!film && ++pictures < 3) return
+      late = {
+        within: lately(program('within', VESSEL_VERT, WITHIN_FRAG), () => gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_INT, 0), mirrorMesh.vao, false),
+        shards: lately(program('shards', SHARDS_VERT, SHARDS_FRAG), () => gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 1), fractures.sample.vao, true),
+        breaks: lately(program('breaks', BREAK_VERT, BREAK_FRAG), () => gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 1), fractures.sample.vao, true),
+      }
+    }
+    // One step a frame, as each of them stops the picture for a moment on the first day. A film waits: it has no second first frame.
+    for (;;) {
+      const next = Object.values(late).find((l) => !l.ready && (film || l.program.ready))
+      if (!next) return
+      next.practise.shift()!()
+      next.ready = next.practise.length === 0
+      if (!film) return
+    }
+  }
+  function lately(p: Program, draw: () => void, vao: WebGLVertexArrayObject, mirrored: boolean): Late {
+    const once = (target: 'main' | 'mirror', blend: boolean) => (): void => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, targets![target].framebuffer)
+      if (blend) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA) }
+      p.use()
+      gl.bindVertexArray(vao)
+      draw()
+      gl.disable(gl.BLEND)
+    }
+    return { program: p, practise: [once('main', false), once('main', true), ...(mirrored ? [once('mirror', false)] : [])], ready: false }
   }
 
   /**
@@ -725,11 +821,11 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.mirror.framebuffer)
     triangle(programs.vessel, mirrorMesh.vao)
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
-    for (const p of [programs.vessel, programs.within]) triangle(p, mirrorMesh.vao)
+    triangle(programs.vessel, mirrorMesh.vao)
     strip(programs.post, postVao)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-    for (const p of [programs.vessel, programs.within]) triangle(p, mirrorMesh.vao)
+    triangle(programs.vessel, mirrorMesh.vao)
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.image.framebuffer)
     strip(programs.line, lineVao)
     strip(programs.glow, glowVao)
@@ -750,6 +846,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     allocate()
     const t = targets!
     if (!rehearsed) rehearse(t)
+    fetch()
     timer.poll()
     const actors = gather(frame)
     remember(actors, frame.dt)
@@ -764,7 +861,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
 
     throwLight(actors)
     // From inside a wall that lets nothing through there is no floor to be seen, no mirror image, and hardly a neighbour.
-    const cave = actors.find((a) => !seeThrough(a) && isUnderLip(a.at, eye))
+    const cave = actors.find((a) => !seeThrough(a) && !inPieces(a) && isUnderLip(a.at, eye))
     const fromNear = actors.filter((a) => !cave || a === cave || peepsOver(a.at, { at: cave.at, eye })).sort((a, b) => away(a, eye) - away(b, eye))
     const clear = fromNear.filter(seeThrough).reverse()
 
@@ -951,6 +1048,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
 
   const view: GuraphView = {
     get timing() { return timer.ms },
+    get complete() { return late !== null && Object.values(late).every((l) => l.ready) },
     get measure() { return timer.enabled },
     set measure(on) { if (on && !timer.enabled) timer.clear(); timer.enabled = on },
     get quality() { return quality },

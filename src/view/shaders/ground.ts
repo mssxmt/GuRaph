@@ -168,6 +168,9 @@ float occlusion(vec3 p, vec3 n) {
       float l2 = dot(d, d);
       open *= 1. - V5[i].z * clamp(max(dot(n, d), 0.) / sqrt(l2) * R * R / l2, 0., 1.) * (k == 0 ? .72 : .5);
     }
+    // the gap under the foot: without it a vessel has no weight
+    float foot = wallAt(i, 0.).x;
+    open *= 1. - .62 * V5[i].z * smoothstep(foot + .16, foot - .10, length(p.xz - axisAt(i, 0.)));
   }
   return open;
 }
