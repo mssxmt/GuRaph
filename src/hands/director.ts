@@ -328,11 +328,14 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
         const long = Math.hypot(dx, dz) || 1e-6
         const s = ((b.x - eye[0]) * dx + (b.z - eye[2]) * dz) / (long * long)
         if (s < 0.05 || s > 0.95) continue
-        const over = lerp(eye[1], target[1], s) - b.height
-        if (over > 0) continue
         const aside = Math.abs((b.x - eye[0]) * dz - (b.z - eye[2]) * dx) / long
-        // Seen from here, a vessel half way hides twice its own width.
-        sum += 2 * clamp((b.girth / s + 0.8 * focus.girth - aside / s) / (1.6 * focus.girth), 0, 1)
+        // Seen from here, a vessel half way hides twice its own width, and reaches twice as far up from the eye.
+        const broad = clamp((b.girth / s + 0.8 * focus.girth - aside / s) / (1.6 * focus.girth), 0, 1)
+        const half = Math.tan((camera.fov * TAU) / 2) * camera.distance
+        const [foot, top] = [clamp(target[1] - half, 0, 0.9 * focus.height), Math.min(target[1] + half, focus.height)]
+        const tall = (eye[1] + (b.height - eye[1]) / s - foot) / (top - foot)
+        // A foot that stands behind somebody's shoulder gives the room its depth.
+        sum += 2 * broad * smoothstep(0.1, 0.45, tall)
       }
     }
     return sum
