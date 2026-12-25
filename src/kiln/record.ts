@@ -55,8 +55,15 @@ export async function startRecording(app: App, overlay: HTMLCanvasElement | null
     if (!document.hidden) requestAnimationFrame(paint)
   })
 
-  const ears = (output.context as AudioContext).createMediaStreamDestination()
+  const audio = output.context as AudioContext
+  const ears = audio.createMediaStreamDestination()
   output.connect(ears)
+  // Between a processor that broke and the next one nothing arrives at all. No time passes on the tape then, and
+  // everything after it would be heard before it is seen.
+  const hush = audio.createConstantSource()
+  hush.offset.value = 0
+  hush.connect(ears)
+  hush.start()
   const stream = new MediaStream([...paper.captureStream().getVideoTracks(), ...ears.stream.getAudioTracks()])
   const recorder = new MediaRecorder(stream, {
     mimeType: type, videoBitsPerSecond: bitrateFor(paper.width, paper.height), audioBitsPerSecond: 256_000,
@@ -83,9 +90,15 @@ export async function startRecording(app: App, overlay: HTMLCanvasElement | null
         })
       }
       rest()
-      output.disconnect(ears)
+      hush.stop()
       for (const track of stream.getTracks()) track.stop()
       paper.width = paper.height = 0
+      try {
+        output.disconnect(ears)
+      } catch (error) {
+        // Nobody listens any more, and the film is there. It would be gone if this went any further.
+        console.warn(error)
+      }
       if (failure && parts.length === 0) throw failure
       return { film: new Blob(parts, { type }), ending: type.startsWith('video/mp4') ? '.mp4' : '.webm' }
     },

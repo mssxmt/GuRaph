@@ -22,6 +22,8 @@ export function createSoundHost(): SoundHost {
   const shots: Float64Array[] = []
   let workshop: Workshop | null = null
   let context: AudioContext | null = null
+  /** Every processor sounds through this one: whoever records it must not have to notice that one took over from another. */
+  let output: GainNode | null = null
   let node: AudioWorkletNode | null = null
   let starting: Promise<void> | null = null
   /** The performance as it was last written down in full. */
@@ -66,14 +68,19 @@ export function createSoundHost(): SoundHost {
   }
 
   async function open(): Promise<void> {
-    const audio = new AudioContext({ latencyHint: 'interactive' })
-    // Asked for now, while the gesture that allows it is still fresh; loading the module may take longer than that.
-    const resumed = audio.resume()
-    await audio.audioWorklet.addModule(workletUrl)
-    await resumed
-    context = audio
+    if (context) await context.resume()
+    else {
+      const audio = new AudioContext({ latencyHint: 'interactive' })
+      // Asked for now, while the gesture that allows it is still fresh; loading the module may take longer than that.
+      const resumed = audio.resume()
+      await audio.audioWorklet.addModule(workletUrl)
+      await resumed
+      context = audio
+      output = audio.createGain()
+      output.connect(audio.destination)
+    }
     advance()
-    seat(audio)
+    seat(context)
   }
 
   /** Hands the performance over to a processor of its own. */
@@ -88,7 +95,7 @@ export function createSoundHost(): SoundHost {
       if (shots.length > KEEP) shots.shift()
     }
     processor.onprocessorerror = () => replace(audio)
-    processor.connect(audio.destination)
+    processor.connect(output!)
     node = processor
     if (workshop) scribe.begin(workshop.world)
     post({ kind: 'volume', volume })
@@ -115,9 +122,7 @@ export function createSoundHost(): SoundHost {
     last = performance.now()
     const lasted = last - broke
     broke = last
-    if (lasted > PROOF) return seat(audio)
-    context = null
-    void audio.close()
+    if (lasted > PROOF) seat(audio)
   }
 
   /** Run the silent clock up to the present. */
@@ -162,7 +167,7 @@ export function createSoundHost(): SoundHost {
       return node !== null && context?.state === 'running'
     },
     get output() {
-      return node
+      return output
     },
     start,
     attach(next) {
