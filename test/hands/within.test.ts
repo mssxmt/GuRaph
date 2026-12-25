@@ -84,6 +84,53 @@ describe('器の中に入る', () => {
     expect(isIn(stage, 1)).toBe(false)
   })
 
+  test('壁を抜けて入ったあと引いて出ると、壁から離れた所に立ち、また吸い込まれない', () => {
+    // It sits off its axis, so that the wall comes and goes.
+    const stage = createStage(world({ ...jar(1), lean: 1, kindled: true }))
+    const p = stage.wall(1, 0, 0.5)
+    stage.sound.play()
+    for (let i = 0; i < 600 && stage.hands.within === null; i++) {
+      stage.hands.zoom(0.95, p.x, p.y)
+      stage.wait(1 / 60)
+    }
+    expect(stage.hands.within).toBe(1)
+    stage.wait(3)
+    for (let i = 0; i < 90 && stage.hands.within !== null; i++) {
+      stage.hands.zoom(1.05, middle.x, middle.y)
+      stage.wait(1 / 60)
+    }
+    for (let i = 0; i < 300; i++) {
+      stage.wait(1 / 60)
+      expect(stage.hands.within).toBeNull()
+    }
+    expect(clearanceOf(stage.stance(1), eyeOf(stage.hands.rig.camera))).toBeGreaterThan(0.6)
+  })
+
+  test('入るときも出るときも、指が動き続けていても途中で止まらない', () => {
+    const stage = createStage()
+    const p = stage.wall(1, 0, 0.5)
+    const pinch = (factor: number, seconds: number): void => {
+      for (let i = 0; i < seconds * 60; i++) {
+        stage.hands.zoom(factor, p.x, p.y)
+        stage.hands.scroll(2, 1)
+        stage.wait(1 / 60)
+      }
+    }
+    pinch(0.95, 4)
+    expect(stage.hands.within).toBe(1)
+    stage.wait(3)
+    const byPinch = structuredClone(stage.hands.rig.camera)
+    const other = createStage()
+    other.hands.enter(1)
+    other.wait(4)
+    // The same seat as with the key: level with the star, not looking down from where the finger happened to be.
+    expect(byPinch.pitch).toBeCloseTo(other.hands.rig.camera.pitch, 3)
+    for (let i = 0; i < 90 && stage.hands.within !== null; i++) pinch(1.05, 1 / 60)
+    pinch(1.05, 1)
+    stage.wait(4)
+    expect(stage.hands.within).toBeNull()
+  })
+
   test('口から覗き込んで降りていっても、中に入ったことになる', () => {
     const stage = createStage()
     stage.hands.rig.glide({ target: [0, 2.3, 0], pitch: 0.24, distance: 1.2 }, 0.1)
