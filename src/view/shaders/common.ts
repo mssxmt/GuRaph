@@ -10,6 +10,8 @@ export const LAMP_W = 4096
 export const LAMP_H = 2048
 export const LAMP_LARGE = 4
 export const HISTORY = 512
+export const NEAR = 0.05
+export const FAR = 90
 export const HISTORY_RATE = 60
 /** Ground speed of the waves the sound sends out, world units per second. */
 export const WAVE_SPEED = 2.4
@@ -38,6 +40,8 @@ const float RELIEF_PRESS = ${float(RELIEF_PRESS)};
 const float BEAT_UNITS = ${float(UNITS_PER_BEAT)};
 const float CORE_V = ${float(CORE_V)};
 const float CORE_R = 0.0026;
+const float NEAR = ${float(NEAR)};
+const float FAR = ${float(FAR)};
 const float WALL = 0.036;
 // A far sun, low behind the vessels to the right: it draws crescents on them once the room has opened.
 const vec3 SUN = vec3(.4155, .2198, -.8826);
@@ -65,6 +69,8 @@ layout(std140) uniform Scene {
 #define SUNLIGHT smoothstep(.22, .8, uMood.w)
 
 float sq(float x) { return x * x; }
+/** What the depth buffer holds, back in world units along the axis of the camera. */
+float reachOf(float depth) { return 2. * NEAR * FAR / (FAR + NEAR - (depth * 2. - 1.) * (FAR - NEAR)); }
 float max3(vec3 c) { return max(c.r, max(c.g, c.b)); }
 float luma(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
 float hash11(float p) { p = fract(p * .1031); p *= p + 33.33; p *= p + p; return fract(p); }

@@ -14,9 +14,8 @@ void main() {
   vec3 ray = uRayZ.xyz + ndc.x * uRayX.xyz + ndc.y * uRayY.xyz;
   float len = length(ray);
   vec3 rd = ray / len;
-  float z = textureLod(uDepth, vUv, 0.).r * 2. - 1.;
-  const float near = .05, far = 90.;
-  float reach = z > .99999 ? 40. : 2. * near * far / (far + near - z * (far - near)) * len;
+  float depth = textureLod(uDepth, vUv, 0.).r;
+  float reach = depth > .999995 ? 40. : reachOf(depth) * len;
   if (rd.y < 0.) reach = min(reach, -ro.y / rd.y);
   reach = min(reach, 24.);
   vec3 sum = vec3(0);

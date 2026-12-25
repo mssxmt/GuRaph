@@ -13,7 +13,7 @@ import { Needles } from './needles.ts'
 import { CORE_V, LUT_N, elevationTable } from './rays.ts'
 import { GAS_FRAG, LAMP_FINE, LAMP_FRAG, LAMP_VERT, LAMP_WIDE } from './shaders/bake.ts'
 import { GLOW_FRAG, GLOW_VERT, LINE_FRAG, LINE_VERT, POST_FRAG, POST_VERT } from './shaders/comb.ts'
-import { HISTORY, HISTORY_RATE, LAMP_H, LAMP_LARGE, LAMP_W, SCENE_FLOATS } from './shaders/common.ts'
+import { FAR, HISTORY, HISTORY_RATE, LAMP_H, LAMP_LARGE, LAMP_W, NEAR, SCENE_FLOATS } from './shaders/common.ts'
 import { GROUND_FRAG, SCREEN_VERT } from './shaders/ground.ts'
 import { AIR_FRAG, DEVELOP_FRAG, DOWN_FRAG, FINISH_FRAG, UP_FRAG } from './shaders/post.ts'
 import { VESSEL_FRAG, VESSEL_VERT } from './shaders/vessel.ts'
@@ -513,7 +513,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
     const right = normalize(cross(forward, [0, 1, 0]))
     const up = cross(right, forward)
     const tan = Math.tan((camera.fov * TAU) / 2)
-    const vp = multiply(perspective(camera.fov, aspect, 0.05, 90), lookAt(eye, camera.target))
+    const vp = multiply(perspective(camera.fov, aspect, NEAR, FAR), lookAt(eye, camera.target))
     const x = scale(right, tan * aspect)
     const y = scale(up, tan)
     const head = (o: Float32Array, m: Float32Array, flip: number): void => {
@@ -557,7 +557,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
   const hash = (n: number): number => frac(Math.sin(n * 127.1) * 43758.5453)
 
   /** Posts, needles, sparks, arcs and stars of this frame. */
-  function furnish(frame: FrameState, actors: Actor[]): void {
+  function furnish(frame: FrameState, actors: Actor[], eye: Vec3): void {
     const { time, dt, dusk } = frame
     posts.count = lines.count = glows.count = 0
     const day = (1 - clamp(dusk, 0, 1)) ** 2.1
@@ -618,8 +618,7 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
       const flicker = Math.floor(time * 48)
       const n = 44
       const gain = arc.strength * night * (1 - age) ** 1.4 * (0.7 + 0.6 * hash(flicker + arc.seed))
-      const point = (j: number): Vec3 => {
-        const t = j / n
+      const point = (t: number): Vec3 => {
         const swing = Math.sin(Math.PI * t) * 0.09
         const wander = (axis: number): number => {
           let s = 0
@@ -634,13 +633,28 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
         }
         return [from[0] + (to[0] - from[0]) * t + wander(0), from[1] + (to[1] - from[1]) * t + wander(1), from[2] + (to[2] - from[2]) * t + wander(2)]
       }
-      let a = point(0)
+      const tone = (c: number, cool: number): number => (cool * 0.72 + c * 0.28) * gain * 7
+      const [r, g, b] = [tone(arc.color[0], 0.86), tone(arc.color[1], 0.92), tone(arc.color[2], 1)]
+      let last = point(0)
       for (let j = 1; j <= n; j++) {
-        const b = point(j)
-        const c = arc.color
-        const k2 = gain * 7
-        lines.push(...a, 0.0015, ...b, 0.42, (0.5 + 0.5 * c[0]) * k2, (0.55 + 0.45 * c[1]) * k2, (0.65 + 0.35 * c[2]) * k2, 0, 1, 1)
-        a = b
+        const next = point(j / n)
+        lines.push(...last, 0.0015, ...next, 0, r, g, b, 0, 1, 1)
+        last = next
+      }
+      // Seen from outside it is only the light it throws on the wall in between: a haze near the star, a point where it lands.
+      const radius = Math.hypot(to[0] - from[0], to[2] - from[2])
+      // `|| 1`: straight above the star there is no horizontal line of sight, and one NaN would spread through the bloom.
+      const facing = ((to[0] - from[0]) * (eye[0] - from[0]) + (to[2] - from[2]) * (eye[2] - from[2])) / (radius * Math.hypot(eye[0] - from[0], eye[2] - from[2]) || 1)
+      const depth = (t: number): number => radius * (Math.sqrt(1 - t * t * (1 - facing * facing)) - t * facing)
+      const steps = 9
+      last = point(0)
+      for (let j = 1; j <= steps; j++) {
+        const t = 1 - (1 - j / steps) ** 2
+        const next = point(t)
+        const away = 0.003 + 0.15 * depth(1 - (1 - (j - 0.5) / steps) ** 2)
+        const k = 0.0026 / away
+        lines.push(...last, 0.0015, ...next, away, r * k, g * k, b * k, 0, 1, 1)
+        last = next
       }
     }
     posts.upload(gl)
@@ -685,8 +699,8 @@ void main() { oColor = textureLod(uSource, vUv, uLevel); }`),
         slot.lamp = 'done'
       }
     })
-    furnish(frame, actors)
     const eye = eyeOf(frame.camera)
+    furnish(frame, actors, eye)
 
     // mirror image of everything above the floor
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, mirrorBuffer)
