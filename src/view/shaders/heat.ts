@@ -72,6 +72,13 @@ Fire kindled(int i, vec3 m, vec2 uv, float R, float nv, float pixel, float bias)
   return Fire(light * limb * hot, hot * (1. - bare), T);
 }
 
+// Rings that fly round are threads of light, each faster than the next. Evenly lit they were tubes of rubber. px: a pixel, in heights.
+float threads(float turn, float v, float seed, float px) {
+  vec2 fine = vec2(9., 23.), lod = max(log2(px * fine * 128.), 0.);
+  float slow = textureLod(uGas, vec3(turn * 2. - TIME * .8, v * fine.x, seed + TIME * .13), lod.x).g, fast = textureLod(uGas, vec3(turn * 3. - TIME * 1.9, v * fine.y, seed - TIME * .21), lod.y).b;
+  return .14 + 2.1 * smoothstep(.30, .80, slow * .5 + fast * .5);
+}
+
 // Fire in a space one can look into: threads of it that rise from the star and go out further up.
 // p, d: line of sight, from the star; it runs through the vessel from near to far.
 vec3 flames(vec3 p, vec3 d, float near, float far, float seed, int steps) {

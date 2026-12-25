@@ -1,5 +1,5 @@
 import { COMB_ANGLE, PROFILE_N } from '../core/contract.ts'
-import { TAU, type Vec3, clamp, lerp } from '../core/math.ts'
+import { TAU, type Vec3, clamp, lerp, smoothstep } from '../core/math.ts'
 import { type Stance, axisOf, radiusOf } from '../hands/stance.ts'
 import { CORE_V } from './rays.ts'
 
@@ -13,6 +13,24 @@ export function wallAtComb(s: Stance, v: number, relief: number): Vec3 {
   const r = radiusOf(s, clamp(v, 0, 1)) + relief
   const [x, z] = axisOf(s, v)
   return [x + Math.sin(COMB_ANGLE * TAU) * r, s.y + v * s.height, z + Math.cos(COMB_ANGLE * TAU) * r]
+}
+
+/** 1 once the eye has gone into the vessel, through the wall or over the lip; 0 outside, and in between while it passes. */
+export function insideOf(s: Stance, eye: Vec3): number {
+  const v = (eye[1] - s.y) / s.height
+  if (v <= 0 || v >= 1.05) return 0
+  const [x, z] = axisOf(s, v)
+  const room = radiusOf(s, clamp(v, 0, 1)) - Math.hypot(eye[0] - x, eye[2] - z)
+  return smoothstep(0, 0.07, room) * (1 - smoothstep(0.97, 1.05, v))
+}
+
+/** Whether an eye inside a vessel can see anything of another one over its lip. */
+export function peepsOver(other: Stance, { at, eye }: { at: Stance; eye: Vec3 }): boolean {
+  const [x, z] = axisOf(at, 1)
+  const [ox, oz] = axisOf(other, 1)
+  const lip = (at.y + at.height - eye[1]) / (radiusOf(at, 1) + Math.hypot(eye[0] - x, eye[2] - z))
+  const near = Math.hypot(eye[0] - ox, eye[2] - oz) - other.girth
+  return near <= 0 || (other.y + other.height - eye[1]) / near > lip
 }
 
 /** The membrane that a fingertip pulls out of the floor. Shaders repeat it: ground.ts moundAt. */

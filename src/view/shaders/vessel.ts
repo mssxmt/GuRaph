@@ -6,6 +6,7 @@ import { HEAT } from './heat.ts'
 import { MATTER, STAR } from './matter.ts'
 import { PROBE, PULSE } from './probe.ts'
 import { SKY } from './sky.ts'
+import { WITHIN } from './within.ts'
 
 /** How stored relief becomes glass. Shared by the wall itself and by the map of light it lets through. */
 export const SKIN = /* glsl */ `
@@ -265,6 +266,9 @@ float thicknessAt(vec2 uv, float layer) {
   vec3 q = vec3(uv.x + .5 / COLS, uv.y, layer);
   return reliefOf(textureLod(uFieldA, q, 0.), textureLod(uFieldB, q, 0.));
 }
+#ifdef WITHIN
+${WITHIN}
+#endif
 
 void main() {
   int i = uIndex;
@@ -339,6 +343,41 @@ void main() {
     }
     float key = max(dot(N, KEY), 0.) * (part == ${PART.lip} ? 1. : open * open);
     color = shell * daylight(N, key) * open * day * (bodyId == 0 ? .35 : 1.);
+
+    float before = 1.; // how much of what one sees from outside is still there
+#ifdef WITHIN
+    // Glass and indigo stay as they are and only get their score from there.
+    bool among = part == ${PART.inside} || part == ${PART.bottom}, walls = bodyId > 0 && bodyId < 5;
+    if (among) before = 1. - uWithin;
+    vec3 sun_ = star * (.75 + .9 * level) + dozing * .40;
+    vec4 cave = vec4(0);
+    Place p;
+    if (among) {
+      p.P = vP; p.N = -Nw; p.tu = ea; p.tv = normalize(Xv); p.V = V; p.uv = vec2(u, v); p.m = m; p.room = color;
+      p.v = v; p.turn = turn; p.r = w.x; p.slope = length(Xv); p.away = away; p.pixel = pixel;
+      if (part == ${PART.bottom}) {
+        // Around the middle of the floor an angle is no place, so there the clay is measured along its own two axes.
+        float by = (turn - u) * TAU;
+        p.m = vec3(sin(u * TAU) * w.x * vG.z, y, cos(u * TAU) * w.x * vG.z);
+        p.uv = vec2(p.m.x / (TAU * w.x), p.m.z / H);
+        p.m += layer * vec3(.37, .71, .19);
+        p.tu = vec3(cos(by), 0., -sin(by));
+        p.tv = vec3(sin(by), 0., cos(by));
+        p.N = normalize(mix(vec3(0., 1., 0.), -Nw, .7 * smoothstep(.62, 1., vG.z)));
+        p.slope = H;
+        p.v = 0.;
+      }
+      if (walls) {
+        cave = walled(i, p, core, sun_, hot, seed);
+        if (part == ${PART.inside}) scored(i, p, core, sun_, hot, seed, 1., cave.rgb, cave.a);
+        if (uWithin > .99 && !PROBED(i)) {
+          color = squash(max(cave.rgb, 0.));
+          oColor = vec4(color, 1. - cave.a * (1. - max3(color)));
+          return;
+        }
+      }
+    }
+#endif
     float facing = max(dot(N, -fromCore), 0.), keep = 0.;
     if (part == ${PART.lip}) {
       vec3 R = reflect(-V, N);
@@ -355,10 +394,10 @@ void main() {
       vec3 h = normalize(V - fromCore), here = lamp * (.35 + .65 * facing) + dozing * .30 / (dw * dw + .05);
       vec3 shine = vec3(1., .95, .88) * lamp * (.030 * pow(max(dot(N, h), 0.), 18.) + .10 * pow(max(dot(N, h), 0.), 240.));
       float cover;
-      vec3 print = part == ${PART.inside} ? printFrom(vec2(u, up), layer, lamp * flare, glow, perColumn, cover) : vec3(0);
-      if (part == ${PART.bottom}) cover = 0.;
+      vec3 print = part == ${PART.inside} ? printFrom(vec2(u, up), layer, lamp * flare, glow, perColumn, cover) * before : vec3(0);
+      cover *= part == ${PART.bottom} ? 0. : before;
       vec4 veins = texture(uGas, m * .42);
-      if (bodyId == 0) { color += print + shine + here * .010; keep = .84 * (1. - .85 * cover); }
+      if (bodyId == 0) { color += print + (shine + here * .010) * mix(.25, 1., before); keep = .84 * (1. - .85 * cover); }
       else if (bodyId == 1) color += pow(vec3(.22, .86, .56), vec3(.6 + 1.5 * veins.r)) * here * .15 + shine + print * .5;
       else if (bodyId == 2) color += COPPER * (here * .045 + shine * 3.) + print * .4;
       else if (bodyId == 3) color += shine * 1.6 + vec3(.30, .10, .62) * here * .010 + print;
@@ -386,6 +425,12 @@ void main() {
       }
       keep *= 1. - min(max3(fire.light), 1.);
     }
+#ifdef WITHIN
+    if (among && walls) {
+      color = mix(color, cave.rgb, uWithin);
+      keep = mix(keep, cave.a, uWithin);
+    } else if (part == ${PART.inside}) scored(i, p, core, sun_, hot, seed, uWithin, color, keep);
+#endif
     if (part == ${PART.lip} && V7[i].y > .003) {
       vec3 s = sheen(430. + 620. * vG.z + 260. * sin(TAU * turn * 2. - TIME * 1.6));
       float run = pow(.5 + .5 * cos(TAU * (turn - TIME * .22)), 24.);
@@ -406,6 +451,7 @@ void main() {
     return;
   }
 
+#ifndef WITHIN
   Skin s = skinAt(vec2(u, v), layer, max(SOFT, pixel * 1.1 / vec2(TAU * w.x / COLS, H / ROWS)));
   float hv = s.slope.y;
   float total = s.a.x + s.a.y + s.a.z + s.a.w + s.b.x + s.b.y;
@@ -610,11 +656,7 @@ void main() {
   // On a hot wall they are the hottest: white along the middle, their own colour where they round off.
   float ridge = pow(nv, 2.) * smoothstep(.3, .95, thick), flow = 1.;
   if (hot > .001 && abs(V1[i].y) > 6.) {
-    // Rings that fly round are threads of light, each faster than the next. Evenly lit they were tubes of rubber.
-    vec2 fine = vec2(9., 23.);
-    vec2 lod = max(log2(pixel / H * fine * 128.), 0.);
-    float slow = textureLod(uGas, vec3(turn * 2. - TIME * .8, v * fine.x, seed + TIME * .13), lod.x).g, fast = textureLod(uGas, vec3(turn * 3. - TIME * 1.9, v * fine.y, seed - TIME * .21), lod.y).b;
-    flow = .14 + 2.1 * smoothstep(.30, .80, slow * .5 + fast * .5);
+    flow = threads(turn, v, seed, pixel / H);
     ridge = clamp(ridge * (.45 + .75 * flow), 0., 1.2);
   }
   through += (stored * .55 + mix(vec3(1., .22, .03) * .5, vec3(1., .80, .50) * 3.4, ridge * ridge) * (bodyId == 5 ? vec3(.28, .52, 1.6) : vec3(1)) * min(luma(stored) * 2.6, 1.)) * (1. - .85 * wb.x) * hot * (.45 + .75 * hit) * flow * glow;
@@ -724,5 +766,9 @@ void main() {
   color = squash(max(color, 0.));
   // What shows through straight is left to the blending: only there can other transparent vessels be seen.
   oColor = vec4(color, 1. - keep * (1. - max3(color)));
+#endif
 }
 `
+
+/** The inner side of a vessel for an eye that is in it. A program of its own: the outside needs so many registers that next to it the inside took half as long again. */
+export const WITHIN_FRAG = `#define WITHIN\n${VESSEL_FRAG}`

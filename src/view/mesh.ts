@@ -10,6 +10,8 @@ export const PART = { base: 0, outside: 1, lip: 2, inside: 3, bottom: 4 } as con
 export interface Grid {
   vertices: Float32Array
   indices: Uint32Array
+  /** From this index on it is the side one sees from inside: the lip, the inner wall, the floor. */
+  inner: number
 }
 
 /** Rows of the outside come in blocks of this many, which the vertex shader can fold into fewer. */
@@ -51,5 +53,5 @@ export function sweepGrid(around: number, rows: number): Grid {
       indices[o++] = a + 1
       indices[o++] = b + 1
     }
-  return { vertices, indices }
+  return { vertices, indices, inner: s.findIndex(([, , part]) => part === PART.lip) * around * 6 }
 }

@@ -11,7 +11,7 @@ import { type End, createWeave } from './links.ts'
 import { WHOLE, holdsAny, packLayers, smear, smearOf, splitDirty, unionDirty } from './field.ts'
 import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced, post } from './gl.ts'
 import { createLamps } from './lamps.ts'
-import { coreOf, outlineOf, unfolded, wallAtComb } from './layout.ts'
+import { coreOf, insideOf, outlineOf, peepsOver, unfolded, wallAtComb } from './layout.ts'
 import { type Grid, sweepGrid } from './mesh.ts'
 import { Needles } from './needles.ts'
 import { CORE_V, LUT_N, elevationTable } from './rays.ts'
@@ -27,7 +27,7 @@ import { MOUND_FRAG, MOUND_SHEET, MOUND_VERT } from './shaders/mound.ts'
 import { SCAN_SHOWS } from './shaders/probe.ts'
 import { TONGUES_FRAG } from './shaders/sky.ts'
 import { AIR_FRAG, DEVELOP_FRAG, DOWN_FRAG, ENLARGE_FRAG, FINISH_FRAG, UP_FRAG } from './shaders/post.ts'
-import { VESSEL_FRAG, VESSEL_VERT } from './shaders/vessel.ts'
+import { VESSEL_FRAG, VESSEL_VERT, WITHIN_FRAG } from './shaders/vessel.ts'
 import { createTiles, heldClay } from './tiles.ts'
 
 /** Longest side of the picture the light is worked out in, and of the canvas it is printed on together with the letters. */
@@ -121,6 +121,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
 
   const programs = {
     vessel: program('vessel', VESSEL_VERT, VESSEL_FRAG),
+    within: program('within', VESSEL_VERT, WITHIN_FRAG),
     swell: program('swell', SCREEN_VERT, SWELL_FRAG),
     ground: program('ground', SCREEN_VERT, GROUND_FRAG),
     sky: program('sky', SCREEN_VERT, `#define MIRROR\n${GROUND_FRAG}`),
@@ -169,7 +170,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
 
   // ---- geometry -------------------------------------------------------------------------------------------------------
   const empty = gl.createVertexArray()
-  interface Mesh { vao: WebGLVertexArrayObject; count: number; rows: number }
+  interface Mesh { vao: WebGLVertexArrayObject; count: number; inner: number; rows: number }
   const upload = (grid: Grid, rows = 0): Mesh => {
     const vao = gl.createVertexArray()
     gl.bindVertexArray(vao)
@@ -180,7 +181,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, grid.indices, gl.STATIC_DRAW)
     gl.bindVertexArray(null)
-    return { vao, count: grid.indices.length, rows }
+    return { vao, count: grid.indices.length, inner: grid.inner, rows }
   }
   /** By how many pixels the vessel is wide, measured from its axis. */
   const meshes = [
@@ -583,6 +584,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
       posts.push(px, -sink, pz, 0.05, 0, 0, 0, 0.022, 0)
       const core = coreOf(at)
       const live = Math.max(glow, 0.25 * day)
+      const within = insideOf(at, eye)
       const far = Math.hypot(px - eye[0], HOVER + vessel.height / 2 - eye[1], pz - eye[2])
       for (let i = 0; i < teeth.n; i++) {
         const v = teeth.v[i]!
@@ -613,13 +615,14 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
         )
         if (e > 0.03) {
           const k = e * e * (0.9 + 1.6 * night) * crowd ** 0.8
-          glows.push(tip[0], tip[1], tip[2], 0.09 + 0.09 * e, (0.35 + 0.65 * r) * k, (0.35 + 0.65 * g) * k, (0.35 + 0.65 * b) * k, 0, 0, i, 0, 0)
+          glows.push(tip[0], tip[1], tip[2], (0.09 + 0.09 * e) * (1 - 0.6 * within), (0.35 + 0.65 * r) * k, (0.35 + 0.65 * g) * k, (0.35 + 0.65 * b) * k, 0, 0, i, 0, 0)
         }
         if (needles.strike[i]! > 0.42 && glow > 0.2 && night > 0.05 && arcs.length < 32)
           arcs.push({ vessel: vessel.id, tooth: i, color: [r, g, b], born: time, seed: Math.floor(time * 977) + i * 13, strength: needles.strike[i]! * glow })
       }
       if (glow > 0.003 || night > 0)
-        glows.push(core[0], core[1], core[2], STAR_R * CORONA, glow, here * Math.max(glow, night), 0, 1, heat, slot.layer * 0.173 + 0.1, run?.level ?? 0, 0)
+        // Seen from an arm's length away it fills half the picture: at full strength its face was a white plate.
+        glows.push(core[0], core[1], core[2], STAR_R * CORONA, glow, here * Math.max(glow, night) * (1 - 0.5 * within * glow), 0, 1, heat, slot.layer * 0.173 + 0.1, run?.level ?? 0, 0)
     }
     for (let k = arcs.length - 1; k >= 0; k--) {
       const arc = arcs[k]!
@@ -682,17 +685,22 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
 
   /** pixel: angle of one, or 0 for the reflection. */
   function drawVessels(actors: readonly Actor[], which: readonly Actor[], eye: Vec3, pixel: number): void {
-    const p = programs.vessel
-    p.use()
-    p.i('uPlain', pixel ? 0 : 1)
     for (const a of which) {
       if (a.slot.presence < 0.002) continue
       const size = a.at.girth / (pixel * Math.max(away(a, eye), 0.1))
       const mesh = pixel ? meshes.find((m) => size < m.upTo)!.mesh : mirrorMesh
-      p.i('uRows', mesh.rows)
-      p.i('uIndex', actors.indexOf(a))
+      const within = pixel ? insideOf(a.at, eye) : 0
       gl.bindVertexArray(mesh.vao)
-      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0)
+      const part = (p: Program, from: number, to: number): void => {
+        p.use()
+        p.i('uPlain', pixel ? 0 : 1)
+        p.i('uRows', mesh.rows)
+        p.i('uIndex', actors.indexOf(a))
+        p.f('uWithin', within)
+        gl.drawElements(gl.TRIANGLES, to - from, gl.UNSIGNED_INT, from * 4)
+      }
+      if (within < 1) part(programs.vessel, 0, within ? mesh.inner : mesh.count)
+      if (within) part(programs.within, mesh.inner, mesh.count)
     }
   }
 
@@ -716,11 +724,11 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.mirror.framebuffer)
     triangle(programs.vessel, mirrorMesh.vao)
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.main.framebuffer)
-    triangle(programs.vessel, mirrorMesh.vao)
+    for (const p of [programs.vessel, programs.within]) triangle(p, mirrorMesh.vao)
     strip(programs.post, postVao)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-    triangle(programs.vessel, mirrorMesh.vao)
+    for (const p of [programs.vessel, programs.within]) triangle(p, mirrorMesh.vao)
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.image.framebuffer)
     strip(programs.line, lineVao)
     strip(programs.glow, glowVao)
@@ -754,7 +762,9 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     describe(frame, actors)
 
     throwLight(actors)
-    const fromNear = [...actors].sort((a, b) => away(a, eye) - away(b, eye))
+    // From inside a wall that lets nothing through there is no floor to be seen, no mirror image, and hardly a neighbour.
+    const cave = actors.find((a) => !seeThrough(a) && insideOf(a.at, eye) === 1)
+    const fromNear = actors.filter((a) => !cave || a === cave || peepsOver(a.at, { at: cave.at, eye })).sort((a, b) => away(a, eye) - away(b, eye))
     const clear = fromNear.filter(seeThrough).reverse()
 
     const ablaze = frame.dusk > 0.02 && actors.some((a) => a.heat > 0.4 && a.glow > 0.004)
@@ -780,28 +790,30 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     fullscreen()
     bind(UNIT.depth, gl.TEXTURE_2D, swell.color)
 
-    // mirror image of everything above the floor
-    timer.begin('mirror: flames')
-    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, mirrorBuffer)
-    kindleSky(0.5)
-    timer.begin('mirror: vessels')
-    gl.bindFramebuffer(gl.FRAMEBUFFER, t.mirror.framebuffer)
-    gl.viewport(0, 0, t.mirror.width, t.mirror.height)
     gl.enable(gl.DEPTH_TEST)
     gl.depthMask(true)
     gl.depthFunc(gl.LEQUAL)
-    gl.clear(gl.DEPTH_BUFFER_BIT)
-    gl.enable(gl.CULL_FACE)
-    gl.frontFace(gl.CW)
-    drawVessels(actors, fromNear, eye, 0)
-    gl.frontFace(gl.CCW)
-    gl.disable(gl.CULL_FACE)
-    timer.begin('mirror: sky')
-    programs.sky.use()
-    fullscreen()
-    bind(UNIT.mirror, gl.TEXTURE_2D, t.mirror.color)
-    gl.generateMipmap(gl.TEXTURE_2D)
-    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, sceneBuffer)
+    if (!cave) {
+      // mirror image of everything above the floor
+      timer.begin('mirror: flames')
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, mirrorBuffer)
+      kindleSky(0.5)
+      timer.begin('mirror: vessels')
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.mirror.framebuffer)
+      gl.viewport(0, 0, t.mirror.width, t.mirror.height)
+      gl.clear(gl.DEPTH_BUFFER_BIT)
+      gl.enable(gl.CULL_FACE)
+      gl.frontFace(gl.CW)
+      drawVessels(actors, fromNear, eye, 0)
+      gl.frontFace(gl.CCW)
+      gl.disable(gl.CULL_FACE)
+      timer.begin('mirror: sky')
+      programs.sky.use()
+      fullscreen()
+      bind(UNIT.mirror, gl.TEXTURE_2D, t.mirror.color)
+      gl.generateMipmap(gl.TEXTURE_2D)
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, sceneBuffer)
+    }
 
     timer.begin('flames')
     kindleSky(1)
