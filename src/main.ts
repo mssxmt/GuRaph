@@ -1,12 +1,22 @@
-const canvas = document.querySelector<HTMLCanvasElement>('#stage')!
-const gl = canvas.getContext('webgl2')!
-const info = gl.getExtension('WEBGL_debug_renderer_info')
-const probe = {
-  renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown',
-  halfFloatTarget: !!gl.getExtension('EXT_color_buffer_float'),
-  floatLinear: !!gl.getExtension('OES_texture_float_linear'),
-  layers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS),
-  timer: !!gl.getExtension('EXT_disjoint_timer_query_webgl2'),
+import { type App, createApp } from './app/app.ts'
+import { createSoundHost } from './audio/host.ts'
+import { createSketch } from './hands/dev/sketch.ts'
+import { createTrace } from './trace/trace.ts'
+
+declare global {
+  interface Window {
+    /** For the AI's hands, for tests, and for whoever opens the console. */
+    guraph?: App
+  }
 }
-document.title = JSON.stringify(probe)
-Object.assign(window, { probe })
+
+const part = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
+
+window.guraph = await createApp({
+  stage: part<HTMLCanvasElement>('stage'),
+  trace: part<HTMLCanvasElement>('trace'),
+  words: part('words'),
+  createSoundHost,
+  createView: createSketch,
+  createTrace,
+})
