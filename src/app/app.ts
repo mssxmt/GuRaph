@@ -19,7 +19,7 @@ import { listen } from './input.ts'
 import { type Menu, createMenu } from './menu.ts'
 import { openNotes } from './notes.ts'
 import { openingWorld } from './opening.ts'
-import { type Attic, type Shelf, claimShelf, createKeeper, openAttic, openShelf } from './shelf.ts'
+import { type Attic, PIECE, type Shelf, createKeeper, openAttic, openHome, openShelf } from './shelf.ts'
 import { createWhisper } from './whisper.ts'
 
 /** What the app is put together from. */
@@ -71,7 +71,6 @@ export interface App {
   keep(): Promise<void>
 }
 
-const PIECE = 'piece'
 const UNREAD = 'unread'
 const FILE = '.guraph'
 /** Shows that something has been put on the wall, whichever way. */
@@ -85,6 +84,8 @@ interface Opening {
   trouble?: string
   /** The last piece may still lie where this visit would save, so it must not save there. */
   occupied?: boolean
+  /** What lay where the visit begins. */
+  seen?: string | null
 }
 
 async function firstWorld(shelf: Shelf, attic: Attic, blank: boolean, worked: boolean): Promise<Opening> {
@@ -101,15 +102,15 @@ async function firstWorld(shelf: Shelf, attic: Attic, blank: boolean, worked: bo
   }
   if (blank) {
     const isSafe = !kept || !worked || (await attic.put(kept).then(() => true, () => false))
-    return { world: emptyWorld(), occupied: !isSafe }
+    return { world: emptyWorld(), occupied: !isSafe, seen: kept }
   }
   if (!kept) return { world: openingWorld() }
   try {
-    return { world: await unpackWorld(kept) }
+    return { world: await unpackWorld(kept), seen: kept }
   } catch (error) {
     console.warn('前の作品を開けませんでした', error)
     const isSafe = await shelf.write(`${UNREAD}.${Date.now()}`, kept).then(() => true, () => false)
-    return { world: openingWorld(), occupied: !isSafe, trouble: '前の作品を開けませんでした。中身は目次の「棚」から書き出せます' }
+    return { world: openingWorld(), occupied: !isSafe, seen: kept, trouble: '前の作品を開けませんでした。中身は目次の「棚」から書き出せます' }
   }
 }
 
@@ -125,7 +126,7 @@ export async function createApp(parts: Parts): Promise<App> {
   const notes = openNotes()
 
   let worked = notes.read('worked', true)
-  const { world: first, trouble, occupied } = await firstWorld(shelf, attic, wishes.has('fresh'), worked)
+  const { world: first, trouble, occupied = false, seen = null } = await firstWorld(shelf, attic, wishes.has('fresh'), worked)
   const workshop = createWorkshop(first)
   const sound = parts.createSoundHost()
   sound.attach(workshop)
@@ -155,36 +156,25 @@ export async function createApp(parts: Parts): Promise<App> {
   })
   const pack = (): Promise<string> => packWorld(workshop.world, packed)
   let homeless = false
-  /** Whether this is the window that saves where the next visit begins. */
-  let ours = false
-  /** The place among the pieces set aside where any other window keeps what is made in it. */
-  let mine: string | null = null
+  const home = openHome({
+    shelf, attic, notes, seen, occupied,
+    tell(what) {
+      if (what === 'second') menu.remark('別の窓でも開いています。こちらで作るものは、目次の「棚」に残していきます')
+      if (what === 'heir') menu.remark('もう一つの窓が閉じたので、次に開いたときはこの作品から始まります')
+      if (what !== 'moved') return
+      menu.remark('もう一つの窓で作ったものは「棚」に移しました。次に開いたときは、この作品から始まります')
+      void showAttic().catch(() => {})
+    },
+    wake: () => keeper.distrust(),
+  })
   const keeper = createKeeper(workshop, async () => {
-    const piece = await pack()
-    if (ours) {
-      await shelf.write(PIECE, piece)
-      notes.write('worked', worked)
-      if (mine) await shelf.remove(mine)
-      mine = null
-    } else if (worked) mine = await attic.put(piece, mine)
+    await home.save(await pack(), worked)
     homeless = false
   }, (error) => {
     console.warn('自動保存できませんでした', error)
     if (!homeless) menu.remark('自動で保存できません。目次の「作品のファイル」で書き出してください')
     homeless = true
   })
-  void claimShelf(async (late) => {
-    if (occupied) return
-    if (late) {
-      // The other window has been closed. What it left behind makes room for what is here, but it does not vanish.
-      const theirs = await shelf.read(PIECE).catch(() => null)
-      if (theirs && notes.read('worked', true)) await attic.put(theirs).then(showAttic, () => {})
-      keeper.distrust()
-      menu.remark('もう一つの窓が閉じたので、次に開いたときはこの作品から始まります')
-    }
-    if (mine) keeper.distrust()
-    ours = true
-  }, () => menu.remark('別の窓でも開いています。こちらで作るものは、目次の「棚」に残していきます'))
   if (trouble) menu.remark(trouble)
 
   const contacts: Contact[] = []
@@ -337,8 +327,7 @@ export async function createApp(parts: Parts): Promise<App> {
     },
     async keep() {
       try {
-        await attic.put(await pack(), mine)
-        mine = null
+        await home.leave(await pack())
       } catch (error) {
         console.warn(error)
         if (exported) return

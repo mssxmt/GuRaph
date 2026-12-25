@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { type Keeper, type Shelf, claimShelf, createKeeper, openAttic } from '../../src/app/shelf.ts'
+import { type Home, type Keeper, PIECE, type Shelf, claimShelf, createKeeper, openAttic, openHome } from '../../src/app/shelf.ts'
 import { fixtureWorld } from '../../src/core/fixture.ts'
 import { Packed, packWorld, unpackWorld } from '../../src/core/pack.ts'
 import { createWorkshop } from '../../src/core/workshop.ts'
@@ -191,6 +191,114 @@ describe('of several windows', () => {
     free()
     await vi.advanceTimersByTimeAsync(100)
     expect(said).toEqual(['waits', 'granted late'])
+  })
+})
+
+describe('what is made in several windows', () => {
+  /** One browser: the shelf, the notes and the locks are shared, and a window that is closed lets go of what it held. */
+  function browser() {
+    const [shelf, notes] = [memory(), new Map<string, unknown>()]
+    let clock = 0
+    const held = new Map<string, object>()
+    let queue: { name: string; owner: object; grant: () => void }[] = []
+    const free = (name: string): void => {
+      held.delete(name)
+      const next = queue.find((q) => q.name === name)
+      queue = queue.filter((q) => q !== next)
+      next?.grant()
+    }
+    const locksOf = (owner: object) => ({
+      async request(name: string, { ifAvailable = false }: LockOptions, ask: (lock: object | null) => unknown) {
+        await Promise.resolve()
+        if (held.has(name)) {
+          if (ifAvailable) return ask(null)
+          await new Promise<void>((grant) => queue.push({ name, owner, grant }))
+        }
+        held.set(name, owner)
+        await ask({ name })
+        free(name)
+      },
+      query: async () => ({ held: [...held.keys()].map((name) => ({ name })), pending: [] }),
+    }) as unknown as LockManager
+    return {
+      shelf,
+      titles: async () => (await openAttic(shelf, () => 0, locksOf({})).list()).map((k) => k.title),
+      start: async () => (JSON.parse((await shelf.read(PIECE))!) as { world: { title: string } }).world.title,
+      async open(): Promise<{ home: Home; said: string[]; close(): void }> {
+        const owner = {}
+        const locks = locksOf(owner)
+        const said: string[] = []
+        const home = openHome({
+          shelf, attic: openAttic(shelf, () => ++clock, locks), seen: await shelf.read(PIECE), occupied: false, locks,
+          notes: { read: (name, otherwise) => (notes.has(name) ? (notes.get(name) as typeof otherwise) : otherwise), write: (name, value) => void notes.set(name, value) },
+          tell: (what) => said.push(what), wake: () => said.push('wake'),
+        })
+        return {
+          home, said,
+          close() {
+            queue = queue.filter((q) => q.owner !== owner)
+            for (const [name, who] of [...held]) if (who === owner) free(name)
+          },
+        }
+      },
+    }
+  }
+  const soon = async <T>(work: Promise<T>): Promise<T> => (await vi.advanceTimersByTimeAsync(3000), work)
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  test('is where the next visit begins, even if another window has shown an older state all the while', async () => {
+    const { open, start, titles } = browser()
+    const first = await open()
+    await soon(first.home.save(piece('朝'), true))
+    const watching = await open()
+    await soon(first.home.save(piece('夜'), true))
+    first.close()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await start()).toBe('夜')
+    const again = await open()
+    await soon(again.home.save(piece('翌朝'), true))
+    expect(await start()).toBe('翌朝')
+    expect([again.said, watching.said, await titles()]).toEqual([[], [], []])
+  })
+
+  test('is set aside before somebody goes on in a window that showed an older state', async () => {
+    const { open, start, titles } = browser()
+    const first = await open()
+    await soon(first.home.save(piece('朝'), true))
+    const old = await open()
+    await soon(first.home.save(piece('夜'), true))
+    first.close()
+    await soon(old.home.save(piece('朝から分かれた'), true))
+    await soon(old.home.save(piece('朝から分かれた続き'), true))
+    expect(await start()).toBe('朝から分かれた続き')
+    expect(await titles()).toEqual(['夜'])
+    expect(old.said).toEqual(['moved'])
+  })
+
+  test('has a place of its own in the second one, and becomes the start when the first is closed', async () => {
+    const { open, start, titles } = browser()
+    const [first, second] = [await open(), await open()]
+    await soon(first.home.save(piece('一枚目'), true))
+    await soon(second.home.save(piece('二枚目'), true))
+    expect([await start(), await titles(), second.said]).toEqual(['一枚目', ['二枚目'], ['second']])
+    first.close()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(second.said).toEqual(['second', 'heir', 'wake'])
+    await soon(second.home.save(piece('二枚目'), true))
+    expect([await start(), await titles()]).toEqual(['二枚目', ['一枚目']])
+  })
+
+  test('is not cleared away while its window is open, however many pieces the other one sets aside', async () => {
+    const { open, titles } = browser()
+    const [first, second] = [await open(), await open()]
+    await soon(first.home.save(piece('始め'), true))
+    await soon(second.home.save(piece('二枚目'), true))
+    for (let i = 1; i <= 12; i++) await soon(first.home.leave(piece(`一枚目 ${i}`)))
+    expect(await titles()).toEqual([12, 11, 10, 9, 8, 7, 6, 5].map((i) => `一枚目 ${i}`).concat('二枚目'))
+    second.close()
+    await soon(first.home.leave(piece('一枚目 13')))
+    expect(await titles()).toEqual([13, 12, 11, 10, 9, 8, 7, 6].map((i) => `一枚目 ${i}`))
   })
 })
 
