@@ -36,7 +36,7 @@ export class JadeVoice implements Voice {
     this.steps = [at(-apart, 1), at(apart * 0.9, 2), at(0, 3)]
     this.phases = [chance(key, 4), chance(key, 5), chance(key, 6)]
     this.attack = clamp(0.2 * (200 / hz) ** 0.35, 0.07, 0.3)
-    this.loud = 0.3 * clamp((260 / hz) ** 0.42, 0.28, 1.15)
+    this.loud = 0.62 * clamp((260 / hz) ** 0.36, 0.32, 1.1)
     this.width = clamp((hz - 60) / 160, 0, 1)
     this.g = Math.tan((Math.PI * Math.min(hz * 2, 0.4 * air.rate)) / air.rate)
     this.k = 1 / 9

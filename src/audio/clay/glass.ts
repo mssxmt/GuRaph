@@ -30,7 +30,7 @@ export class GlassVoice implements Voice {
     this.air = air
     this.hz = hz
     const beating = 0.25 + 0.75 * chance(key, 1)
-    const loud = 0.3 * clamp((330 / hz) ** 0.2, 0.62, 1.25)
+    const loud = 0.185 * clamp((330 / hz) ** 0.2, 0.62, 1.2)
     for (let m = 0; m < MODES; m++) {
       const f = hz * RATIOS[m]! + (m === 0 ? -beating / 2 : m === 1 ? beating / 2 : 0)
       const w = (TAU * f) / air.rate
@@ -49,12 +49,14 @@ export class GlassVoice implements Voice {
     const { x, y } = this
     let struck = false
     let force = 0
+    let touch = 0
     if (hits.n > 0 || mood.whir > 0) {
       kick.fill(0)
       struck = true
       for (let h = 0; h < hits.n; h++) {
         kick[hits.at[h]!]! += hits.force[h]!
         force = Math.max(force, hits.force[h]!)
+        touch = hits.seed[h]!
       }
       if (mood.whir > 0) {
         // At audio rate the wall itself is the exciter: every rise and fall of it pushes the glass.
@@ -95,8 +97,8 @@ export class GlassVoice implements Voice {
       const gl = this.left[m]! * amp
       const gr = this.right[m]! * amp
       if (struck) {
-        // Harder strikes are brighter ones.
-        const bright = m < 3 ? 1 : Math.min(1.5, (0.25 + force) ** (0.5 + 0.35 * (m - 2)))
+        // Harder strikes are brighter ones, and no two marks meet the glass at quite the same spot.
+        const bright = m < 2 ? 1 : Math.min(1.5, (0.25 + force) ** (0.35 * m - 0.2)) * (0.65 + 0.7 * chance(touch, m))
         for (let i = 0; i < BLOCK; i++) {
           a += kick[i]! * bright
           const t = c * a - s * b
@@ -126,7 +128,7 @@ export class GlassVoice implements Voice {
 
   private settle(wet: number): void {
     this.wet = wet
-    const life = clamp(4.4 * (220 / this.hz) ** 0.5, 0.45, 8) * (0.45 + 1.1 * wet)
+    const life = clamp(4.4 * (220 / this.hz) ** 0.5, 0.45, 8) * (0.5 + 1.2 * wet)
     for (let m = 0; m < MODES; m++) this.decay[m] = 10 ** (-3 / (life * LIVES[m]! * this.air.rate))
   }
 }

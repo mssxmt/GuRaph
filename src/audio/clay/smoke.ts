@@ -48,8 +48,8 @@ export class SmokeVoice implements Voice {
     const a1 = 1 / (1 + g * (g + k))
     const a2 = g * a1
     // Equal loudness whatever the bandwidth, which is what lets it pass from grains to wind without a jump.
-    const wind = 0.34 * Math.sqrt((rate * q) / (hz * 3.2)) * k * this.tilt
-    const grain = 5.5 * Math.sqrt(q / 20) * this.tilt * Math.min(1, 1200 / hz + 0.45)
+    const wind = 0.27 * Math.sqrt((rate * q) / (hz * 3.2)) * k * this.tilt
+    const grain = 2.6 * Math.sqrt(q / 20) * this.tilt * Math.min(1, 900 / hz + 0.3)
     const rare = 1 - clamp((22 + 240 * e * e) / rate, 0, 0.02)
     const nl = air.draft(this.key)
     const nr = air.draft(this.key + 1543)
