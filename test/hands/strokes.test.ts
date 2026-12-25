@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import { COLS, type Link } from '../../src/core/contract.ts'
 import { dab } from '../../src/core/fixture.ts'
-import { radiusAt, wheelRadius } from '../../src/core/geometry.ts'
+import { columnAt, radiusAt, wheelRadius } from '../../src/core/geometry.ts'
 import { turnDelta } from '../../src/core/math.ts'
-import { teethOf } from '../../src/core/pitch.ts'
+import { nearestTooth, teethOf } from '../../src/core/pitch.ts'
 import { linkCurve } from '../../src/hands/stance.ts'
 import { attacksOf, clayOn, columnsOf, createStage, jar, strongestAt, world } from './stage.ts'
 
@@ -30,6 +30,60 @@ describe('手', () => {
     expect(after.v).toBeGreaterThan(before.v + 0.06)
     expect(s.sound.calls.filter((c) => c.name === 'hold').at(-1)!.args).toEqual([1, false])
     expect(s.open()).toBe(0)
+  })
+
+  /** A jar with one long mark, grabbed at it. */
+  const grabbed = (tooth: number) => {
+    const w = world(jar())
+    const teeth = teethOf(w.vessels[0]!, w)
+    dab(w.vessels[0]!.field, 2, 0, teeth.v[tooth]!, 0.9, 0.02)
+    const s = createStage(w)
+    s.hold('hand')
+    for (let i = 0; i < 400 && Math.abs(turnDelta(s.stance(1).phase % 1, 0.75)) > 0.01; i++) s.wait(1 / 60)
+    s.press(s.wall(1, 0, teeth.v[tooth]!))
+    s.wait(0.5)
+    return { s, teeth }
+  }
+
+  test('ろくろが止まる間に滑った壁は、掴んだ所が指の下へ戻る', () => {
+    const { s, teeth } = grabbed(12)
+    expect(Math.abs(turnDelta(columnAt(0, teeth.v[12]!, 0, s.stance(1).phase), 0))).toBeLessThan(0.012)
+    s.lift()
+    s.wait(1.5)
+    const free = s.sound.runtime()
+    expect(Math.abs(turnDelta(s.stance(1).phase, free.beat / 4))).toBeLessThan(0.01)
+  })
+
+  test('掴んだ跡は手の下で鳴り続け、持っていった先の高さに変わり、放すと止む', () => {
+    const low = 12
+    const { s, teeth } = grabbed(low)
+    s.slide(s.wall(1, 0, teeth.v[low + 5]!), 0.6)
+    const high = nearestTooth(teeth, strongestAt(s.workshop.vessel(1)!, 2).v)
+    expect(high).toBeGreaterThan(low + 3)
+    s.lift()
+    // What each finger comes to rest on, in order.
+    const arrivals: number[] = []
+    const under = new Map<unknown, number>()
+    for (const { name, args } of s.sound.calls) {
+      if (name === 'release') args[1] === undefined ? under.clear() : under.delete(args[1])
+      if (name !== 'touch') continue
+      expect(args[1]).toBe(2)
+      const tooth = teeth.v.indexOf(args[2] as number)
+      if (under.get(args[4]) !== tooth) arrivals.push(tooth)
+      under.set(args[4], tooth)
+    }
+    // Every degree on the way is struck once, and nothing is left sounding.
+    expect(arrivals).toEqual(Array.from({ length: high - low + 1 }, (_, i) => low + i))
+    expect(under.size).toBe(0)
+  })
+
+  test('何もない壁を掴んでも、手の下では何も鳴らない', () => {
+    const s = createStage()
+    s.hold('hand')
+    s.press(s.wall(1, 0, 0.5))
+    s.by(40, -40, 0.4)
+    s.lift()
+    expect(s.sound.calls.some((c) => c.name === 'touch')).toBe(false)
   })
 
   test('一つのドラッグは一回の取り消しで元に戻る', () => {
@@ -363,6 +417,9 @@ describe('土', () => {
     s.lift()
     const comb = s.verbs.find((v) => v.name === 'comb')!
     expect((comb.args[4] as number[]).length).toBe(3)
+    // The hand hears all three while it draws them, not only the one it follows.
+    const heard = new Set(s.sound.calls.filter((c) => c.name === 'touch').map((c) => c.args[2]))
+    expect(heard.size).toBe(3)
     const v = s.workshop.vessel(1)!
     const column = strongestAt(v, 0).u * COLS
     let lines = 0
@@ -733,6 +790,21 @@ describe('空', () => {
     s.lift()
     expect(attacksOf(s.workshop.vessel(1)!, 0, 0.5)).toHaveLength(1)
     expect(strongestAt(s.workshop.vessel(1)!, 0).v).toBeCloseTo(0.9, 1)
+  })
+
+  test('削られる跡は、消える前に一度だけ鳴る', () => {
+    const w = world(jar())
+    for (let i = 0; i < 8; i++) dab(w.vessels[0]!.field, 3, i / 8, 0.5, 0.9, 0.02)
+    const s = createStage(w)
+    s.hold('void')
+    s.press(s.wall(1, 0, 0.5))
+    s.wait(6)
+    const calls = s.sound.calls.filter((c) => c.name === 'touch' || c.name === 'release')
+    s.lift()
+    expect(new Set(calls.filter((c) => c.name === 'touch').map((c) => c.args[1]))).toEqual(new Set([3]))
+    // Six seconds are more than two turns, but the second time round there is nothing left.
+    expect(calls.filter((c) => c.name === 'release')).toHaveLength(8)
+    expect(calls.at(-1)!.name).toBe('release')
   })
 
   test('縁に触れると切れ、横切るようになぞれば続けて切れる', () => {

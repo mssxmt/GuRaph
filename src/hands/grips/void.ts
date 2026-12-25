@@ -1,6 +1,7 @@
 import { clamp, turnDelta } from '../../core/math.ts'
 import { type Bench, type Finger, type Grip, type Shown, type VesselHit, brush, contactOf, openStep, touching } from '../grip.ts'
 import { wordsFor } from '../hints.ts'
+import { createPalm } from '../palm.ts'
 import { type WallPoint, pick } from '../pick.ts'
 import { radiusOf } from '../stance.ts'
 
@@ -10,6 +11,7 @@ const BLADE_PX = 24
 export function scraping(bench: Bench, hit: VesselHit, finger: Finger): Grip {
   const { workshop } = bench
   const { id } = hit
+  const palm = createPalm(bench, id)
   const commit = openStep(workshop)
   const shown: Partial<Shown> = { over: { vessel: id, zone: 'body' }, words: wordsFor('scrape') }
   let last: WallPoint | null = null
@@ -22,9 +24,12 @@ export function scraping(bench: Bench, hit: VesselHit, finger: Finger): Grip {
     const radius = brush(bench.lens, stance, at.depth, BLADE_PX, 0.015)
     shown.contact = contactOf(stance, at, radius, 'void', f)
     if (at.over > 6) {
+      palm.lift()
       last = null
       return
     }
+    // Felt a little ahead of the blade: what goes is heard once more, and nothing vanishes unnoticed.
+    palm.rest(at, radius * 2.5, 0.3 + 0.5 * f.pressure)
     // The wall may run past more than a blade's width between two frames: go over all of it.
     const du = last ? stance.phase - phase + turnDelta(last.angle, at.angle) - stance.twist * (at.v - last.v) : 0
     const dv = last ? at.v - last.v : 0
@@ -46,10 +51,14 @@ export function scraping(bench: Bench, hit: VesselHit, finger: Finger): Grip {
     vessel: id,
     step: cut,
     end() {
+      palm.lift()
       bench.did('scrape')
       commit()
     },
-    cancel: commit,
+    cancel() {
+      palm.lift()
+      commit()
+    },
   }
 }
 

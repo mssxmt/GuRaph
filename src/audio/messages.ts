@@ -31,8 +31,8 @@ export type EngineMessage =
   | { kind: 'ignite'; id: number; on: boolean }
   | { kind: 'hold'; id: number; held: boolean }
   | { kind: 'scrub'; id: number; turns: number }
-  | { kind: 'touch'; id: number; clay: ClayId; v: number; pressure: number }
-  | { kind: 'release'; id: number }
+  | { kind: 'touch'; id: number; clay: ClayId; v: number; pressure: number; finger?: number }
+  | { kind: 'release'; id: number; finger?: number }
   | { kind: 'knock'; id: number; v: number; force: number }
   | { kind: 'ping'; id: number; force: number }
   | { kind: 'volume'; volume: number }

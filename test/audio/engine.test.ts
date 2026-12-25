@@ -31,6 +31,18 @@ const peakOf = (x: Float32Array, a = 0, b = Infinity): number => {
   return peak
 }
 
+/** How strong one pitch is in a sound. */
+const pitchIn = (x: Float32Array, hz: number): number => {
+  let [re, im] = [0, 0]
+  for (let i = 0; i < x.length; i++) {
+    // The window keeps a loud neighbour from leaking in.
+    const s = x[i]! * (1 - Math.cos((2 * Math.PI * i) / x.length))
+    re += s * Math.cos((2 * Math.PI * hz * i) / RATE)
+    im += s * Math.sin((2 * Math.PI * hz * i) / RATE)
+  }
+  return Math.hypot(re, im) / x.length
+}
+
 describe('what is seen is what is heard', () => {
   test('a mark sounds within 3 ms of the moment it reaches the comb', () => {
     for (const clay of [0, 3, 5] as ClayId[])
@@ -130,6 +142,30 @@ describe('hands on the wheel', () => {
     }
     return { engine, run }
   }
+
+  test('several fingers on one wall sound together, each until it is lifted', () => {
+    const world = alone((v) => void (v.kindled = false))
+    const teeth = teethOf(world.vessels[0]!, world)
+    const { engine, run } = engineOf(world)
+    const chord = [10, 14, 18]
+    // Struck first, held after: the last half second is what the fingers themselves keep going.
+    const heard = (): number[] => {
+      const held = run(2).subarray(1.5 * RATE)
+      return chord.map((k) => pitchIn(held, teeth.hz[k]!))
+    }
+    chord.forEach((k, finger) => engine.post({ kind: 'touch', id: 1, clay: 0, v: teeth.v[k]!, pressure: 0.5, finger }))
+    const all = heard()
+    for (const level of all) expect(level).toBeGreaterThan(0.005)
+    engine.post({ kind: 'release', id: 1, finger: 1 })
+    run(4)
+    const two = heard()
+    expect(two[1]).toBeLessThan(all[1]! * 0.05)
+    expect(two[0]).toBeGreaterThan(all[0]! * 0.5)
+    expect(two[2]).toBeGreaterThan(all[2]! * 0.5)
+    engine.post({ kind: 'release', id: 1 })
+    run(8)
+    for (const [i, level] of heard().entries()) expect(level).toBeLessThan(all[i]! * 0.05)
+  })
 
   test('a finger sounds as soon as it touches, on a bare and unlit wall too', () => {
     const { engine, run } = engineOf(alone((v) => void (v.kindled = false)))
