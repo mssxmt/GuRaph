@@ -1,6 +1,7 @@
 import { openingWorld } from '../src/app/opening.ts'
-import type { World } from '../src/core/contract.ts'
+import { CLAYS, COLS, ROWS, type View, type Workshop, type World } from '../src/core/contract.ts'
 import { bareVessel, dab, fixtureWorld, ring } from '../src/core/fixture.ts'
+import { frac } from '../src/core/math.ts'
 import { teethOf } from '../src/core/pitch.ts'
 import { HOME } from '../src/hands/rig.ts'
 import { createSketch } from '../src/hands/dev/sketch.ts'
@@ -18,8 +19,10 @@ export const WORLDS: Record<string, () => World> = {
     const v = bareVessel(1, '時計', 0, 0, 3)
     v.beats = 8
     v.wet = 0
-    for (let i = 0; i < 8; i++) for (const h of [0.3, 0.5, 0.7]) dab(v.field, 3, i / 8, h, 0.95, 0.008, 2)
-    return { ...fixtureWorld(), title: '時計', vessels: [v], links: [], space: 0, bpm: 100 }
+    // Even from front to end, and without the three columns of rise a finger leaves: the picture knows no other beginning.
+    for (let i = 0; i < 8; i++) for (const row of [38, 64, 90]) for (let r = -2; r <= 2; r++)
+      v.field.fill(0.95 - 0.15 * Math.abs(r), (3 * ROWS + row + r) * COLS + i * 128, (3 * ROWS + row + r) * COLS + i * 128 + 24)
+    return { ...fixtureWorld(), title: '時計', vessels: [v], links: [], space: 0, bpm: 97 }
   },
   /** Night, one dim vessel, much empty air: the hardest thing for an encoder. */
   night() {
@@ -33,30 +36,82 @@ export const WORLDS: Record<string, () => World> = {
   },
 }
 
+/** White while anything on the wall is at the comb, black otherwise: what a machine can read off a picture. */
+function createSignal(canvas: HTMLCanvasElement, workshop: Workshop): View {
+  const pen = canvas.getContext('2d')!
+  return {
+    quality: 1,
+    resize(w, h, dpr) {
+      canvas.width = Math.round(w * dpr)
+      canvas.height = Math.round(h * dpr)
+    },
+    render({ runtime }) {
+      let most = 0
+      for (const v of workshop.world.vessels) {
+        const now = runtime.vessels.get(v.id)
+        if (!now?.burning) continue
+        const col = Math.floor(frac(now.phase) * COLS)
+        for (let row = 0; row < CLAYS * ROWS; row++) most = Math.max(most, v.field[row * COLS + col]!)
+      }
+      pen.fillStyle = most > 0.5 ? '#fff' : '#000'
+      pen.fillRect(0, 0, canvas.width, canvas.height)
+    },
+    dispose() {},
+  }
+}
+const VIEWS = { gl: createView, sketch: createSketch, signal: createSignal }
+
 export interface Take extends Partial<Omit<FilmOrder, 'world' | 'sink' | 'createView'>> {
   world: string | World
-  view?: 'gl' | 'sketch'
+  view?: keyof typeof VIEWS
   /** Seconds, for a look at the beginning only. */
   only_first?: number
+  /** Numbers of pictures to keep as they were drawn, to hold what the encoder made of them against. */
+  keep?: number[]
 }
 
-async function film({ world: named, view = 'gl', only_first, ...over }: Take): Promise<{ blob: Blob; ms: number; film: Awaited<ReturnType<typeof bakeFilm>> }> {
+interface Taken {
+  blob: Blob
+  ms: number
+  film: Awaited<ReturnType<typeof bakeFilm>>
+  /** RGBA, top row first. */
+  kept: Uint8ClampedArray[]
+}
+
+async function film({ world: named, view = 'gl', only_first, keep = [], ...over }: Take): Promise<Taken> {
   const world = typeof named === 'string' ? WORLDS[named]!() : named
   const length = over.length ?? lengthOf(world)
   const sink = new BlobSink()
+  const kept: Uint8ClampedArray[] = []
+  const watched: FilmOrder['createView'] = (canvas, workshop) => {
+    const real = VIEWS[view](canvas, workshop)
+    if (keep.length === 0) return real
+    const copy = document.createElement('canvas')
+    return {
+      quality: 1,
+      resize: (...size) => real.resize(...size),
+      dispose: () => real.dispose(),
+      render(frame) {
+        real.render(frame)
+        if (!keep.includes(Math.round((frame.time - 100) * 60 - 0.5))) return
+        copy.width = over.width ?? 1920
+        copy.height = over.height ?? 1080
+        const pen = copy.getContext('2d', { alpha: false })!
+        pen.imageSmoothingQuality = 'high'
+        pen.drawImage(canvas, 0, 0, copy.width, copy.height)
+        kept.push(pen.getImageData(0, 0, copy.width, copy.height).data)
+      },
+    }
+  }
   const began = performance.now()
   const film = await bakeFilm({
     width: 1920, height: 1080, start: HOME, screen: 1.6, density: 1, ...over, world, sink,
     length: only_first ? { ...length, seconds: Math.min(length.seconds, only_first) } : length,
-    createView: view === 'gl' ? createView : createSketch,
+    createView: watched,
   })
-  return { blob: sink.blob('video/mp4'), ms: performance.now() - began, film }
+  return { blob: sink.blob('video/mp4'), ms: performance.now() - began, film, kept }
 }
 
 const bench = { WORLDS, film, lengthOf, bitrateFor, HOME }
-declare global {
-  interface Window {
-    kiln?: typeof bench
-  }
-}
-window.kiln = bench
+export type Bench = typeof bench
+Object.assign(window, { kiln: bench })
