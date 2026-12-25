@@ -18,6 +18,8 @@ export function filmSize(width: number, height: number): [number, number] {
 export interface Recording {
   /** Seconds since it began. */
   readonly seconds: number
+  /** The encoder has given up; what came before that is still there. */
+  readonly broken: boolean
   stop(): Promise<{ film: Blob; ending: string }>
 }
 
@@ -67,6 +69,9 @@ export async function startRecording(app: App, overlay: HTMLCanvasElement | null
   const began = performance.now()
 
   return {
+    get broken() {
+      return failure !== null
+    },
     get seconds() {
       return (performance.now() - began) / 1000
     },
@@ -81,7 +86,7 @@ export async function startRecording(app: App, overlay: HTMLCanvasElement | null
       output.disconnect(ears)
       for (const track of stream.getTracks()) track.stop()
       paper.width = paper.height = 0
-      if (failure) throw failure
+      if (failure && parts.length === 0) throw failure
       return { film: new Blob(parts, { type }), ending: type.startsWith('video/mp4') ? '.mp4' : '.webm' }
     },
   }

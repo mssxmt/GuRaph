@@ -133,6 +133,7 @@ function plugBaking(app: App, draw: Means['createView'], tape: MenuLine): void {
 function openTape(app: App, overlay: HTMLCanvasElement | null): MenuLine {
   let recording: Recording | null = null
   let ticking = 0
+  const hold = (event: Event): void => event.preventDefault()
   const note = (): string => (recording ? `${clock(recording.seconds)} · もう一度で終わる` : 'いま触っているまま')
   return {
     label: '演奏を録る',
@@ -140,11 +141,16 @@ function openTape(app: App, overlay: HTMLCanvasElement | null): MenuLine {
     async run(progress) {
       if (!recording) {
         recording = await startRecording(app, overlay)
-        ticking = window.setInterval(() => progress(note()), 500)
+        addEventListener('beforeunload', hold)
+        ticking = window.setInterval(() => {
+          progress(note())
+          if (recording?.broken) app.menu.remark('途中で録れなくなりました。目次から終えると、そこまでを書き出します')
+        }, 500)
         app.menu.close()
         return '録っています。終わりも目次から'
       }
       clearInterval(ticking)
+      removeEventListener('beforeunload', hold)
       const { film, ending } = await recording.stop().finally(() => (recording = null))
       saveFile(`${app.workshop.world.title || 'guraph'} 演奏${ending}`, film)
     },
