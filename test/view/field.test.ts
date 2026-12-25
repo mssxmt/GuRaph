@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { COLS, FIELD_SIZE, LAYERS, ROWS } from '../../src/core/contract.ts'
-import { WHOLE, holdsAny, packLayers, splitDirty, unionDirty } from '../../src/view/field.ts'
+import { WHOLE, holdsAny, packLayers, smear, smearOf, splitDirty, unionDirty } from '../../src/view/field.ts'
 
 const cell = (layer: number, row: number, col: number): number => (layer * ROWS + row) * COLS + col
 
@@ -86,5 +86,48 @@ describe('holdsAny', () => {
     const faint = new Float32Array(FIELD_SIZE)
     faint[cell(0, 1, 1)] = 0.01
     expect(holdsAny(faint, [0], WHOLE)).toBe(false)
+  })
+})
+
+describe('marks on a fast wheel', () => {
+  const rows = 2
+  const marked = (col: number, width: number): Float32Array => {
+    const texels = new Float32Array(rows * COLS * 4)
+    for (let i = 0; i < width; i++) texels[((col + i) % COLS) * 4 + 1] = 1
+    return texels
+  }
+  const channel = (texels: Float32Array, row: number, c: number): number[] =>
+    Array.from({ length: COLS }, (_, i) => texels[(row * COLS + i) * 4 + c]!)
+  const total = (values: number[]): number => values.reduce((a, b) => a + b, 0)
+
+  test('stand still before the eye on a wheel that turns a few times a second at most', () => {
+    expect(smearOf(0)).toBe(0)
+    expect(smearOf(1)).toBe(0)
+    expect(smearOf(-1)).toBe(0)
+    const texels = marked(5, 40)
+    expect(smear(texels.slice(), 0)).toEqual(texels)
+  })
+
+  test('run together the more, the faster it turns, whichever way it turns', () => {
+    expect(smearOf(4)).toBeGreaterThan(0)
+    expect(smearOf(8)).toBeGreaterThan(smearOf(4))
+    expect(smearOf(-8)).toBe(smearOf(8))
+    expect(smearOf(5000)).toBe(1)
+  })
+
+  test('become an even ring, as bright as their share of the turn, when it turns once per frame', () => {
+    const ring = channel(smear(marked(COLS - 20, COLS / 4), 1), 0, 1)
+    for (const value of ring) expect(value).toBeCloseTo(0.25, 4)
+  })
+
+  test('keep their amount, spread to both sides across the seam, and stay in their row and layer', () => {
+    const texels = smear(marked(0, 9), 0.1)
+    const row = channel(texels, 0, 1)
+    expect(total(row)).toBeCloseTo(9, 3)
+    expect(row[COLS - 10]).toBeGreaterThan(0)
+    expect(row[18]).toBeCloseTo(row[COLS - 10]!, 5)
+    expect(row[COLS / 2]).toBe(0)
+    expect(total(channel(texels, 1, 1))).toBe(0)
+    expect(total(channel(texels, 0, 0))).toBe(0)
   })
 })

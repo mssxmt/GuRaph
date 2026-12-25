@@ -8,7 +8,7 @@ import { type Stance, combPoint, combReach, stanceOf } from '../hands/stance.ts'
 import { Fingers, MAX_TOUCHES } from './fingers.ts'
 import { createEngravings } from './engravings.ts'
 import { type End, createWeave } from './links.ts'
-import { WHOLE, holdsAny, packLayers, splitDirty, unionDirty } from './field.ts'
+import { WHOLE, holdsAny, packLayers, smear, smearOf, splitDirty, unionDirty } from './field.ts'
 import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced, post } from './gl.ts'
 import { createLamps } from './lamps.ts'
 import { coreOf, outlineOf, unfolded, wallAtComb } from './layout.ts'
@@ -52,6 +52,8 @@ const UNIT = {
 interface Slot {
   layer: number
   field: Dirty | null
+  /** How far its marks run together because it turns so fast (field.ts). */
+  smear: number
   /** Clay one can see through has been put on it. */
   clear: boolean
   shape: boolean
@@ -307,7 +309,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
     const layer = free.shift()
     if (layer === undefined) return null
     const slot: Slot = {
-      layer, field: WHOLE, clear: false, shape: true, lamp: 'none', due: 0, tuning: '', needles: new Needles(teethOf(vessel, workshop.world)),
+      layer, field: WHOLE, smear: 0, clear: false, shape: true, lamp: 'none', due: 0, tuning: '', needles: new Needles(teethOf(vessel, workshop.world)),
       born: clock + 0.09 * births++, presence: 0, probed: Infinity, echo: 0, outline: new Float32Array(PROFILE_N), stood: [0, 0, 0, 0],
     }
     slots.set(vessel.id, slot)
@@ -378,9 +380,9 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
 
   function uploadField(slot: Slot, vessel: Vessel, dirty: Dirty): void {
     slot.clear = (slot.clear && dirty !== WHOLE) || holdsAny(vessel.field, CLEAR_CLAYS, dirty)
-    for (const r of splitDirty(dirty)) {
+    for (const r of splitDirty(slot.smear ? { ...dirty, col0: 0, cols: COLS } : dirty)) {
       bind(r.set === 0 ? UNIT.fieldA : UNIT.fieldB, gl.TEXTURE_2D_ARRAY, fields[r.set])
-      post(gl, packLayers(vessel.field, r), (at) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, r.col0, r.row0, slot.layer, r.cols, r.rows, 1, gl.RGBA, gl.FLOAT, at))
+      post(gl, smear(packLayers(vessel.field, r), slot.smear), (at) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, r.col0, r.row0, slot.layer, r.cols, r.rows, 1, gl.RGBA, gl.FLOAT, at))
     }
   }
 
@@ -469,6 +471,11 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, longSi
         // A swaying or swelling vessel keeps its map of light: the marks move with the wall, only the stored shape bends them anew.
         if (slot.shape) touch(slot)
         slot.shape = false
+      }
+      const smeared = smearOf(run?.rate ?? 0)
+      if (Math.abs(smeared - slot.smear) > 0.15 * smeared || (smeared === 0 && slot.smear > 0)) {
+        slot.smear = smeared
+        slot.field = WHOLE
       }
       if (slot.field) {
         uploadField(slot, vessel, slot.field)

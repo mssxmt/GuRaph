@@ -294,6 +294,10 @@ void main() {
   float flare = .55 + 2.1 * struck(i, turn);
   float y = (vP.y - V3[i].z);
 
+  // Marks that turn too fast to be followed have been smeared out before they came here (field.ts), and everything else
+  // that turns with the clay has to stand still too.
+  if (abs(V1[i].y) > 6.) u = turn;
+
   vec3 Xu = TAU * w.x * ea;
   vec3 Xv = er * w.y + vec3(0., H, 0.) + TAU * twist * w.x * ea;
   if (FINGERS > 0 && part == ${PART.outside}) {

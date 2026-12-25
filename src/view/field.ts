@@ -67,6 +67,31 @@ export function packLayers(field: Float32Array, r: Upload): Float32Array {
   return scratch.subarray(0, o)
 }
 
+/**
+ * How far the marks of a wheel run together before the eye, in turns; 1 is all the way round. At audio rate a wheel stands
+ * anywhere at all from one frame to the next, and what it threw across the sky jumped about sixty times a second.
+ */
+export const smearOf = (turnsPerSecond: number): number => Math.min(1, Math.max(0, (Math.abs(turnsPerSecond) / 60 - 0.02) * 4))
+
+/** Whole rows of packed texels, as they look while they fly past: every one becomes the mean of its surroundings. */
+export function smear(texels: Float32Array, turns: number): Float32Array {
+  const wide = Math.min(COLS, 1 + 2 * Math.round((turns * COLS) / 2))
+  if (wide <= 1) return texels
+  const row = new Float32Array(COLS)
+  const half = wide >> 1
+  for (let start = 0; start < texels.length; start += COLS * 4)
+    for (let c = start; c < start + 4; c++) {
+      let sum = 0
+      for (let i = 0; i < COLS; i++) row[i] = texels[c + i * 4]!
+      for (let i = -half; i < wide - half; i++) sum += row[(i + COLS) % COLS]!
+      for (let i = 0; i < COLS; i++) {
+        texels[c + i * 4] = sum / wide
+        sum += row[(i + wide - half) % COLS]! - row[(i - half + COLS) % COLS]!
+      }
+    }
+  return texels
+}
+
 /** Whether one of these layers holds any clay within the rectangle. */
 export function holdsAny(field: Float32Array, layers: readonly number[], dirty: Dirty): boolean {
   const from = Math.max(0, dirty.row0)
