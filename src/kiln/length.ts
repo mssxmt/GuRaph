@@ -27,6 +27,9 @@ export interface Length {
   seconds: number
 }
 
+/** Minutes and seconds, the way people write them. */
+export const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
+
 /** The piece as the space bar starts it: when nothing is kindled, whatever no other fire leads to is lit. */
 export function asPlayed(world: World): World {
   if (world.vessels.length === 0 || world.vessels.some((v) => v.kindled)) return world

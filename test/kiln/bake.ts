@@ -23,7 +23,18 @@ declare global {
     beats?: number[]
     /** Something has been put into the room since it was last asked. */
     settled?: boolean
+    booth?: Booth
   }
+}
+
+/** Somebody to sing, and somebody to listen to the vessels, both inside the page and without a sound. */
+interface Booth {
+  /** Sings a note. Returns the context time at which it begins. */
+  sing(hz: number, seconds: number): number
+  /** Loudness of what the vessels play, with its context time. */
+  meter: [number, number][]
+  /** The microphones that have been handed out. */
+  tracks: MediaStreamTrack[]
 }
 
 const BASE = `http://127.0.0.1:${process.env.PORT ?? 4670}`
@@ -262,6 +273,50 @@ async function drop(page: Page, file: string, x: number, y: number, type = ''): 
   }, ['聴いています', '見ています'], { timeout: 20_000 })
   return { ms: Date.now() - began, remark: (await page.locator('.menu .remark.on').textContent({ timeout: 100 }).catch(() => '')) ?? '' }
 }
+
+/** Puts a singer in the place of the microphone. A real one would hear the room, and it is night there. */
+const openBooth = (page: Page): Promise<void> => page.evaluate(async () => {
+  const { sound } = window.guraph!
+  await sound.start()
+  const audio = sound.output!.context as AudioContext
+  const air = new GainNode(audio)
+  // No room is perfectly quiet.
+  const noise = new AudioBuffer({ length: audio.sampleRate, sampleRate: audio.sampleRate })
+  noise.getChannelData(0).forEach((_, i, x) => (x[i] = 0.0008 * (Math.random() - 0.5)))
+  const room = new AudioBufferSourceNode(audio, { buffer: noise, loop: true })
+  room.connect(air)
+  room.start()
+  const meter = `registerProcessor('meter', class extends AudioWorkletProcessor {
+    process([[x]]) { if (x) this.port.postMessage([currentTime, Math.hypot(...x) / Math.sqrt(x.length)]); return true }
+  })`
+  await audio.audioWorklet.addModule(URL.createObjectURL(new Blob([meter], { type: 'text/javascript' })))
+  const listening = new AudioWorkletNode(audio, 'meter')
+  sound.output!.connect(listening)
+  const booth: Booth = (window.booth = {
+    meter: [], tracks: [],
+    sing(hz, seconds) {
+      const at = audio.currentTime + 0.3
+      const throat = new OscillatorNode(audio, { type: 'sawtooth', frequency: hz })
+      const mouth = new BiquadFilterNode(audio, { type: 'lowpass', frequency: 900 })
+      const loud = new GainNode(audio, { gain: 0 })
+      loud.gain.setValueAtTime(0, at)
+      loud.gain.linearRampToValueAtTime(0.2, at + 0.01)
+      loud.gain.setValueAtTime(0.2, at + seconds - 0.02)
+      loud.gain.linearRampToValueAtTime(0, at + seconds)
+      throat.connect(mouth).connect(loud).connect(air)
+      throat.start(at)
+      throat.stop(at + seconds)
+      return at
+    },
+  })
+  listening.port.onmessage = ({ data }) => void booth.meter.push(data)
+  navigator.mediaDevices.getUserMedia = async () => {
+    const microphone = audio.createMediaStreamDestination()
+    air.connect(microphone)
+    booth.tracks.push(...microphone.stream.getAudioTracks())
+    return microphone.stream
+  }
+})
 
 /** What stands on the floor, in a form that can be compared. Fronts are the columns at which a clay rises out of nothing. */
 const potsOf = (page: Page): Promise<{ id: number; name: string; beats: number; kindled: boolean; x: number; z: number; fronts: number[][] }[]> => page.evaluate(() => {
@@ -541,6 +596,75 @@ const STEPS: Record<string, () => Promise<void>> = {
     await page.waitForTimeout(2500)
     await page.screenshot({ path: `${OUT}/engraved.png` })
     await page.close()
+  },
+
+  /** A voice, on both ways a microphone can be listened to. */
+  async voice() {
+    const said = (page: Page): Promise<string> => page.locator('.menu .remark').textContent().then((t) => t ?? '')
+    const press = async (page: Page): Promise<void> => {
+      if (!(await page.evaluate(() => window.guraph!.menu.isOpen))) await page.locator('.menu .title').click()
+      await lineOf(page, '声を刻む').click()
+      await page.waitForFunction(() => !document.querySelector('.menu [aria-busy]'))
+    }
+    for (const way of ['stamped by the browser', 'tapped on the audio thread']) {
+      console.log(`  ${way}`)
+      const page = await openPage('/dev/kiln.html?fresh', way.startsWith('tapped') ? () => void Reflect.deleteProperty(window, 'MediaStreamTrackProcessor') : undefined)
+      await page.waitForFunction(() => window.guraph)
+      await page.evaluate(() => {
+        const { workshop } = window.guraph!
+        workshop.setTempo(120)
+        workshop.setBeats(workshop.raise(0, 0, 1)!.id, 4)
+      })
+      await openBooth(page)
+      const before = await potsOf(page)
+      await press(page)
+      check('says how it goes on', (await said(page)) === '歌ってください。もう一度で終わります', await said(page))
+      await page.waitForTimeout(1200)
+      const at = await page.evaluate(() => window.booth!.sing(220, 0.6))
+      await page.waitForTimeout(700)
+      const finger = await page.evaluate(() => window.guraph!.contacts.map(({ by, v, pressure }) => ({ by, hz: 32.7 * 2 ** (3.5 * window.guraph!.workshop.world.vessels[0]!.height * v), pressure })))
+      check('its height shows at the comb while it is sung', finger.length === 1 && Math.abs(finger[0]!.hz / 220 - 1) < 0.02 && finger[0]!.pressure > 0.4, finger)
+      await page.waitForTimeout(2600)
+      const heard = await page.evaluate((at) => {
+        const { meter } = window.booth!
+        const { context } = window.guraph!.sound.output!
+        const top = Math.max(...meter.map(([, loud]) => loud))
+        return { returned: meter.find(([t, loud]) => t > at && loud > 0.1 * top)![0], top, late: (context as AudioContext).outputLatency }
+      }, at)
+      // What the singer heard while singing had left the engine that much earlier.
+      const off = heard.returned - (at - heard.late + 2)
+      check('it comes back one turn after it was sung', Math.abs(off) < 0.02 && heard.top > 0.003, `${(off * 1000).toFixed(0)} ms beside it, loudness ${heard.top.toFixed(3)}, the loudspeaker is ${(heard.late * 1000).toFixed(0)} ms late`)
+      await page.locator('.menu .title').click()
+      const running = await noteOf(page, '声を刻む')
+      check('the line shows that it is running', /^0:0\d · もう一度で終わる$/.test(running), running)
+      await press(page)
+      const [pot, ...others] = await potsOf(page)
+      const clays = pot!.fronts.map((f) => f.filter((c, i) => c - (f[i - 1] ?? -9) > 3).length)
+      check('the second time ends it', (await said(page)) === '声を刻みました' && others.length === 0, await said(page))
+      check('the microphone is let go of', await page.evaluate(() => window.booth!.tracks.length === 1 && window.booth!.tracks[0]!.readyState === 'ended' && window.guraph!.contacts.length === 0))
+      check('one line of jade with a splinter of glass', clays[1] === 1 && clays[0]! <= 1 && clays.slice(2).every((n) => n === 0) && pot!.kindled, clays)
+      await page.evaluate(() => void window.guraph!.workshop.undo())
+      check('one step back and it was never sung', JSON.stringify(await potsOf(page)) === JSON.stringify(before))
+
+      // Nobody sings, nobody is allowed to, nothing to sing into.
+      const room = await roomOf(page)
+      await press(page)
+      await page.waitForTimeout(1000)
+      await press(page)
+      check('silence leaves nothing', (await said(page)) === '声が聞こえませんでした' && (await roomOf(page)) === room, await said(page))
+      await page.evaluate(() => void window.guraph!.workshop.sink(window.guraph!.workshop.world.vessels[0]!.id))
+      await press(page)
+      await page.waitForTimeout(600)
+      const raised = await potsOf(page)
+      check('an empty floor grows a vessel to be sung into', raised.length === 1 && raised[0]!.name === '声' && raised[0]!.beats === 8, raised.map((p) => p.name))
+      await page.keyboard.press('KeyU')
+      check('which goes when nobody has', (await potsOf(page)).length === 0)
+      await page.evaluate(() => (navigator.mediaDevices.getUserMedia = async () => Promise.reject(new DOMException('no', 'NotAllowedError'))))
+      await page.keyboard.press('KeyU')
+      await page.waitForTimeout(100)
+      check('without a microphone it says so and nothing else happens', (await said(page)) === 'マイクが使えないので、声は刻めません' && (await page.evaluate(() => window.guraph!.contacts.length === 0)) && (await potsOf(page)).length === 0, await said(page))
+      await page.close()
+    }
   },
 
   /** How many bits the night needs. Prints a table instead of judging. */

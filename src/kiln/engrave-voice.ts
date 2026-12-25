@@ -1,6 +1,6 @@
 import { COLS, COMB_ANGLE, type ClayId, ROWS, type Vessel, type Workshop } from '../core/contract.ts'
 import { columnAt } from '../core/geometry.ts'
-import { clamp } from '../core/math.ts'
+import { clamp, turnDelta } from '../core/math.ts'
 import { FOOT_HZ, type Teeth, nearestTooth, octaves, teethOf } from '../core/pitch.ts'
 import { PitchEar } from './pitch.ts'
 
@@ -128,7 +128,11 @@ function judge(moments: readonly Moment[]): Breath | null {
   }
   const isMurmur = (m: Moment | undefined): boolean => m !== undefined && m.loud > 0 && m.hz === 0 && !m.hisses
   const now = at(0)!
-  if (isSung(0)) return { hz: middle([-1, 0, 1].map((d) => at(d)!.hz).filter((hz) => hz > 0)), voiced: true, loud: now.loud }
+  if (isSung(0)) {
+    // A moment is hardly longer than one wave of a deep voice, so its loudness flickers.
+    const near = [at(-1)!, now, at(1)!].filter((m) => m.hz > 0)
+    return { hz: middle(near.map((m) => m.hz)), voiced: true, loud: near.reduce((sum, m) => sum + m.loud, 0) / near.length }
+  }
 
   // Too short to be heard as a pause: the ear lost the pitch for a moment, not the voice.
   const [a, b] = [isSung(-1) ? 1 : 2, isSung(1) ? 1 : 2]
@@ -164,6 +168,8 @@ const TIP = 0.06
 const PULL = 0.4
 /** Octaves within one moment. More than this is a new note: a line between the two would brush every tooth on the way. */
 const LEAP = 0.2
+/** Turns within one moment. More than this and the wheel has been set to another place. */
+const JUMP = 0.2
 
 interface Place {
   u: number
@@ -206,6 +212,7 @@ export class Stylus {
     if (this.line && (this.line.clay !== clay || Math.abs(Math.log2(hz / this.line.hz)) > LEAP)) this.lift()
     const [v, tooth] = voiced ? this.sungAt(pot, hz) : [clamp(heightOf(pot, hz), 0.02, 0.97), -1]
     const at = { u: columnAt(COMB_ANGLE, v, pot.twist, phase), v }
+    if (this.line && Math.abs(turnDelta(this.line.u, at.u)) > JUMP) this.lift()
     // The choir is thinner on high notes, and wind grows with more than the square of the mark.
     const high = voiced ? clamp(0.92 * (loud * Math.sqrt(Math.max(1, hz / 220))) ** 0.6, 0.18, 1) : clamp(0.95 * loud ** 0.48, 0.2, 0.9)
     const line = (this.line ??= { ...at, clay, hz, tooth, long: 0, most: 0, way: [] })

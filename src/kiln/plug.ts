@@ -6,9 +6,10 @@ import { createView } from '../view/view.ts'
 import { bakeFilm } from './film.ts'
 import { hire } from './hire.ts'
 import { plugIntake } from './intake.ts'
-import { type Length, asPlayed, lengthOf } from './length.ts'
+import { type Length, asPlayed, clock, lengthOf } from './length.ts'
 import { type Recording, startRecording } from './record.ts'
 import { choosePlace } from './sink.ts'
+import { plugVoice } from './voice.ts'
 
 /** Nobody films five seconds: a loop shorter than this is gone round again, always whole. */
 const LEAST = 24
@@ -31,7 +32,6 @@ interface Line {
   bake(load: Load, signal: AbortSignal, tell: (share: number) => void): Promise<void>
 }
 
-const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
 const isAbort = (error: unknown): boolean => error instanceof DOMException && error.name === 'AbortError'
 
 export interface Means {
@@ -45,6 +45,7 @@ export function plugKiln(app: App, means: Partial<Means> = {}): void {
   const { createView: draw = createView, overlay = document.querySelector<HTMLCanvasElement>('canvas#trace') } = means
   plugBaking(app, draw, openTape(app, overlay))
   plugIntake(app)
+  plugVoice(app)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

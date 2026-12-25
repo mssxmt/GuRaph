@@ -128,6 +128,16 @@ describe('a voice on the wall', () => {
     expect(rows.some((r) => Math.abs(r - high) < 2)).toBe(true)
   })
 
+  it('goes on where the wheel is when that is set to another place, without a line between the two', () => {
+    const workshop = createWorkshop(emptyWorld(1))
+    const { id } = workshop.raise(0, 0, JADE, 2)!
+    const stylus = new Stylus(workshop, id)
+    for (let i = 0; i < 40; i++) stylus.write({ hz: 220, voiced: true, loud: 1 }, (i < 20 ? 0.1 : 0.5) + i * 0.002, 0.01)
+    const { rows } = passing(workshop.vessel(id)!, JADE)
+    expect(rows.length).toBeGreaterThan(75)
+    expect(rows.length).toBeLessThan(110)
+  })
+
   it('is sung an octave lower into a wall that does not reach as high', () => {
     const { pot } = sungInto(put(silence(TURN), held(440, 1), 1), { height: 1 })
     const { rows } = passing(pot, JADE)
