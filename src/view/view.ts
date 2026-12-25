@@ -9,7 +9,7 @@ import { Fingers, MAX_TOUCHES } from './fingers.ts'
 import { createEngravings } from './engravings.ts'
 import { type End, createWeave } from './links.ts'
 import { WHOLE, holdsAny, packLayers, splitDirty, unionDirty } from './field.ts'
-import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced } from './gl.ts'
+import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced, post } from './gl.ts'
 import { createLamps } from './lamps.ts'
 import { coreOf, outlineOf, unfolded, wallAtComb } from './layout.ts'
 import { type Grid, sweepGrid } from './mesh.ts'
@@ -106,7 +106,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     uFieldA: UNIT.fieldA, uFieldB: UNIT.fieldB, uProfile: UNIT.profile, uRays: UNIT.rays, uLamp: UNIT.lamp, uGas: UNIT.gas,
     uHistory: UNIT.history, uMirrorImage: UNIT.mirror, uDepth: UNIT.depth, uScene: UNIT.scene, uAir: UNIT.air, uImage: UNIT.image,
     uBloom: UNIT.bloom, uSource: UNIT.work, uLetters: UNIT.letters, uTeeth: UNIT.teeth, uBehind: UNIT.scene,
-    uSwell: UNIT.depth, uBend: UNIT.scene, uVeil: UNIT.scene, uShine: UNIT.image,
+    uSwell: UNIT.depth, uBend: UNIT.scene, uShine: UNIT.image,
   }
   /** Compiles one more program and points its samplers at the fixed units. */
   const program = (name: string, vertex: string, fragment: string): Program => {
@@ -352,10 +352,10 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
       profileRow[i * 4 + 1] = (wide * 0.6 + tight * 0.4) * (PROFILE_N - 1)
     }
     bind(UNIT.profile, gl.TEXTURE_2D, profiles)
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, slot.layer, PROFILE_N, 1, gl.RGBA, gl.FLOAT, profileRow)
+    post(gl, profileRow, (at) => gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, slot.layer, PROFILE_N, 1, gl.RGBA, gl.FLOAT, at))
     elevationTable(profile, at.height, rayRow)
     bind(UNIT.rays, gl.TEXTURE_2D, rays)
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, slot.layer, LUT_N, 1, gl.RGBA, gl.FLOAT, rayRow)
+    post(gl, rayRow, (at) => gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, slot.layer, LUT_N, 1, gl.RGBA, gl.FLOAT, at))
   }
 
   /** v of the nearest tooth · 1 on the root of the scale · room between it and its neighbours. */
@@ -371,14 +371,14 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
       teethRow.set([n ? v[k]! : -9, Math.abs(octave - Math.round(octave)) < 0.004 ? 1 : 0, room, 0], i * 4)
     }
     bind(UNIT.teeth, gl.TEXTURE_2D, combs)
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, slot.layer, TEETH_W, 1, gl.RGBA, gl.FLOAT, teethRow)
+    post(gl, teethRow, (at) => gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, slot.layer, TEETH_W, 1, gl.RGBA, gl.FLOAT, at))
   }
 
   function uploadField(slot: Slot, vessel: Vessel, dirty: Dirty): void {
     slot.clear = (slot.clear && dirty !== WHOLE) || holdsAny(vessel.field, CLEAR_CLAYS, dirty)
     for (const r of splitDirty(dirty)) {
       bind(r.set === 0 ? UNIT.fieldA : UNIT.fieldB, gl.TEXTURE_2D_ARRAY, fields[r.set])
-      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, r.col0, r.row0, slot.layer, r.cols, r.rows, 1, gl.RGBA, gl.FLOAT, packLayers(vessel.field, r))
+      post(gl, packLayers(vessel.field, r), (at) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, r.col0, r.row0, slot.layer, r.cols, r.rows, 1, gl.RGBA, gl.FLOAT, at))
     }
   }
 
@@ -403,7 +403,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop): Gurap
     for (const { slot, run } of actors) if (run) meters.set([run.level, run.low, run.mid, run.high], slot.layer * 4)
     bind(UNIT.history, gl.TEXTURE_2D, history)
     for (let t = Math.max(written + 1, tick - HISTORY + 1); t <= tick; t++)
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, t % HISTORY, 0, 1, MAX_VESSELS, gl.RGBA, gl.FLOAT, meters)
+      post(gl, meters, (at) => gl.texSubImage2D(gl.TEXTURE_2D, 0, t % HISTORY, 0, 1, MAX_VESSELS, gl.RGBA, gl.FLOAT, at))
     written = tick
   }
 

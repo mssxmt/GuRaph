@@ -1,4 +1,4 @@
-import type { GL } from './gl.ts'
+import { type GL, post } from './gl.ts'
 
 export const GOTHIC = '"Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif'
 export const MONO = 'ui-monospace, "SF Mono", Menlo, monospace'
@@ -129,7 +129,7 @@ export class Lettering {
     const coverage = new Uint8Array(data.length / 4)
     for (let i = 0; i < coverage.length; i++) coverage[i] = data[i * 4]!
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ...this.size, gl.RED, gl.UNSIGNED_BYTE, coverage)
+    post(gl, coverage, (at) => gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ...this.size, gl.RED, gl.UNSIGNED_BYTE, at))
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
     if (this.levels > 1) gl.generateMipmap(gl.TEXTURE_2D)
   }

@@ -2,7 +2,7 @@ import { type FrameState, type Link, type LinkKind, MAX_LINKS } from '../core/co
 import { HOVER } from '../core/geometry.ts'
 import { TAU, type Vec3, add, clamp, cross, ease, lerp, normalize, scale, smoothstep, sub } from '../core/math.ts'
 import { type Stance, arch, axisOf, linkCurve, mouthOf, radiusOf, wallOf, zoneHeight } from '../hands/stance.ts'
-import { Batch, type GL, type Program, createTexture, instanced } from './gl.ts'
+import { Batch, type GL, type Program, createTexture, instanced, post } from './gl.ts'
 import type { Needles } from './needles.ts'
 import { MAX_EMBERS } from './shaders/common.ts'
 import {
@@ -276,7 +276,7 @@ export function createWeave(
       gl.activeTexture(gl.TEXTURE0 + unit)
       gl.bindTexture(gl.TEXTURE_2D, poured)
       for (let t = Math.max(written + 1, tick - FLOW + 1); t <= tick; t++)
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, t % FLOW, 0, 1, MAX_LINKS + 1, gl.RGBA, gl.FLOAT, now)
+        post(gl, now, (at) => gl.texSubImage2D(gl.TEXTURE_2D, 0, t % FLOW, 0, 1, MAX_LINKS + 1, gl.RGBA, gl.FLOAT, at))
       for (const s of streams.values())
         for (let t = Math.max(written + 1, tick - FLOW + 1); t <= tick; t++) s.past.set(now.subarray(s.row * 4, s.row * 4 + 4), (t % FLOW) * 4)
       written = tick

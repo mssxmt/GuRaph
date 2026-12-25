@@ -59,6 +59,21 @@ export function createProgram(gl: GL, name: string, vertex: string, fragment: st
   }
 }
 
+/**
+ * Writes into a texture by way of a buffer; write is called with the offset to hand over instead of the pixels.
+ * Pixels that are handed over themselves are copied by the CPU, and ANGLE on Metal first waits until the GPU has finished
+ * every frame that reads that texture. One small upload per frame was enough to make each frame wait for the one before.
+ */
+export function post(gl: GL, pixels: ArrayBufferView, write: (offset: number) => void): void {
+  const buffer = parcels.get(gl) ?? gl.createBuffer()
+  parcels.set(gl, buffer)
+  gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, buffer)
+  gl.bufferData(gl.PIXEL_UNPACK_BUFFER, pixels, gl.STREAM_DRAW)
+  write(0)
+  gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null)
+}
+const parcels = new WeakMap<GL, WebGLBuffer>()
+
 export interface TextureOptions {
   width: number
   height: number

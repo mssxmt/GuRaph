@@ -25,6 +25,7 @@ uniform int uIndex;
 uniform float uBare; // how much light the bare wall lets through as it is
 uniform vec2 uSoft;
 uniform ivec2 uSheet;
+uniform float uShelf; // where on the plate this lens is written down
 uniform float uMargin; // how far the sheet runs on past the seam, in turns: light that is thrown further is cut off there
 layout(location = 0) out vec4 oBend;  // how far a unit of power throws it, in turns and heights; 1: only what runs together there is to be seen
 layout(location = 1) out vec4 oShine; // its colour, and which share of it went through clear clay
@@ -43,7 +44,7 @@ vec2 swell(vec2 uv, float widest, float H, float seed) {
 }
 
 void main() {
-  vec2 uv = floor(gl_FragCoord.xy) / vec2(uSheet);
+  vec2 uv = floor(gl_FragCoord.xy - vec2(0., uShelf)) / vec2(uSheet);
   uv.x = uv.x * (1. + 2. * uMargin) - uMargin;
   int i = uIndex;
   float layer = V3[i].y, H = V0[i].z;
@@ -83,6 +84,7 @@ uniform float uPower; // slightly different per colour: dispersion
 uniform vec3 uGain;
 uniform vec2 uTexels;
 uniform ivec2 uSheet;
+uniform int uShelf;
 uniform float uMargin;
 out vec2 vFrom;
 out vec4 vLight;
@@ -90,7 +92,7 @@ out float vFolds;
 void main() {
   int row = gl_VertexID / (uSheet.x + 1);
   ivec2 id = ivec2(gl_VertexID - row * (uSheet.x + 1), row);
-  vec4 bend = texelFetch(uBend, id, 0), shine = texelFetch(uShine, id, 0);
+  vec4 bend = texelFetch(uBend, id + ivec2(0, uShelf), 0), shine = texelFetch(uShine, id + ivec2(0, uShelf), 0);
   vec2 uv = vec2(id) / vec2(uSheet);
   uv.x = uv.x * (1. + 2. * uMargin) - uMargin;
   vFrom = uv * uTexels;
@@ -123,47 +125,49 @@ void main() {
  * Of the light behind clear clay only the bright lines stay. The even part of it hung in the gas like grey cloth. This is
  * judged on the finished sum: a single triangle does not know whether it lies in a fold, and asking each broke the lines
  * up into coloured beads.
+ *
+ * A line of light keeps an eighth of its brightness when it is averaged over eight texels, a loose spark a sixty-fourth.
+ * Sparks are what is left of a fold that the sheet was too coarse for; blurred by a mirror each became a coloured lamp.
  */
 export const SIFT_FRAG = /* glsl */ `
 precision highp float;
 uniform sampler2D uSource;
-uniform sampler2D uVeil; // the wide strands, if they were thrown onto a sheet of their own
-uniform float uApart;
+uniform vec4 uPart; // the part of it that the light lies on: its size, and that of the wide strands above it, or 0
 uniform float uClear;
 in vec2 vUv;
-out vec4 oColor;
+layout(location = 0) out vec4 oMap;
+layout(location = 1) out vec4 oNext;
 ${BRIGHT}
-vec4 light(vec2 uv, float level) {
-  vec4 c = textureLod(uSource, uv, level);
-  return uApart > .5 ? c + textureLod(uVeil, uv, max(level - 1., 0.)) : c;
+vec4 light(vec2 uv) {
+  vec2 h = .5 / vec2(textureSize(uSource, 0));
+  vec4 c = textureLod(uSource, clamp(uv * uPart.xy, h, uPart.xy - h), 0.);
+  if (uPart.z > 0.) c += textureLod(uSource, vec2(0., uPart.y) + clamp(uv * uPart.zw, h, uPart.zw - h), 0.);
+  return c;
 }
 vec3 clear(vec4 c) { return c.rgb * clamp(c.a / max(dot(c.rgb, BRIGHT), 1e-5), 0., 1.); }
-vec3 steady(vec2 uv) { return min(clear(light(uv, 0.)), clear(light(uv, 3.)) * 7.); }
 void main() {
-  vec4 all = light(vUv, 0.);
-  vec3 c = all.rgb;
+  vec2 t = 1. / (vec2(textureSize(uSource, 0)) * uPart.xy);
+  vec4 all = light(vUv), around = vec4(0);
+  for (int k = 0; k < 9; k++) around += light(vUv + vec2(k % 3 - 1, k / 3 - 1) * 2.67 * t) / 9.;
+  vec3 c = min(all.rgb, around.rgb * 7.);
   if (uClear > .5) {
-    vec2 t = .6 / vec2(textureSize(uSource, 0));
-    vec3 k = .25 * (steady(vUv + t * vec2(1., .5)) + steady(vUv + t * vec2(-.5, 1.)) + steady(vUv + t * vec2(-1., -.5)) + steady(vUv + t * vec2(.5, -1.)));
+    vec3 k = .25 * (clear(light(vUv + .6 * t * vec2(1., .5))) + clear(light(vUv + .6 * t * vec2(-.5, 1.))) + clear(light(vUv + .6 * t * vec2(-1., -.5))) + clear(light(vUv + .6 * t * vec2(.5, -1.))));
+    k = min(k, clear(around) * 7.);
     k /= 1. + max(max(k.r, k.g), k.b) / 9.;
-    c += k * smoothstep(.5, 2.2, dot(k, BRIGHT)) - clear(all);
+    c = max(c - clear(all), 0.) + k * smoothstep(.5, 2.2, dot(k, BRIGHT));
   }
-  oColor = vec4(c, 1.);
+  oMap = oNext = vec4(c, 1.);
 }
 `
 
-/**
- * Files one level of a finished map. A line of light keeps an eighth of its brightness when it is averaged over eight texels,
- * a loose spark a sixty-fourth. Sparks are what is left of a fold that the sheet was too coarse for; blurred by a mirror each
- * of them became a coloured lamp.
- */
-export const COPY_FRAG = /* glsl */ `
+/** One level of a map, out of the one before it. */
+export const HALVE_FRAG = /* glsl */ `
 precision highp float;
 uniform sampler2D uSource;
-uniform float uLevel;
 in vec2 vUv;
-out vec4 oColor;
-void main() { oColor = vec4(min(textureLod(uSource, vUv, uLevel).rgb, textureLod(uSource, vUv, uLevel + 3.).rgb * 7.), 1.); }
+layout(location = 0) out vec4 oMap;
+layout(location = 1) out vec4 oNext;
+void main() { oMap = oNext = vec4(textureLod(uSource, vUv, 0.).rgb, 1.); }
 `
 
 /** One slice of a tileable volume of noise: r, b = clouds, g = ridges, a = cells. */

@@ -58,6 +58,8 @@ in vec2 vUv;
 out vec4 oColor;
 void main() {
   vec3 c = unsquash(texelFetch(uScene, ivec2(gl_FragCoord.xy), 0).rgb);
+  // The bloom would spread one broken pixel over half the picture. Not isnan(): Metal's fast maths may take that for never true.
+  c = mix(c, vec3(0), equal(floatBitsToUint(c) & 0x7f800000u, uvec3(0x7f800000u)));
   vec2 s = 4. * uSize.zw;
   vec3 air = vec3(0);
   for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) air += textureLod(uAir, vUv + vec2(x, y) * s, 0.).rgb;

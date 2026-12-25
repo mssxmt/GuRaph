@@ -168,6 +168,7 @@
           draw(1 / 60)
         }
       }
+      window.once = (kneading = 0) => run(1, kneading)
       window.bench = (frames = 90, kneading = 0) => {
         run(20, kneading)
         wait()
