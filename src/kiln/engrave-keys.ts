@@ -46,12 +46,17 @@ export class Keybed {
       this.pedal = b >= 64
       return this.pedal ? null : this.release(this.held)
     }
-    if (a === SILENCE || a >= ALL_UP) return this.release(this.down, this.held)
+    if (a === SILENCE || a >= ALL_UP) return this.leave()
     if (a === AS_NEW) {
       this.pedal = false
       return this.release(this.held)
     }
     return TAKEN.some(([from, to]) => a >= from && a <= to) ? null : { kind: 'turn', knob: a, at: b / 127 }
+  }
+
+  /** Whatever is down comes up. */
+  leave(): Word | null {
+    return this.release(this.down, this.held)
   }
 
   private release(...sets: Set<number>[]): Word | null {

@@ -326,3 +326,20 @@ test('a knob that never stands still does not make one single step of a whole ev
   expect(steps).toBeGreaterThan(1)
   expect(steps).toBeLessThan(5)
 })
+
+test('pulling out one keyboard lifts the keys that are down on it, and none of another one', async () => {
+  const { app, raise, choose, pass, sayOn } = openStudio()
+  access.inputs.set('2', inputOf('乙の鍵盤'))
+  raise('甲')
+  await choose('鍵盤で刻む')
+  sayOn('1', 0x90, 60, 100)
+  sayOn('2', 0x90, 67, 100)
+  await pass(0.1)
+  const [, other] = app.contacts
+  access.inputs.get('1')!.state = 'disconnected'
+  access.onstatechange!()
+  await pass(0.1)
+  expect(app.contacts).toEqual([other])
+  sayOn('2', 0x80, 67, 0)
+  expect(app.contacts).toEqual([])
+})

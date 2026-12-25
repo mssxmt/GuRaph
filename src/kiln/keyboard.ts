@@ -134,12 +134,13 @@ function play(app: App, floor: Floor, access: MIDIAccess, over: () => void): Pla
   const names = (): string => [...beds.keys()].map((input) => input.name ?? '').filter(Boolean).join('・')
   function listen(): void {
     const present = [...access.inputs.values()].filter((input) => input.state === 'connected')
-    for (const input of beds.keys()) {
+    for (const [input, bed] of beds) {
       if (present.includes(input)) continue
       input.onmidimessage = null
       beds.delete(input)
       // The keys that were down on it will never come up.
-      release(punch.lift(punch.keys.map((k) => k.note), performance.now() / 1000))
+      const last = bed.leave()
+      if (last) act(last, performance.now() / 1000)
       menu.remark('鍵盤が外れました')
     }
     for (const input of present) {
