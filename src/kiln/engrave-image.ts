@@ -18,7 +18,7 @@ const COVER = 0.085
 /** What stands out less than this is paper, not drawing. An edge stands out by a ninth of its step in lightness. */
 const PAPER = 0.009
 /** A new vessel for a picture is straight, or the picture would bulge, and turns slowly enough for its lines to be told apart. */
-const STRAIGHT = [0.5, 0.58, 0.62, 0.63, 0.62, 0.58, 0.54, 0.56]
+export const STRAIGHT: readonly number[] = [0.5, 0.58, 0.62, 0.63, 0.62, 0.58, 0.54, 0.56]
 export const SLOW = 16
 
 /**
@@ -39,11 +39,9 @@ export function engravePicture(picture: Picture, wall: Pick<Wall, 'height' | 've
   // On a wall of its own it begins on a beat, near enough to where it was wanted.
   const left = (wall.vessel ? u - share / 2 : Math.round((u - share / 2) * SLOW) / SLOW) * COLS
 
-  const colours = labOf(picture)
-  const drawn = linesOf(colours, w, h, (COVER * ROWS * COLS * w * h) / (rows * cols))
+  const drawn = linesIn(picture, (COVER * ROWS * COLS * w * h) / (rows * cols))
   if (!drawn) return null
-  const { lines } = drawn
-  const clays = claysOf(colours, drawn, w, h)
+  const { lines, clays } = drawn
 
   const planes = new Map<ClayId, Float32Array<ArrayBuffer>>()
   const reach = Math.max(0, Math.round(h / rows / 2 - 0.5))
@@ -71,7 +69,23 @@ export function engravePicture(picture: Picture, wall: Pick<Wall, 'height' | 've
   const all = [...planes].map(([clay, data]) => ({ clay, data })).toSorted((a, b) => a.clay - b.clay)
   const weight = (data: Float32Array): number => data.reduce((a, b) => a + b, 0)
   const body = all.reduce((a, b) => (weight(b.data) > weight(a.data) ? b : a)).clay
-  return { planes: all, body, ...(wall.vessel ? {} : { beats: SLOW, profile: STRAIGHT }) }
+  return { planes: all, body, ...(wall.vessel ? {} : { beats: SLOW, profile: [...STRAIGHT] }) }
+}
+
+/** What a picture consists of, point by point. */
+export interface Lines {
+  /** How clearly it stands out as part of a line, 0 … 1. */
+  lines: Float32Array
+  /** The clay that looks most like it, or -1 where there is no line. */
+  clays: Int8Array
+}
+
+/** Its clearest lines, as many as fit into `room` points. */
+export function linesIn(picture: Picture, room: number): Lines | null {
+  const { width: w, height: h } = picture
+  const colours = labOf(picture)
+  const drawn = linesOf(colours, w, h, room)
+  return drawn && { lines: drawn.lines, clays: claysOf(colours, drawn, w, h) }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -232,7 +246,7 @@ const LIGHTNESS = 0.55
 /** Colourfulness of the clays that have any. */
 const VIVID = 0.13
 
-/** For every point of a line the clay that looks most like it. Neighbours agree, or it would be a mosaic. */
+/** Neighbours agree on a clay, or it would be a mosaic. */
 function claysOf({ l, a, b }: Lab, { lines, ink }: Drawing, w: number, h: number): Int8Array {
   // The colour of a line is that of its middle. Along its edges and at its ends it is mixed with the paper.
   const pure = lines.map((v, i) => (v * (ink ? 1 - l[i]! : l[i]!)) ** 4)

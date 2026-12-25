@@ -58,6 +58,8 @@ export interface App {
   readonly touching: number | null
   /** Runs before every frame, and a few times a second while the page is hidden. Returns how to stop it. */
   onFrame(work: (dt: number, frame: FrameState) => void): () => void
+  /** Runs when everything is on the screen, to draw something more over it. Returns how to stop it. */
+  onPaint(work: () => void): () => void
   /** Puts another piece on the floor. The one that was there is kept, and the menu can bring it back. */
   open(world: World): Promise<void>
   /** Whether anybody has changed the piece since it was opened. Only such a piece is set aside for the next one. */
@@ -132,6 +134,7 @@ export async function createApp(parts: Parts): Promise<App> {
   const receivers: Receiver[] = []
   const keys = new Map<string, () => void>()
   const work = new Set<(dt: number, frame: FrameState) => void>()
+  const varnish = new Set<() => void>()
   const frame: FrameState = {
     time: 0, dt: 0, camera: hands.rig.camera, dusk: dusk.value, runtime: sound.runtime(), contacts, hover: null, draft: null, mound: null,
     poses: hands.bodies.poses, scans: hands.scans.waves, tiles: [], engravings,
@@ -195,6 +198,7 @@ export async function createApp(parts: Parts): Promise<App> {
     view.render(frame)
     gauge.read(frame.dt, width, height)
     trace.draw(frame, width, height, dpr, gauge.at)
+    for (const coat of varnish) coat()
     const nightAt = (x: number, y: number): number => inkOver(gauge.at(x, y))
     whisper.draw(hands.whisper, width, height, { figures: trace.density > 0, ring: ringOf(hands.contact), nightAt })
 
@@ -271,6 +275,10 @@ export async function createApp(parts: Parts): Promise<App> {
     onFrame(each) {
       work.add(each)
       return () => void work.delete(each)
+    },
+    onPaint(coat) {
+      varnish.add(coat)
+      return () => void varnish.delete(coat)
     },
     async open(world) {
       // Leafing through pieces nobody has touched must not push somebody's own work off the shelf.

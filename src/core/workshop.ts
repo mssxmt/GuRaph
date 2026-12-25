@@ -1,5 +1,5 @@
 import {
-  type At, type Change, type ClayId, type Dirty, FIELD_SIZE, type LayOptions, type Link, type LinkKind, MAX_LINKS, MAX_VESSELS,
+  type At, CLAYS, type Change, type ClayId, type Dirty, FIELD_SIZE, type LayOptions, type Link, type LinkKind, MAX_LINKS, MAX_VESSELS,
   PROFILE_N, ROWS, type Vessel, type Workshop, type World, type Zone,
 } from './contract.ts'
 import { UNITS_PER_BEAT, colsPerRow, defaultProfile, wheelRadius } from './geometry.ts'
@@ -14,7 +14,7 @@ import { graft, gripDistance, gripWeight } from './tools/graft.ts'
 import { Grab, fold } from './tools/knead.ts'
 import { shatter } from './tools/shatter.ts'
 import { scrape, smooth } from './tools/soften.ts'
-import { chatter, imprint, nibOf, rope, stroke } from './tools/stroke.ts'
+import { chatter, expose, imprint, nibOf, rope, stroke } from './tools/stroke.ts'
 
 export const LIMITS = {
   bpm: [20, 300], beats: [0.25, 32], speed: [0, 4096], height: [0.6, 3.4], twist: [-3, 3],
@@ -196,6 +196,12 @@ export function createWorkshop(initial: World = emptyWorld()): Workshop {
     },
     imprint(id, clay, image) {
       carve(id, (vessel) => imprint(vessel.field, clay, image))
+    },
+    expose(id, col, cols, data) {
+      const vessel = find(id)
+      if (!vessel || cols < 1 || data.length < CLAYS * ROWS * cols) return
+      grabs.delete(id)
+      emit({ kind: 'field', id, dirty: expose(vessel.field, Math.floor(col), Math.floor(cols), data) })
     },
 
     smooth(id, at, radius, amount) {

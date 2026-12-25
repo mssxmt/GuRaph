@@ -219,6 +219,11 @@ export interface Workshop {
   chatter(id: number, clay: ClayId, at: At, burst: ChatterBurst, options?: LayOptions): void
   /** Press a picture into the wall. Values 0..1, row 0 at the foot; stretched over the whole wall unless an area is given. */
   imprint(id: number, clay: ClayId, image: Imprint): void
+  /**
+   * Overwrite whole columns in all six clays at once: CLAYS planes of ROWS rows of `cols` columns, row 0 at the foot.
+   * Undo knows nothing of it. A camera writes for as long as it looks, and its steps would push everything else out.
+   */
+  expose(id: number, col: number, cols: number, data: Float32Array): void
 
   // 水
   smooth(id: number, at: At, radius: number, amount: number): void

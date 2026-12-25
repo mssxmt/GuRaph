@@ -8,6 +8,7 @@ import { hire } from './hire.ts'
 import { plugIntake } from './intake.ts'
 import { type Length, asPlayed, clock, lengthOf } from './length.ts'
 import { type Recording, startRecording } from './record.ts'
+import { plugSight } from './sight.ts'
 import { choosePlace } from './sink.ts'
 import { plugVoice } from './voice.ts'
 
@@ -46,6 +47,7 @@ export function plugKiln(app: App, means: Partial<Means> = {}): void {
   plugBaking(app, draw, openTape(app, overlay))
   plugIntake(app)
   plugVoice(app)
+  plugSight(app, overlay)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
