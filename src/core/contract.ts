@@ -407,6 +407,8 @@ export interface Contact {
   radius: number
   pressure: number
   element: Element
+  /** Whose finger this is, when it is not the player's. */
+  by?: string
 }
 
 export type TileFace =

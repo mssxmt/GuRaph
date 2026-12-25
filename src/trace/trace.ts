@@ -469,6 +469,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     if (tooth) write(`${noteName(tooth.hz)}  ${hertz(tooth.hz)} Hz`, x, y, 11, align)
     pen.fillStyle = ink(0.65)
     write(`${beats(u * vessel.beats)} / ${vessel.beats} 拍`, x, y + 14, 10, align)
+    if (c.by) write(c.by, x, y - 14, 10, align)
   }
 
   function listenForEchoes(frame: FrameState): void {
