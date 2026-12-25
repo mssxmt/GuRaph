@@ -1,5 +1,5 @@
 import {
-  type At, type ChatterBurst, type ClayId, COLS, type Dirty, type Imprint, type LayOptions, ROWS, type RopePattern,
+  type At, CLAYS, type ChatterBurst, type ClayId, COLS, type Dirty, type Imprint, type LayOptions, ROWS, type RopePattern,
 } from '../contract.ts'
 import { clamp, turnDelta } from '../math.ts'
 import { NOWHERE, areaOf, cellAt, union, wrapCol } from './area.ts'
@@ -160,6 +160,14 @@ export function imprint(field: Float32Array, clay: ClayId, image: Imprint): Dirt
       if (replace || value > field[at]!) field[at] = value
     }
   return areaOf(1 << clay, c0, c0 + nCols - 1, rowMin, rowMax)
+}
+
+export function expose(field: Float32Array, col: number, cols: number, data: Float32Array): Dirty {
+  const n = Math.min(COLS, cols)
+  for (let clay = 0; clay < CLAYS; clay++)
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < n; c++) field[cellAt(clay, r, wrapCol(col + c))] = clamp(finite(data[(clay * ROWS + r) * cols + c]!), 0, 1)
+  return areaOf((1 << CLAYS) - 1, col, col + n - 1, 0, ROWS - 1)
 }
 
 function sampleBox(data: Float32Array, cols: number, rows: number, x: number, y: number, w: number, h: number): number {

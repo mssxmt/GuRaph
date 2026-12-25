@@ -18,7 +18,7 @@ const COVER = 0.085
 /** What stands out less than this is paper, not drawing. An edge stands out by a ninth of its step in lightness. */
 const PAPER = 0.009
 /** A new vessel for a picture is straight, or the picture would bulge, and turns slowly enough for its lines to be told apart. */
-const STRAIGHT = [0.5, 0.58, 0.62, 0.63, 0.62, 0.58, 0.54, 0.56]
+export const STRAIGHT: readonly number[] = [0.5, 0.58, 0.62, 0.63, 0.62, 0.58, 0.54, 0.56]
 export const SLOW = 16
 
 /**
@@ -39,11 +39,9 @@ export function engravePicture(picture: Picture, wall: Pick<Wall, 'height' | 've
   // On a wall of its own it begins on a beat, near enough to where it was wanted.
   const left = (wall.vessel ? u - share / 2 : Math.round((u - share / 2) * SLOW) / SLOW) * COLS
 
-  const colours = labOf(picture)
-  const drawn = linesOf(colours, w, h, (COVER * ROWS * COLS * w * h) / (rows * cols))
+  const drawn = linesIn(picture, (COVER * ROWS * COLS * w * h) / (rows * cols))
   if (!drawn) return null
-  const { lines } = drawn
-  const clays = claysOf(colours, drawn, w, h)
+  const { lines, clays } = drawn
 
   const planes = new Map<ClayId, Float32Array<ArrayBuffer>>()
   const reach = Math.max(0, Math.round(h / rows / 2 - 0.5))
@@ -71,7 +69,39 @@ export function engravePicture(picture: Picture, wall: Pick<Wall, 'height' | 've
   const all = [...planes].map(([clay, data]) => ({ clay, data })).toSorted((a, b) => a.clay - b.clay)
   const weight = (data: Float32Array): number => data.reduce((a, b) => a + b, 0)
   const body = all.reduce((a, b) => (weight(b.data) > weight(a.data) ? b : a)).clay
-  return { planes: all, body, ...(wall.vessel ? {} : { beats: SLOW, profile: STRAIGHT }) }
+  return { planes: all, body, ...(wall.vessel ? {} : { beats: SLOW, profile: [...STRAIGHT] }) }
+}
+
+/** What a picture consists of, point by point. */
+export interface Lines {
+  /** How clearly it stands out as part of a line, 0 … 1. */
+  lines: Float32Array
+  /** The clay that looks most like it, or -1 where there is no line. */
+  clays: Int8Array
+}
+
+/** How a picture is looked at. */
+export interface Gaze {
+  /** From the stroke of a pen to that of a broad brush: standard deviations in rows of the picture. */
+  nibs: readonly number[]
+  /** How much a colour stands out, compared to lightness. */
+  vivid: number
+  /** Rows around a point that decide what it takes to stand out there. 0: the same everywhere. */
+  near: number
+}
+export const DRAWING: Gaze = { nibs: [1.1, 2, 3.6], vivid: 0, near: 0 }
+/**
+ * A room is lit unevenly: beside a sheet of paper under a lamp nothing else would count. And a red pen is hardly lighter
+ * than the desk it lies on.
+ */
+export const CAMERA: Gaze = { nibs: [0.9, 1.5, 2.6], vivid: 1.3, near: 14 }
+
+/** Its clearest lines, as many as fit into `room` points. */
+export function linesIn(picture: Picture, room: number, gaze = DRAWING): Lines | null {
+  const { width: w, height: h } = picture
+  const colours = labOf(picture)
+  const drawn = linesOf(colours, w, h, room, gaze)
+  return drawn && { lines: drawn.lines, clays: claysOf(colours, drawn, w, h) }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -124,9 +154,6 @@ function labOf({ data, width, height }: Picture): Lab {
 // Lines
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** From the stroke of a pen to that of a broad brush: standard deviations in rows of the picture. */
-const NIBS = [1.1, 2, 3.6] as const
-
 interface Drawing {
   /** How clearly every point stands out as part of a line, 0 … 1. */
   lines: Float32Array
@@ -135,22 +162,30 @@ interface Drawing {
 }
 
 /** The lines of a picture, for no more than about `room` points. */
-function linesOf({ l, paper }: Lab, w: number, h: number, room: number): Drawing | null {
-  const blurred = [...NIBS.flatMap((s) => [s, 1.6 * s])].map((s) => gauss(l, w, h, s))
-  const differences = NIBS.map((_, i) => blurred[2 * i]!.map((v, k) => v - blurred[2 * i + 1]![k]!))
-  const ink = paper === null ? isInk(l, differences[0]!) : paper === 1
-  const out = new Float32Array(w * h)
-  for (const d of differences) for (let i = 0; i < out.length; i++) out[i] = Math.max(out[i]!, ink ? -d[i]! : d[i]!)
+function linesOf({ l, a, b, paper }: Lab, w: number, h: number, room: number, { nibs, vivid, near }: Gaze): Drawing | null {
+  const against = (x: Float32Array, s: number): Float32Array => {
+    const [fine, broad] = [gauss(x, w, h, s), gauss(x, w, h, 1.6 * s)]
+    return fine.map((v, k) => v - broad[k]!)
+  }
+  const ink = paper === null ? isInk(l, against(l, nibs[0]!)) : paper === 1
+  const seen = vivid > 0 ? l.map((v, i) => v + (ink ? -vivid : vivid) * Math.hypot(a[i]!, b[i]!)) : l
+  let out = new Float32Array(w * h)
+  for (const s of nibs) {
+    const d = against(seen, s)
+    for (let i = 0; i < out.length; i++) out[i] = Math.max(out[i]!, ink ? -d[i]! : d[i]!)
+  }
+  if (near > 0) out = evened(out, w, h, near)
 
   const strong = out.toSorted()
   // The water rises until no more is above it than there is room for. Lines get thinner that way, but none of them breaks off.
   for (let share = 1.8; ; share *= 0.85) {
-    const least = Math.max(PAPER, strong[Math.max(0, Math.floor(strong.length - share * room))]!)
+    const top = strong.length - 1
+    const least = Math.max(PAPER, strong[clamp(Math.floor(strong.length - share * room), 0, top)]!)
     const pieces = piecesOf(out, w, least)
     const heaviest = pieces.reduce((m, p) => Math.max(m, p.weight), 0)
     // A speck is a click, and texture is a hundred of them.
     const kept = pieces.filter((p) => p.weight === heaviest || (p.cells.length >= 14 && p.weight > 0.02 * heaviest))
-    if (kept.reduce((sum, p) => sum + p.cells.length, 0) > room) continue
+    if (least < strong[top]! && kept.reduce((sum, p) => sum + p.cells.length, 0) > room) continue
     if (kept.length === 0) return null
     const above = kept.flatMap((p) => p.cells.map((i) => out[i]!)).toSorted((a, b) => a - b)
     const full = Math.max(1.2 * least, above[Math.floor(0.9 * (above.length - 1))]!)
@@ -158,6 +193,19 @@ function linesOf({ l, paper }: Lab, w: number, h: number, room: number): Drawing
     for (const { cells } of kept) for (const i of cells) lines[i] = 0.35 + 0.65 * smoothstep(least, full, out[i]!)
     return { lines, ink }
   }
+}
+
+/** Everything measured by what is usual around it, and of what is broad only its ridge. */
+function evened(x: Float32Array, w: number, h: number, near: number): Float32Array<ArrayBuffer> {
+  const clear = x.map((v) => Math.max(0, v - PAPER))
+  const usual = gauss(clear, w, h, near)
+  const mean = usual.reduce((sum, v) => sum + v, 0) / usual.length + 1e-6
+  return clear.map((v, i) => {
+    const y = Math.floor(i / w)
+    let top = v
+    for (let j = Math.max(0, y - 2); j <= Math.min(h - 1, y + 2); j++) top = Math.max(top, clear[j * w + (i % w)]!)
+    return v < 0.72 * top ? 0 : (PAPER * v) / (0.5 * (usual[i]! + mean))
+  })
 }
 
 /** Dark lines on bright paper, or light in the dark? Most of what is photographed is seen by its light. */
@@ -232,7 +280,7 @@ const LIGHTNESS = 0.55
 /** Colourfulness of the clays that have any. */
 const VIVID = 0.13
 
-/** For every point of a line the clay that looks most like it. Neighbours agree, or it would be a mosaic. */
+/** Neighbours agree on a clay, or it would be a mosaic. */
 function claysOf({ l, a, b }: Lab, { lines, ink }: Drawing, w: number, h: number): Int8Array {
   // The colour of a line is that of its middle. Along its edges and at its ends it is mixed with the paper.
   const pure = lines.map((v, i) => (v * (ink ? 1 - l[i]! : l[i]!)) ** 4)

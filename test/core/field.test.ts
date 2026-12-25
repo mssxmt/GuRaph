@@ -38,6 +38,7 @@ const VERBS: Record<string, (s: Workshop, id: number, u: number, v: number) => v
   'a chatter': (s, id, u, v) => s.chatter(id, 5, { u, v }, { count: 17, length: 0.2, climb: 0.1 }),
   'an imprint': (s, id, u) =>
     s.imprint(id, 4, { data: new Float32Array(400).map((_, i) => (i % 7) / 7), cols: 40, rows: 10, area: { u0: u, u1: u + 0.3, v0: 0.3, v1: 0.5 } }),
+  'an exposure': (s, id, u) => s.expose(id, Math.floor(u * COLS), 7, new Float32Array(6 * ROWS * 7).map((_, i) => (i % 5) / 4)),
   smoothing: (s, id, u, v) => s.smooth(id, { u, v }, 0.1, 0.8),
   scraping: (s, id, u, v) => s.scrape(id, { u, v }, 0.08, 1),
   pushing: (s, id, u, v) => s.push(id, { u, v }, 0.06, 0.09, 0.12),
@@ -141,6 +142,25 @@ describe('marks', () => {
     data[64 * 4096 + 2001] = 1
     shop.imprint(vessel.id, 0, { data, cols: 4096, rows: 128 })
     expect(vessel.field.reduce((a, b) => Math.max(a, b), 0)).toBe(1)
+  })
+
+  test('an exposure takes the place of the six clays, spares gold and dents, and is no step of undo', () => {
+    const { shop, vessel } = bench()
+    for (const layer of [0, 3, GOLD, GOLD + 1]) for (let c = 0; c < COLS; c++) vessel.field[cell(layer, 50, c)] = 0.5
+    const light = new Float32Array(6 * ROWS * 2)
+    light[(2 * ROWS + 90) * 2 + 1] = 0.8
+    shop.expose(vessel.id, COLS - 1, 2, light)
+
+    const at = (layer: number, row: number): number[] => [COLS - 2, COLS - 1, 0, 1].map((c) => Math.round(10 * vessel.field[cell(layer, row, c)]!) / 10)
+    expect(at(0, 50)).toEqual([0.5, 0, 0, 0.5])
+    expect(at(3, 50)).toEqual([0.5, 0, 0, 0.5])
+    expect(at(GOLD, 50)).toEqual([0.5, 0.5, 0.5, 0.5])
+    expect(at(GOLD + 1, 50)).toEqual([0.5, 0.5, 0.5, 0.5])
+    expect(at(2, 90)).toEqual([0, 0, 0.8, 0])
+    // The one step there is raised the vessel.
+    expect(shop.undo()).toBe(true)
+    expect(shop.world.vessels).toHaveLength(0)
+    expect(shop.undo()).toBe(false)
   })
 })
 

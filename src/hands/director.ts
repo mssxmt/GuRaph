@@ -2,7 +2,7 @@ import { COLS, ROWS, type Camera, type Runtime, type Vessel, type World } from '
 import { eyeOf } from '../core/geometry.ts'
 import { TAU, type Vec3, clamp, lerp, smoothstep, turnDelta } from '../core/math.ts'
 import { createRng } from '../core/rng.ts'
-import { circle, createGaze, fit } from './gaze.ts'
+import { circle, createGaze, fit, widened } from './gaze.ts'
 import { combReach } from './stance.ts'
 
 /** The pictures it knows how to take: of the whole room, of one vessel, and from close by. */
@@ -125,8 +125,9 @@ const RECIPES: Record<Kind, (scene: Scene) => Recipe> = {
     // Taller than wide: from higher up the room is deep instead of flat, and what is above it is worth more than floor.
     const tall = smoothstep(1, 0.6, aspect)
     const points = bodies.flatMap(stand)
+    const fov = widened(EYE, aspect, 0.5)
     const camera = (yaw: number, distance: number): Camera =>
-      ({ target: [x, 0.46 * height + 0.045 * tall * distance, z], yaw, pitch: 0.035 + 0.035 * dice[0] + 0.03 * tall, distance, fov: EYE })
+      ({ target: [x, 0.46 * height + 0.07 * tall * distance, z], yaw, pitch: 0.035 + 0.035 * dice[0] + 0.03 * tall, distance, fov })
     return {
       yaws: around(dice[1], 8),
       from(yaw) {
@@ -140,11 +141,12 @@ const RECIPES: Record<Kind, (scene: Scene) => Recipe> = {
   far({ bodies, aspect, seconds, dice }) {
     const [x, z, height] = middle(bodies)
     const points = bodies.flatMap(stand)
+    const fov = widened(0.046, aspect, 1)
     return {
       yaws: around(dice[1], 10),
       from(yaw) {
         const camera = (distance: number, aside: number): Camera => ({
-          target: [x + Math.cos(yaw * TAU) * aside, 0.5 * height, z - Math.sin(yaw * TAU) * aside], yaw, pitch: 0.012 + 0.012 * dice[0], distance, fov: 0.046,
+          target: [x + Math.cos(yaw * TAU) * aside, 0.5 * height, z - Math.sin(yaw * TAU) * aside], yaw, pitch: 0.012 + 0.012 * dice[0], distance, fov,
         })
         const distance = Math.max(9, fit((d) => camera(d, 0), points, aspect, 0.86))
         const way = (dice[2] < 0.5 ? -1 : 1) * 0.028 * distance
@@ -157,7 +159,8 @@ const RECIPES: Record<Kind, (scene: Scene) => Recipe> = {
   above({ bodies, aspect, seconds, dice }) {
     const [x, z] = middle(bodies)
     const points = bodies.flatMap(stand)
-    const camera = (yaw: number, distance: number): Camera => ({ target: [x, 0, z], yaw, pitch: 0.237, distance, fov: EYE })
+    const fov = widened(EYE, aspect, 0.5)
+    const camera = (yaw: number, distance: number): Camera => ({ target: [x, 0, z], yaw, pitch: 0.237, distance, fov })
     return {
       yaws: around(dice[1], 6),
       from(yaw) {
@@ -368,7 +371,9 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
       const turned = Math.abs(turnDelta(lastYaw, yaw))
       // After a cut from nearly the same place the picture seems to stumble; a glide half way around the room is a journey.
       const jump = cuts ? (turned < 0.07 ? 0.8 : 0) : 5 * turned
-      const c = cost(view, scene.seconds, focus) + jump
+      // A room is rarely as deep as it is broad: from the right side it fills the picture.
+      const back = focus ? 0 : 0.06 * view(0).distance
+      const c = cost(view, scene.seconds, focus) + jump + back
       if (c >= least) continue
       least = c
       best = view

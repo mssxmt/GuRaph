@@ -1,7 +1,7 @@
 import type { World } from '../core/contract.ts'
 import { bakeStems, bakeWav } from './audio.ts'
 import { type Sound, engraveSound } from './engrave-audio.ts'
-import { type Picture, engravePicture } from './engrave-image.ts'
+import { CAMERA, type Picture, engravePicture, linesIn } from './engrave-image.ts'
 import type { Wall } from './engrave.ts'
 import { bakeForms } from './form.ts'
 import type { Length } from './length.ts'
@@ -28,6 +28,7 @@ const works = {
   forms: bakeForms,
   sound: ({ sound, wall }: { sound: Sound; wall: Wall }, note: Note) => engraveSound(sound, wall, note),
   picture: ({ picture, wall, u }: { picture: Picture; wall: Wall; u: number }) => engravePicture(picture, wall, u),
+  lines: ({ picture, room }: { picture: Picture; room: number }) => linesIn(picture, room, CAMERA),
 }
 export type Works = typeof works
 export type Order<K extends keyof Works> = Parameters<Works[K]>[0]

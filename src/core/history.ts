@@ -113,8 +113,8 @@ export class History {
     if (t) t.area = union(t.area, area)
   }
 
-  commit(): void {
-    if (this.depth === 0 || --this.depth > 0) return
+  commit(): boolean {
+    if (this.depth === 0 || --this.depth > 0) return false
     const before = this.open!
     const after = frameOf(this.world)
     this.open = null
@@ -134,11 +134,12 @@ export class History {
     }
     this.touched.clear()
     this.spare.length = Math.min(this.spare.length, 2)
-    if (patches.length === 0 && this.sameFrame(before, after)) return
+    if (patches.length === 0 && this.sameFrame(before, after)) return false
     this.done.push({ before, after, patches, bytes })
     this.undone.length = 0
     let total = this.done.reduce((sum, s) => sum + s.bytes, 0)
     while (this.done.length > 1 && (total > MEMORY_LIMIT || this.done.length > STEP_LIMIT)) total -= this.done.shift()!.bytes
+    return true
   }
 
   undo(): Change[] | null {

@@ -1,0 +1,195 @@
+import type { App } from '../app/app.ts'
+import { COLS, ROWS } from '../core/contract.ts'
+import { clamp } from '../core/math.ts'
+import { SLOW, STRAIGHT } from './engrave-image.ts'
+import { type Sight, columnsOf } from './engrave-sight.ts'
+import { press } from './engrave.ts'
+import { hire } from './hire.ts'
+import { clock } from './length.ts'
+import { createFinder } from './viewfinder.ts'
+
+/** Seconds between two looks. */
+const EVERY = 0.09
+/** Seconds a column is written before it stands under the comb. Sound that is on its way to the loudspeaker is written already. */
+const AHEAD = 0.12
+/** Share of a picture that may be line. A room full of things would be one single cluster otherwise. */
+const COVER = 0.045
+/** What is left of a look in the next one. The grain of a camera is gone after three. */
+const LINGER = 0.5
+/** Columns at a time, at most: a wheel that howls would have the whole wall rewritten in every frame. */
+const MOST = COLS / 8
+/** The proportions of a picture that still go around a wall without being unrecognisable. */
+const SHAPES = [0.75, 2] as const
+
+interface Source {
+  label: string
+  note: string
+  /** Of the vessel. */
+  name: string
+  code?: string
+  missing: string
+  open(): Promise<MediaStream>
+}
+
+const SOURCES: readonly Source[] = [
+  {
+    label: 'カメラで走査する', note: 'C  カメラ', name: '眼', code: 'KeyC', missing: 'カメラが使えないので、走査できません',
+    open: () => navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 960 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } }),
+  },
+  {
+    label: '画面を走査する', note: '窓や動画', name: '窓', missing: '画面を見せてもらえなかったので、走査できません',
+    open: () => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 } } }),
+  },
+]
+
+interface Scanning {
+  readonly source: Source
+  readonly seconds: number
+  /** Returns what there is to say about it. */
+  end(): string
+}
+
+/** A line of light wanders over whatever a camera sees, once per turn. What it crosses sounds, and stays in the wall until the next turn. */
+export function plugSight(app: App, overlay: HTMLCanvasElement | null): void {
+  let scanning: Scanning | null = null
+  let asking = false
+  const toggle = async (source: Source): Promise<string | void> => {
+    if (scanning) return scanning.end()
+    if (asking) return
+    asking = true
+    try {
+      scanning = await scan(app, source, overlay, () => (scanning = null))
+      return '光の線が通ったものから鳴ります。もう一度で終わります'
+    } catch (error) {
+      console.warn(error)
+      if (!(error instanceof DOMException)) throw error
+      return error.name === 'NotFoundError' ? 'カメラが見つかりません' : source.missing
+    } finally {
+      asking = false
+    }
+  }
+  for (const source of SOURCES) {
+    const running = (): boolean => scanning?.source === source
+    app.menu.add('open', {
+      label: source.label, note: () => (running() ? `${clock(scanning!.seconds)} · もう一度で終わる` : source.note), run: () => toggle(source),
+    })
+    if (source.code) app.keys.set(source.code, () => void toggle(source).then((text) => text && app.menu.remark(text), (error: Error) => app.menu.remark(error.message)))
+  }
+}
+
+async function scan(app: App, source: Source, overlay: HTMLCanvasElement | null, over: () => void): Promise<Scanning> {
+  const { workshop, sound, hands } = app
+  // Both need the click that led here, so neither waits for the other.
+  const sounding = sound.start()
+  sounding.catch(() => {})
+  const stream = await source.open()
+  const track = stream.getVideoTracks()[0]!
+  const video = document.createElement('video')
+  const close = (): void => {
+    track.stop()
+    video.srcObject = null
+  }
+  try {
+    Object.assign(video, { srcObject: stream, muted: true, playsInline: true })
+    await Promise.all([video.play(), sounding])
+  } catch (error) {
+    close()
+    throw error
+  }
+  // Whoever looks into a camera expects a mirror. One that looks down on a desk, or at a screen, is not looked into.
+  const { facingMode } = track.getSettings()
+  const mirrored = source.code !== undefined && facingMode !== 'environment' && !/desk|デスク/i.test(track.label)
+
+  workshop.begin()
+  const pot = press(workshop, null, { kind: 'sky' }, { planes: [], body: 0, beats: SLOW, profile: [...STRAIGHT] }, source.name)
+  if (pot) workshop.kindle(pot.id, true)
+  workshop.commit()
+  if (!pot) {
+    close()
+    throw new Error('これ以上は置けません')
+  }
+  sound.ignite(pot.id, true)
+  hands.beholdAll()
+
+  const since = performance.now()
+  const helper = hire()
+  const glass = new OffscreenCanvas(ROWS, ROWS)
+  const pen = glass.getContext('2d', { willReadFrequently: true })!
+  let sight: Sight | null = null
+  let wrote = false
+  let looked = -Infinity
+  let looking = false
+  let delay = 0
+
+  async function look(time: number): Promise<void> {
+    looking = true
+    looked = time
+    const shape = clamp(video.videoWidth / video.videoHeight, ...SHAPES)
+    const width = Math.round(ROWS * shape)
+    // A window that is being watched may be drawn larger at any time.
+    const fresh = glass.width !== width || !sight
+    if (glass.width !== width) glass.width = width
+    pen.globalAlpha = fresh ? 1 : 1 - LINGER
+    pen.setTransform(mirrored ? -1 : 1, 0, 0, 1, mirrored ? width : 0, 0)
+    pen.imageSmoothingQuality = 'medium'
+    pen.drawImage(video, 0, 0, width, ROWS)
+    const picture = { data: pen.getImageData(0, 0, width, ROWS).data, width, height: ROWS }
+    try {
+      const began = performance.now()
+      const lines = await helper.ask('lines', { picture, room: COVER * width * ROWS })
+      delay = performance.now() - began
+      sight = lines && { ...lines, width, height: ROWS }
+    } catch {
+      // Sent home in the middle of it.
+    } finally {
+      looking = false
+    }
+  }
+
+  /** Phase up to which the wall has been written. */
+  let written = NaN
+  const finder = overlay && createFinder(app, overlay, video, mirrored, track.label)
+  const leave = app.onFrame((_, { time, runtime }) => {
+    if (!workshop.vessel(pot.id)) return void end()
+    if (!looking && time - looked > EVERY && video.readyState >= 2) void look(time)
+    const wheel = runtime.vessels.get(pot.id)
+    if (!wheel) return
+    // Where the wall is twisted, some of it reaches the comb sooner.
+    const front = wheel.phase + Math.max(0, wheel.rate) * AHEAD + Math.abs(pot.twist) / 2
+    if (!(Math.abs(front - written) < 0.5)) written = front
+    const from = Math.round(written * COLS)
+    const n = Math.min(MOST, Math.floor(front * COLS) - from)
+    if (n < 1) return
+    const columns = columnsOf(sight, from, n)
+    wrote ||= columns.some((x) => x > 0)
+    workshop.expose(pot.id, from, n, columns)
+    written = (from + n) / COLS
+  })
+  const varnish = app.onPaint(() => {
+    const wheel = app.frame.runtime.vessels.get(pot.id)
+    if (wheel && !hands.watching) finder?.draw(pot, wheel.phase, sight, delay)
+  })
+  const unsubscribe = workshop.subscribe(({ kind }) => {
+    // Another piece lies on the floor, and its vessels have the same numbers. Nothing of this may reach them.
+    if (kind === 'reset') end()
+  })
+  const end = (): string => {
+    leave()
+    varnish()
+    unsubscribe()
+    helper.dismiss()
+    close()
+    over()
+    if (wrote) return '見えたものを刻みました'
+    if (workshop.vessel(pot.id)) workshop.sink(pot.id)
+    return '線が見つかりませんでした'
+  }
+  track.addEventListener('ended', () => app.menu.remark(end()))
+  return {
+    source,
+    get seconds() {
+      return (performance.now() - since) / 1000
+    },
+    end,
+  }
+}

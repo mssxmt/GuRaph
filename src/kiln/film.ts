@@ -142,6 +142,9 @@ function openCamera(order: FilmOrder): FilmCamera {
   const page: [number, number, number] = [width / dpr, height / dpr, dpr]
   const stage = document.createElement('canvas')
   const view = order.createView(stage, workshop)
+  // Drawing on would go through without a word, and leave the rest of the film black.
+  let lost = false
+  stage.addEventListener('webglcontextlost', () => void (lost = true))
   view.resize(...page)
   view.quality = 1
 
@@ -188,6 +191,7 @@ function openCamera(order: FilmOrder): FilmCamera {
       }
     },
     take(shot, k) {
+      if (lost) throw new Error('描画が途切れて、映像を焼ききれませんでした。もう一度焼いてください')
       blendShots(shot, shot, 1, runtime)
       frame.time = EPOCH + runtime.time
       frame.camera = director.step(k === 0 ? 0 : 1 / FPS, runtime)

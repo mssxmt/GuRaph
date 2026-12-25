@@ -11,6 +11,7 @@ import { calm } from '../../src/pieces/calm.ts'
 import { glow } from '../../src/pieces/glow.ts'
 import { hail } from '../../src/pieces/hail.ts'
 import { tides } from '../../src/pieces/tides.ts'
+import { FAR } from '../../src/view/shaders/common.ts'
 
 const WIDE = 16 / 9
 const TALL = 9 / 16
@@ -92,6 +93,19 @@ describe('the director', () => {
             if (gap < 0.05) throw new Error(`${name}: inside ${v.name} at ${time.toFixed(1)} s in ${shot.kind}`)
           }
         }
+      }
+  })
+
+  test('never steps back so far that the vessels drop out of the drawing', () => {
+    for (const [name, make] of Object.entries(PIECES))
+      for (const aspect of [WIDE, 1, TALL]) {
+        const world = make()
+        let most = 0
+        for (const { camera } of film(world, 200, aspect, 5)) {
+          const [x, y, z] = eyeOf(camera)
+          for (const v of world.vessels) most = Math.max(most, Math.hypot(x - v.x, y, z - v.z))
+        }
+        expect(most, `${name} ${aspect.toFixed(2)}`).toBeLessThan(FAR - 25)
       }
   })
 

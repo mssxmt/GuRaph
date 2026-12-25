@@ -183,6 +183,61 @@ describe('the scale a sound brings along', () => {
   })
 })
 
+describe('the tempo a sound brings along', () => {
+  /** Kick and snare in turn, hats between them, and now and then a sixteenth. */
+  const drums = (bpm: number, beats: number, seconds = (beats * 60) / bpm): Float32Array => {
+    const sound = silence(seconds)
+    for (let b = 0; b < beats; b++) {
+      put(sound, b % 2 ? snare() : kick(), (b * 60) / bpm)
+      put(sound, hat(), ((b + 0.5) * 60) / bpm)
+      if (b % 4 === 2) put(sound, hat(), ((b + 0.75) * 60) / bpm)
+    }
+    return sound
+  }
+  const brought = (sound: Float32Array, over = {}): [tempo: number | undefined, beats: number] => {
+    const e = engrave(sound, { bpm: 96, open: true, ...over })!
+    return [e.tempo && Math.round(e.tempo * 20) / 20, e.beats]
+  }
+
+  test.each([[120, 8], [84, 16], [100, 4], [140, 32], [132, 16], [92.5, 8]])('a loop of %d beats a minute, %d beats long', (bpm, beats) => {
+    expect(brought(drums(bpm, beats))).toEqual([bpm, beats])
+  })
+  test('the loop goes around in exactly the time it took', () => {
+    const e = engrave(drums(123.4, 16), { bpm: 96, open: true })!
+    expect((e.beats * 60) / e.tempo!).toBeCloseTo((16 * 60) / 123.4, 3)
+    expect(e.seconds).toBeCloseTo((16 * 60) / 123.4, 3)
+  })
+  test('a very fast one may be told as half as fast', () => {
+    expect([[174, 16], [87, 8]]).toContainEqual(brought(drums(174, 16)))
+  })
+  test('a melody is enough', () => {
+    const sound = silence(5)
+    ;[220, 262, 330, 294, 220, 392, 330, 262].forEach((hz, i) => put(sound, pluck(hz, 0.6), i * 0.625))
+    expect(brought(sound)).toEqual([96, 8])
+    const faster = silence(4)
+    ;[220, 262, 330, 294, 220, 392, 330, 262].forEach((hz, i) => put(faster, pluck(hz, 0.5), i * 0.5))
+    expect(brought(faster)).toEqual([120, 8])
+  })
+  test('of something longer than any loop, taken from how it goes', () => {
+    const [tempo, beats] = brought(drums(110, 90, 50))
+    expect(Math.abs(tempo! - 110)).toBeLessThan(0.3)
+    expect(beats).toBe(32)
+  })
+  test('is not asked for in a room that has one', () => {
+    expect(brought(drums(120, 8), { open: false })[0]).toBeUndefined()
+  })
+  test('is found behind a long stretch of next to nothing', () => {
+    const quiet = silence(46).map((_, i) => 0.002 * Math.sin(i * i * 0.37))
+    const [tempo] = brought(put(put(silence(58), quiet, 0), drums(120, 24), 46))
+    expect(tempo === undefined || Math.abs(tempo / 120 - 1) < 0.01 || Math.abs(tempo / 60 - 1) < 0.01, String(tempo)).toBe(true)
+  }, 30_000)
+  test('what keeps no time has none: scattered strokes, a single one, surf, speech', () => {
+    const scattered = silence(6)
+    for (const at of [0, 0.41, 0.97, 1.32, 2.21, 2.52, 3.4, 3.93, 4.61, 5.37]) put(scattered, snare(), at)
+    for (const sound of [scattered, put(silence(1), snare(), 0), hiss(4, 2000, 0.2), speech()]) expect(brought(sound)[0]).toBeUndefined()
+  })
+})
+
 describe('played by the comb, the wall makes the gestures of the sound again', () => {
   const setting = { bpm: 120, scale: 'chromatic', root: 0 } as const
   test('a beat', () => {

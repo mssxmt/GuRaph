@@ -32,7 +32,9 @@ const SOUNDS: Craft = {
   async work(file, wall, _at, helper) {
     const longest = (LIMITS.beats[1] * 60) / wall.bpm
     const engraving = await helper.ask('sound', { sound: await decode(file, 1.2 * longest + 1), wall })
-    return engraving && { ...engraving, remark: engraving.cut ? `長いので、はじめの ${engraving.beats} 拍を刻みました` : undefined }
+    if (!engraving) return null
+    const { beats, cut, tempo } = engraving
+    return { ...engraving, remark: cut ? `長いので、はじめの ${beats} 拍を刻みました` : tempo ? `${Number(tempo.toFixed(1))} BPM の ${beats} 拍として刻みました` : undefined }
   },
 }
 const PICTURES: Craft = {

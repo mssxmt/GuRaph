@@ -13,6 +13,7 @@ export class Furnace {
   private readonly dc = new Float64Array(4)
   private count = 0
   private drive = 1
+  private lit = false
 
   constructor(air: Air) {
     this.rate = air.rate
@@ -21,7 +22,10 @@ export class Furnace {
   process(L: Float32Array, R: Float32Array, heat: number): void {
     const h = clamp(heat, 0, 1.2)
     const drive = 1 + 30 * h ** 2.1
-    if (h < 0.012 && this.drive < 1.01) return
+    if (h < 0.012 && this.drive < 1.01) {
+      this.lit = false
+      return
+    }
     const mix = smoothstep(0, 0.22, h)
     const folding = smoothstep(0.5, 0.95, h)
     const burnt = clamp((h - 0.76) / 0.24, 0, 1)
@@ -34,6 +38,17 @@ export class Furnace {
     this.drive = drive
     const hold = 1 + 13 * burnt * burnt * (this.rate / 48000)
     const grain = 2 ** (11 - 7.2 * burnt)
+    if (!this.lit) {
+      // The offset of the bias is there before the first sound is. Filters that start at zero turn it into a thump.
+      this.lit = true
+      let still = bias / Math.sqrt(1 + bias * bias)
+      still += folding * (Math.sin(bias * 1.15) * 0.8 - still) * 0.7
+      const held = Math.round(still * grain) / grain
+      still += burnt * (held - still)
+      this.last.fill(bias)
+      this.held.fill(held)
+      this.dc.set([still, 0, still, 0])
+    }
     let count = this.count
     for (let ch = 0; ch < 2; ch++) {
       const x = ch === 0 ? L : R

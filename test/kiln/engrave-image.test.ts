@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { COLS, type ClayId, ROWS } from '../../src/core/contract.ts'
 import { TAU } from '../../src/core/math.ts'
-import { type Picture, engravePicture } from '../../src/kiln/engrave-image.ts'
+import { CAMERA, DRAWING, type Picture, engravePicture, linesIn } from '../../src/kiln/engrave-image.ts'
 import type { Relief } from '../../src/kiln/engrave.ts'
 
 type Rgb = readonly [number, number, number]
@@ -114,6 +114,14 @@ describe('engraving a picture', () => {
       expect((high - low) / ROWS).toBeGreaterThan(0.4)
     }
   })
+  test('stripes that are all alike do not keep it busy for ever', () => {
+    for (const upright of [true, false])
+      for (const [apart, broad] of [[8, 2], [16, 4], [4, 1]] as const) {
+        const r = engrave(paint(256, 256, (x, y) => ((upright ? x : y) % apart < broad ? WHITE : BLACK)))
+        expect(r === null || reach(r).share < 0.6, `${apart}/${broad}`).toBe(true)
+      }
+  }, 20_000)
+
   test('an empty page engraves nothing', () => {
     expect(engrave(paint(256, 256, () => WHITE))).toBeNull()
     expect(engrave(paint(256, 256, () => null))).toBeNull()
@@ -122,5 +130,47 @@ describe('engraving a picture', () => {
   test('a new vessel is made to measure, one that is there is left as it is', () => {
     expect(engrave(bar(WHITE, BLACK))).not.toHaveProperty('beats')
     expect(engravePicture(bar(WHITE, BLACK), { height: 2, vessel: null }, 0.5)).toMatchObject({ beats: 16 })
+  })
+})
+
+describe('looking through a camera', () => {
+  const [PAPER, WOOD, RED, GREEN] = [[236, 233, 226], [96, 92, 88], [150, 52, 46], [66, 104, 62]] as const
+  /** An evening desk: a sheet of paper under the lamp, a red pen and a leaf that are hardly lighter than the wood. */
+  const desk = paint(192, 108, (x, y) => {
+    if (x > 14 && x < 74 && y > 20 && y < 92) return PAPER
+    if (x > 100 && x < 176 && Math.abs(y - 34) < 2) return RED
+    if (Math.hypot((x - 138) / 2.2, y - 74) < 9) return GREEN
+    return WOOD
+  })
+  /** How many columns of a region have a line in them, and what most of it is made of. */
+  function found(gaze: typeof CAMERA, x0: number, x1: number, y0: number, y1: number): { share: number; clay: number } {
+    const { lines, clays } = linesIn(desk, 192 * 108 * 0.09, gaze)!
+    const votes = new Array<number>(6).fill(0)
+    let columns = 0
+    for (let x = x0; x < x1; x++) {
+      let any = false
+      for (let y = y0; y < y1; y++) {
+        const i = y * 192 + x
+        if (lines[i]! <= 0) continue
+        any = true
+        votes[clays[i]!]! += lines[i]!
+      }
+      columns += any ? 1 : 0
+    }
+    return { share: columns / (x1 - x0), clay: votes.indexOf(Math.max(...votes)) }
+  }
+  test('what stands out by its colour alone is seen beside what is bright', () => {
+    expect(found(DRAWING, 104, 172, 28, 41).share).toBeLessThan(0.5)
+    expect(found(CAMERA, 104, 172, 28, 41)).toMatchObject({ share: 1, clay: 2 })
+    expect(found(CAMERA, 122, 154, 62, 87)).toMatchObject({ clay: 1 })
+    expect(found(CAMERA, 122, 154, 62, 87).share).toBeGreaterThan(0.6)
+  })
+  test('what is bright is still seen by its edge, and not all over', () => {
+    expect(found(CAMERA, 18, 70, 17, 26).share).toBeGreaterThan(0.9)
+    expect(found(CAMERA, 30, 58, 40, 72).share).toBe(0)
+  })
+  test('a wall with nothing on it shows nothing', () => {
+    expect(linesIn(paint(192, 108, () => WOOD), 1800, CAMERA)).toBeNull()
+    expect(linesIn(paint(192, 108, (x, y) => [90 + x / 6, 90 + y / 8, 96]), 1800, CAMERA)).toBeNull()
   })
 })

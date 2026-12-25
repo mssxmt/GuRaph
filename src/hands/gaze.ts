@@ -29,7 +29,7 @@ const EYE_LEVEL = [0.03, 0.105] as const
  * For a film that is taller than wide: how much higher the camera goes, because seen from above the room is deep instead
  * of flat, and how far it looks over the room's head, as a share of the distance. What is up there is worth more than floor.
  */
-const TALL = { pitch: 0.045, up: 0.045 } as const
+const TALL = { pitch: 0.045, up: 0.07 } as const
 const MOST_LIFT = 0.19
 
 interface Body {
@@ -55,7 +55,7 @@ export function createGaze({ start, world, screen, film, seconds }: Shoot): (t: 
   const tall = smoothstep(1, 0.6, film)
   const whole: Camera = {
     target: [(Math.min(...xs) + Math.max(...xs)) / 2, 0.46 * Math.max(...bodies.map((b) => b.height)), (Math.min(...zs) + Math.max(...zs)) / 2],
-    yaw: first.yaw, pitch: clamp(first.pitch + TALL.pitch * tall, ...EYE_LEVEL), distance: 1, fov: first.fov,
+    yaw: first.yaw, pitch: clamp(first.pitch + TALL.pitch * tall, ...EYE_LEVEL), distance: 1, fov: widened(first.fov, film, 0.5),
   }
   let needed = 0
   for (let k = 0; k <= 12; k++) needed = Math.max(needed, distanceFor({ ...whole, yaw: first.yaw + travelled((k / 12) * seconds) }, bodies, film))
@@ -71,7 +71,7 @@ export function createGaze({ start, world, screen, film, seconds }: Shoot): (t: 
       yaw: first.yaw + travelled(t),
       pitch: lerp(first.pitch, whole.pitch, k) + lift * smoothstep(0, 0.16, k) * (1 - smoothstep(0.4, 1, k)),
       distance: first.distance * (whole.distance / first.distance) ** k * (1 - LEAN_IN * Math.sin((Math.PI * t) / BREATH) ** 2 * k),
-      fov: first.fov,
+      fov: lerp(first.fov, whole.fov, k),
     }
   }
   // Drawing back from a close look may lead through whoever stands behind: then over their heads.
@@ -88,6 +88,9 @@ export function createGaze({ start, world, screen, film, seconds }: Shoot): (t: 
   while (lift < MOST_LIFT && !isFree(lift)) lift += 0.01
   return (t) => at(t, lift)
 }
+
+/** The whole room in a tall picture: from as far back as it takes, vessels are grains, and past the far end of the drawing they are gone. So the lens gets wider instead. */
+export const widened = (fov: number, aspect: number, share: number): number => fov * clamp(1.6 / aspect, 1, 3) ** share
 
 const travelled = (t: number): number => ORBIT * (t - DEPARTURE * (1 - Math.exp(-t / DEPARTURE)))
 

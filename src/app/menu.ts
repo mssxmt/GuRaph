@@ -5,7 +5,7 @@ import { createRng } from '../core/rng.ts'
  * The title in the corner and the short table of contents behind it. This file only knows how to show lines and
  * run them; what the lines do is plugged in by whoever knows how (examples, baking, engraving).
  */
-export type Chapter = 'grow' | 'pieces' | 'open' | 'bake' | 'keys'
+export type Chapter = 'grow' | 'pieces' | 'open' | 'shelf' | 'bake' | 'keys'
 
 export interface MenuLine {
   label: string
@@ -42,6 +42,7 @@ const CHAPTERS: readonly { id: Chapter; label: string }[] = [
   { id: 'grow', label: '生やす' },
   { id: 'pieces', label: '例の曲' },
   { id: 'open', label: '始める' },
+  { id: 'shelf', label: '棚' },
   { id: 'bake', label: '書き出す' },
   { id: 'keys', label: '鍵盤' },
 ]

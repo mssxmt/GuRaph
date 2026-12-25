@@ -21,7 +21,7 @@ export interface Wall extends Tuning {
     /** It carries no marks yet, so it can still change its length and its silhouette. */
     bare: boolean
   } | null
-  /** Nothing in the room is written yet, so it may still be tuned. */
+  /** Nothing in the room is written yet, so it may still be tuned and take on a tempo. */
   open: boolean
 }
 
@@ -34,6 +34,7 @@ export interface Relief {
   beats?: number
   profile?: number[]
   tuning?: Tuning
+  tempo?: number
 }
 
 /** A vessel of the usual height; what comes in needs all seven octaves. */
@@ -68,7 +69,10 @@ export function press(workshop: Workshop, vessel: Vessel | null, at: Hit, relief
     if (!pot) return null
     if (!vessel && name) workshop.rename(pot.id, name)
     if (isBare(pot)) {
-      if (relief.tuning && world.vessels.every(isBare)) workshop.tune(relief.tuning.scale, relief.tuning.root)
+      if (world.vessels.every(isBare)) {
+        if (relief.tuning) workshop.tune(relief.tuning.scale, relief.tuning.root)
+        if (relief.tempo) workshop.setTempo(relief.tempo)
+      }
       if (relief.beats) workshop.setBeats(pot.id, relief.beats)
       if (relief.profile) workshop.setProfile(pot.id, relief.profile)
       workshop.dampen(pot.id, DRY)

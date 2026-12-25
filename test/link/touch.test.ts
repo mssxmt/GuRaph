@@ -126,6 +126,40 @@ describe('one instruction', () => {
   })
 })
 
+describe('while it is being carried out', () => {
+  const four = { clay: 'glass', lines: { E5: '9.5.7.3.' } }
+
+  test('another piece may be opened: what is left of it is called off, and the new piece stays as it is', async () => {
+    const { ghost, touch, workshop, world } = bench(fixtureWorld())
+    const answers = Promise.allSettled([1, 2, 3].map((vessel) => touch.call('lay', { vessel, ...four })))
+    for (let i = 0; i < 40; i++) ghost.step(1 / 60)
+    expect(ghost.working).toBe(true)
+
+    workshop.load(fixtureWorld())
+    const walls = world.vessels.map((v) => hash(v.field))
+    for (let i = 0; i < 400; i++) ghost.step(1 / 60)
+    for (const answer of await answers) expect(answer).toMatchObject({ status: 'rejected', reason: { message: expect.stringContaining('別の作品') } })
+    expect(world.vessels.map((v) => hash(v.field))).toEqual(walls)
+    expect(workshop.undo()).toBe(false)
+  })
+
+  test('the page may be out of sight: nobody watches the finger, and it is done at once', async () => {
+    let hidden = true
+    const { ghost, touch, world } = bench(fixtureWorld(), () => hidden)
+    const wall = (): number => hash(world.vessels[0]!.field)
+    const before = wall()
+    // Not one step: the clocks of a hidden page hardly go.
+    await touch.call('lay', { vessel: 1, ...four })
+    const after = wall()
+    expect(after).not.toBe(before)
+    hidden = false
+    void touch.call('lay', { vessel: 1, clay: 'glass', lines: { A4: '9.5.7.3.' } })
+    await Promise.resolve()
+    expect(ghost.working).toBe(true)
+    expect(wall()).toBe(after)
+  })
+})
+
 describe('undo by the machine', () => {
   test('goes back over its own steps but never over the player\'s', async () => {
     const { call, workshop, world } = bench()
@@ -136,6 +170,15 @@ describe('undo by the machine', () => {
     expect(await call('undo', { steps: 5 })).toMatch(/2 手戻しました/)
     expect(world.vessels.map((v) => v.name)).toEqual(['人の'])
     await expect(call('undo')).rejects.toThrow(/人の手/)
+  })
+
+  test('does not count an instruction that changed nothing, or it would take back what the player did', async () => {
+    const { call, workshop, world } = bench()
+    await call('raise', { clay: 'jade', name: '手の' })
+    workshop.rename(1, '人の名')
+    await call('world', { bpm: world.bpm })
+    await expect(call('undo')).rejects.toThrow(/人の手/)
+    expect(world.vessels[0]!.name).toBe('人の名')
   })
 })
 

@@ -8,21 +8,45 @@ import { LIMITS, onFloor, tidyBeats } from './workshop.ts'
 const FORMAT = 'guraph'
 const PLANE = ROWS * COLS
 
+/** Relief that has been packed before and has not changed since, plane by plane. Whoever keeps one has to tell it what changes. */
+export class Packed {
+  private readonly walls = new WeakMap<Float32Array, (Promise<string> | null | undefined)[]>()
+
+  planes(field: Float32Array): (Promise<string> | null | undefined)[] {
+    let planes = this.walls.get(field)
+    if (!planes) this.walls.set(field, (planes = Array(LAYERS).fill(undefined)))
+    return planes
+  }
+
+  /** A bit for every layer that is not what it was. */
+  forget(field: Float32Array, layers: number): void {
+    const planes = this.walls.get(field)
+    if (planes) for (let l = 0; l < LAYERS; l++) if (layers & (1 << l)) planes[l] = undefined
+  }
+}
+
 /** World as text: everything small as JSON, relief as deflated bytes. One step of 1/255 is far below hearing. */
-export async function packWorld(world: World): Promise<string> {
-  const vessels = await Promise.all(
-    world.vessels.map(async ({ field, profile, ...rest }) => {
-      const layers: Record<string, string> = {}
-      for (let l = 0; l < LAYERS; l++) {
-        const bytes = new Uint8Array(PLANE)
-        let any = false
-        for (let i = 0; i < PLANE; i++) if ((bytes[i] = Math.round(clamp(field[l * PLANE + i]!, 0, 1) * 255))) any = true
-        if (any) layers[l] = toBase64(await pipe(bytes, new CompressionStream('deflate-raw')))
-      }
-      return { ...rest, profile: Array.from(profile, (r) => Math.round(r * 1e4) / 1e4), layers }
-    }),
-  )
-  return JSON.stringify({ format: FORMAT, world: { ...world, vessels } })
+export async function packWorld(world: World, known = new Packed()): Promise<string> {
+  const { vessels, ...rest } = world
+  // Everything is read before anything is waited for, so that what comes out is the world of one single moment.
+  const small = JSON.stringify({ format: FORMAT, world: { ...rest, vessels: vessels.map(({ field: _, profile, ...v }) => ({ ...v, profile: Array.from(profile, (r) => Math.round(r * 1e4) / 1e4), layers: {} })) } })
+  const walls = vessels.map(({ field }) => {
+    const planes = known.planes(field)
+    for (let l = 0; l < LAYERS; l++) if (planes[l] === undefined) planes[l] = pressed(field, l)
+    return planes.slice()
+  })
+  const file = JSON.parse(small) as { world: { vessels: { layers: Record<string, string> }[] } }
+  for (const [i, planes] of walls.entries())
+    for (const [l, plane] of planes.entries()) if (plane) file.world.vessels[i]!.layers[l] = await plane
+  return JSON.stringify(file)
+}
+
+/** One plane as text, or null when there is nothing on it. */
+function pressed(field: Float32Array, layer: number): Promise<string> | null {
+  const bytes = new Uint8Array(PLANE)
+  let any = 0
+  for (let i = 0, from = layer * PLANE; i < PLANE; i++) any |= bytes[i] = clamp(field[from + i]!, 0, 1) * 255 + 0.5
+  return any ? pipe(bytes, new CompressionStream('deflate-raw')).then(toBase64) : null
 }
 
 export async function unpackWorld(text: string): Promise<World> {

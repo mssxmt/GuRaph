@@ -12,6 +12,8 @@ declare const AudioWorkletProcessor: typeof WorkletBase
 
 /** Quanta between two reports to the page: about 90 a second, enough for any screen once interpolated. */
 const REPORT = 4
+/** Quanta between two full accounts of the performance, from which another processor could carry on. */
+const ACCOUNT = 256
 
 class GuraphProcessor extends AudioWorkletProcessor {
   private readonly engine = new Engine(sampleRate)
@@ -33,6 +35,7 @@ class GuraphProcessor extends AudioWorkletProcessor {
       const shot = this.engine.snapshot(currentTime + left.length / sampleRate)
       this.engine.drain()
       this.port.postMessage(shot, [shot.buffer])
+      if (this.quantum % ACCOUNT === 0) this.port.postMessage(this.engine.stage.save())
     }
     return true
   }

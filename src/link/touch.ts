@@ -66,8 +66,7 @@ export function createTouch(room: Room, ghost: Ghost): Touch {
 
   async function perform(element: Element, acts: readonly Act[], radius = BRUSH): Promise<void> {
     const gesture: Gesture = { element, radius, acts }
-    await ghost.perform(gesture)
-    mine++
+    if (await ghost.perform(gesture)) mine++
   }
   /** Spread over a time that grows with the work but never becomes a wait. */
   const paced = (acts: Omit<Act, 'after'>[]): Act[] => {
