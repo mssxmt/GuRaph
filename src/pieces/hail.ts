@@ -5,12 +5,12 @@ import { Kit } from './kit.ts'
 const DRY = { width: 0.012 }
 
 /**
- * 電霰 — sixteen beats of glass, thirty-two of whole drums, a bar of buzzing, twenty-four of the same drums broken and
- * mended with gold, and around again. The pad has no rhythm of its own: it is poured through a wall that has nothing
- * but rhythm.
+ * 電霰 — sixteen beats of glass, thirty-two of whole drums, a bar of nothing or of buzzing, twenty-four of the same drums
+ * broken and mended with gold, and around again. Half of the grooves only sometimes carry the fire, so no two rounds
+ * are played by the same cast. The pad has no rhythm of its own: it is poured through a wall that has nothing but rhythm.
  */
 export function hail(): World {
-  const k = Kit.fresh({ title: '電霰', bpm: 148, scale: 'dorian', root: 4, space: 0.4, seed: 7 })
+  const k = Kit.fresh({ title: '電霰', bpm: 148, scale: 'dorian', root: 4, space: 0.4, seed: 82 })
 
   const chime = k.vessel({
     name: '硝', at: [0.3, 3], body: 'glass', beats: 5, height: 1.8, outline: [0.34, 0.5, 0.58, 0.58, 0.54, 0.7], wet: 0.36, heat: 0.05, burn: 3, lit: true,
@@ -87,9 +87,12 @@ export function hail(): World {
   k.wind(crack, bug, 'mouth', 0.6)
   k.fire(chime, core, 1)
   k.fire(chime, floor, 1)
-  k.fire(core, buzz, 1)
+  k.fire(core, buzz, 1, 0.7)
   k.fire(core, crack, 4)
-  k.fire(core, bug, 4)
+  k.fire(core, bug, 4, 0.7)
   k.fire(crack, chime, 4)
+  k.fire(crack, floor, 8, 0.5)
+  k.fire(bug, buzz, 8, 0.6)
+  k.fire(bug, crack, 4, 0.4)
   return k.world
 }
