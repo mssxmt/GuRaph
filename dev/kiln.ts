@@ -90,8 +90,8 @@ async function film({ world: named, view = 'gl', only_first, keep = [], ...over 
   const length = over.length ?? lengthOf(world)
   const sink = new BlobSink()
   const kept: Uint8ClampedArray[] = []
-  const watched: FilmOrder['createView'] = (canvas, workshop) => {
-    const real = VIEWS[view](canvas, workshop)
+  const watched: FilmOrder['createView'] = (canvas, workshop, longSide) => {
+    const real = VIEWS[view](canvas, workshop, longSide)
     if (keep.length === 0) return real
     const copy = document.createElement('canvas')
     return {

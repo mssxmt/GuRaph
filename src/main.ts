@@ -1,4 +1,5 @@
 import { type App, createApp } from './app/app.ts'
+import { plugAudience } from './app/audience.ts'
 import { createSoundHost } from './audio/host.ts'
 import { plugGrow } from './grow/plug.ts'
 import { plugKiln } from './kiln/plug.ts'
@@ -27,5 +28,6 @@ const app = await createApp({
 plugGrow(app)
 plugPieces(app)
 plugKiln(app)
+plugAudience(app, { createView, createTrace })
 connectHands(app, part<HTMLCanvasElement>('trace'))
 window.guraph = app

@@ -5,6 +5,8 @@ import { CAMERA, type Picture, engravePicture, linesIn } from './engrave-image.t
 import type { Wall } from './engrave.ts'
 import { bakeForms } from './form.ts'
 import type { Length } from './length.ts'
+import { midiFile } from './midi.ts'
+import { notesOf } from './notes.ts'
 import { type Passage, Performer } from './perform.ts'
 
 /** Tells how far a long piece of work has got, 0 … 1. */
@@ -26,6 +28,7 @@ const works = {
   wav: bakeWav,
   stems: bakeStems,
   forms: bakeForms,
+  notes: ({ world, length }: { world: World; length: Length }): Blob => new Blob([midiFile(world, notesOf(world, length.beats))], { type: 'audio/midi' }),
   sound: ({ sound, wall }: { sound: Sound; wall: Wall }, note: Note) => engraveSound(sound, wall, note),
   picture: ({ picture, wall, u }: { picture: Picture; wall: Wall; u: number }) => engravePicture(picture, wall, u),
   lines: ({ picture, room }: { picture: Picture; room: number }) => linesIn(picture, room, CAMERA),

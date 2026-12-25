@@ -239,11 +239,9 @@ export class Stylus {
     this.workshop.lay(this.id, clay, from, to, { amount: high, width: 4 / COLS, tail: 1, height: 3 / ROWS })
   }
 
-  /** Height of the pitch and the tooth it belongs to. What the wall does not reach is sung an octave higher or lower. */
+  /** Height of the pitch and the tooth it belongs to. */
   private sungAt(pot: Vessel, hz: number): [v: number, tooth: number] {
-    const raw = heightOf(pot, hz)
-    const octave = 1 / octaves(pot.height)
-    const v = raw > 1 ? raw - Math.ceil((raw - 1) / octave) * octave : raw < 0 ? raw + Math.ceil(-raw / octave) * octave : raw
+    const v = withinReach(pot, heightOf(pot, hz))
     const teeth = teethOf(pot, this.workshop.world)
     if (teeth.n === 0) return [v, -1]
     const tooth = stayAt(teeth, this.line?.tooth ?? -1, v)
@@ -252,7 +250,13 @@ export class Stylus {
   }
 }
 
-const heightOf = ({ height, shift }: Vessel, hz: number): number => (Math.log2(hz / FOOT_HZ) - shift / 12) / octaves(height)
+export const heightOf = ({ height, shift }: Pick<Vessel, 'height' | 'shift'>, hz: number): number => (Math.log2(hz / FOOT_HZ) - shift / 12) / octaves(height)
+
+/** What the wall does not reach is written an octave higher or lower. */
+export function withinReach({ height }: Pick<Vessel, 'height'>, v: number): number {
+  const octave = 1 / octaves(height)
+  return v > 1 ? v - Math.ceil((v - 1) / octave) * octave : v < 0 ? v + Math.ceil(-v / octave) * octave : v
+}
 
 /** The nearest tooth, but the last one as long as the pitch has not clearly left it. */
 function stayAt(teeth: Teeth, last: number, v: number): number {

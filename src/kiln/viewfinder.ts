@@ -7,9 +7,9 @@ import { createQuill } from '../trace/quill.ts'
 import { noteName } from '../trace/units.ts'
 import { type Sight, crossingsOf, heightOf } from './engrave-sight.ts'
 
-/** CSS pixels: how tall the picture may be, how far it keeps from the comb and from the edge of the screen. */
+/** CSS pixels: how tall the picture may be, how narrow, how far it keeps from the comb and from the edge of the screen. */
 const TALL = [170, 460] as const
-const [APART, EDGE] = [64, 20]
+const [NARROW, APART, EDGE] = [200, 64, 20]
 /** How many of the things under the line get their name written beside them. */
 const NAMED = 5
 /** Turns after which the light the line has left behind is gone. */
@@ -63,15 +63,17 @@ export function createFinder(app: App, overlay: HTMLCanvasElement, video: HTMLVi
       }
       const [top, foot] = [on(heightOf(0)), on(heightOf(1))]
       const seen = Math.min(top.depth, foot.depth) > 0.05
-      const h = clamp(seen ? foot.y - top.y : 0, TALL[0], Math.min(TALL[1], 0.6 * innerHeight))
       const shape = clamp((sight ?? { width: video.videoWidth, height: video.videoHeight }).width / (sight?.height ?? video.videoHeight), 0.5, 2.2)
-      const w = Math.min(h * shape, 0.42 * innerWidth)
-      const x = clamp((seen ? Math.min(top.x, foot.x) : 0) - APART - w, EDGE, innerWidth - EDGE - w)
+      const beside = seen ? Math.min(top.x, foot.x) - APART : innerWidth / 2
+      const w = Math.min(shape * clamp(seen ? foot.y - top.y : 0, TALL[0], Math.min(TALL[1], 0.6 * innerHeight)), Math.max(NARROW, beside - EDGE))
+      const h = w / shape
+      const x = clamp(beside - w, EDGE, innerWidth - EDGE - w)
       const y = clamp((seen ? (top.y + foot.y) / 2 : innerHeight / 2) - h / 2, 86, Math.max(86, innerHeight - h - 60))
       const at = frac(phase)
       const scale = overlay.width / innerWidth
 
-      const [pw, ph] = [Math.min(1100, Math.round(w * scale)), Math.round((Math.min(1100, Math.round(w * scale)) * h) / w)]
+      const pw = Math.min(1100, Math.round(w * scale))
+      const ph = Math.round(pw / shape)
       if (plate.width !== pw || plate.height !== ph) {
         plate.width = pw
         plate.height = ph
@@ -116,21 +118,27 @@ export function createFinder(app: App, overlay: HTMLCanvasElement, video: HTMLVi
       const needle = x + at * w
       const teeth = teethOf(pot, app.workshop.world)
       const crossings = crossingsOf(pot.field, Math.floor(at * COLS)).slice(0, 12)
-      crossings.forEach(({ clay, v, high }, i) => {
+      const named: number[] = []
+      for (const { clay, v, high } of crossings) {
         const cy = y + ((heightOf(0) - v) / (heightOf(0) - heightOf(1))) * h
         pen.strokeStyle = light(clay, 0.25 + 0.5 * high)
         line(needle, cy, x + w, cy)
         const tooth = on(v)
         if (seen) line(x + w, cy, tooth.x, tooth.y)
-        if (i >= NAMED) return
         const r = 4 + 5 * high
         pen.strokeStyle = light(clay, 0.95)
-        pen.strokeRect(needle - r, cy - r, 2 * r, 2 * r)
+        if (named.length < NAMED) pen.strokeRect(needle - r, cy - r, 2 * r, 2 * r)
+        if (named.length >= NAMED || named.some((other) => Math.abs(other - cy) < 14)) continue
+        named.push(cy)
         const name = teeth.n > 0 ? noteName(teeth.hz[nearestTooth(teeth, v)]!) : ''
+        const label = `${name} ${high < 0.995 ? high.toFixed(2).slice(1) : '1.0'}`
         const right = needle < x + 0.72 * w
+        const [from, broad] = [needle + (right ? r + 5 : -r - 5), 5.8 * label.length]
+        pen.fillStyle = 'rgb(5 9 18 / .72)'
+        pen.fillRect((right ? from : from - broad) - 3, cy - 14, broad + 6, 13)
         pen.fillStyle = light(clay, 1)
-        write(`${name} ${high.toFixed(2).slice(1)}`, needle + (right ? r + 5 : -r - 5), cy - 4, 9.5, right ? 'left' : 'right')
-      })
+        write(label, from, cy - 4, 9.5, right ? 'left' : 'right')
+      }
       pen.strokeStyle = 'rgb(214 238 255 / .95)'
       line(needle, y - 7, needle, y + h + 7)
 

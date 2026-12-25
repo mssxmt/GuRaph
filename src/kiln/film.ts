@@ -28,7 +28,7 @@ export interface FilmOrder {
   /** Insist on one kind of compression, to see whether the others work as well. */
   only?: VideoTrack['codec']
   sink: Sink
-  createView(canvas: HTMLCanvasElement, workshop: Workshop): View
+  createView(canvas: HTMLCanvasElement, workshop: Workshop, longSide?: number): View
   signal?: AbortSignal
   progress?(share: number): void
 }
@@ -141,7 +141,7 @@ function openCamera(order: FilmOrder): FilmCamera {
   const dpr = Math.min(width, height) / PAGE
   const page: [number, number, number] = [width / dpr, height / dpr, dpr]
   const stage = document.createElement('canvas')
-  const view = order.createView(stage, workshop)
+  const view = order.createView(stage, workshop, Math.max(width, height))
   // Drawing on would go through without a word, and leave the rest of the film black.
   let lost = false
   stage.addEventListener('webglcontextlost', () => void (lost = true))

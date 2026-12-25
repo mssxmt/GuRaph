@@ -378,9 +378,9 @@ export interface SoundHost {
   hold(id: number, held: boolean): void
   /** Turn a held wheel by hand. */
   scrub(id: number, turns: number): void
-  /** The finger itself sounds while it touches. Others of the same hand are told apart by their number, 0 to 4. */
+  /** The finger itself sounds while it touches. Others of the same hand are told apart by their number, 0 to 4; 5 to 14 are keys. */
   touch(id: number, clay: ClayId, v: number, pressure: number, finger?: number): void
-  /** Without a number the whole hand leaves. */
+  /** Without a number the whole hand leaves, and the keys stay down. */
   release(id: number, finger?: number): void
   /** Rap on the wall: the body answers with its own resonance. */
   knock(id: number, v: number, force: number): void

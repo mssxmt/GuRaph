@@ -27,14 +27,14 @@ interface Moment {
 }
 
 /** Performs a piece without a sound and films it. */
-function* film(world: World, seconds: number, aspect = WIDE, fps = 30): Generator<Moment> {
+function* film(world: World, seconds: number, aspect = WIDE, fps = 30, touched?: () => number | null): Generator<Moment> {
   const stage = new Stage()
   stage.bpm = world.bpm
   stage.seed = world.seed
   for (const v of world.vessels) stage.set(v.id, v)
   for (const l of world.links) stage.link(l)
   stage.play()
-  const director = createDirector({ world, aspect: () => aspect, start: HOME })
+  const director = createDirector({ world, aspect: () => aspect, start: HOME, touched })
   const runtime = stillRuntime()
   const rest = { rate: 0, glow: 0, turnsLeft: NaN, cooling: 0, low: 0, mid: 0, high: 0, gust: { heat: 0, twist: 0, girth: 0, speed: 0 } }
   let shot: Shot | null = null
@@ -61,6 +61,15 @@ const crowd = (): World => ({
   links: [],
 })
 const PIECES = { calm, tides, hail, glow, crowd } as const
+
+/** Somebody tall behind a fence of others half as high. */
+const fenced = (): World => ({
+  ...fixtureWorld(), bpm: 70, links: [],
+  vessels: [
+    { ...bareVessel(1, '中', 0, 0, 2), height: 2.2, kindled: true, burn: 0 },
+    ...Array.from({ length: 6 }, (_, i) => ({ ...bareVessel(i + 2, `${i}`, 2.3 * Math.cos((i * TAU) / 6), 2.3 * Math.sin((i * TAU) / 6), 2), height: 1.2 })),
+  ],
+})
 
 /** Where a point lands in the picture, -1 … 1 from edge to edge. Null behind the camera. */
 function lands(c: Camera, aspect: number, p: Vec3): [number, number] | null {
@@ -127,8 +136,32 @@ describe('the director', () => {
       }
   })
 
-  test('seldom lets somebody else stand in front of what it is aimed at', () => {
-    for (const [name, make] of Object.entries({ tides, hail, glow, crowd }))
+  test('shows most of whoever it is about, and seldom lets somebody stand in front', () => {
+    /** Share of what lies in the picture that is behind somebody else. */
+    const covered = ({ vessels }: World, c: Camera, aspect: number, id: number): number => {
+      const v = vessels.find((w) => w.id === id)!
+      const eye = eyeOf(c)
+      const away = Math.hypot(v.x - eye[0], v.z - eye[2])
+      let seen = 0
+      let hidden = 0
+      for (const up of [0.1, 0.3, 0.5, 0.7, 0.9])
+        for (const across of [-0.7, 0, 0.7]) {
+          const aside = (across * radiusAt(v.profile, up)) / away
+          const p: Vec3 = [v.x + (v.z - eye[2]) * aside, up * v.height, v.z - (v.x - eye[0]) * aside]
+          const at = lands(c, aspect, p)
+          if (!at || Math.abs(at[0]) > 1 || Math.abs(at[1]) > 1) continue
+          seen++
+          const [dx, dy, dz] = sub(p, eye)
+          const isHidden = vessels.some((w) => {
+            const s = ((w.x - eye[0]) * dx + (w.z - eye[2]) * dz) / (dx * dx + dz * dz)
+            if (w.id === id || s < 0 || s > 1 || eye[1] + s * dy > w.height) return false
+            return Math.hypot(eye[0] + s * dx - w.x, eye[2] + s * dz - w.z) < radiusAt(w.profile, clamp((eye[1] + s * dy) / w.height, 0, 1))
+          })
+          if (isHidden) hidden++
+        }
+      return seen > 0 ? hidden / seen : 0
+    }
+    for (const [name, make] of Object.entries({ ...PIECES, fenced }))
       for (const aspect of [WIDE, TALL]) {
         const world = make()
         let about = 0
@@ -136,17 +169,9 @@ describe('the director', () => {
         for (const { camera, shot, age } of film(world, 150, aspect, 10)) {
           if (shot.focus === null || age < shot.glide) continue
           about++
-          const eye = eyeOf(camera)
-          const [dx, dy, dz] = sub(camera.target, eye)
-          const isHidden = world.vessels.some((v) => {
-            if (v.id === shot.focus) return false
-            const s = ((v.x - eye[0]) * dx + (v.z - eye[2]) * dz) / (dx * dx + dz * dz)
-            if (s < 0 || s > 1 || eye[1] + s * dy > v.height) return false
-            return Math.hypot(eye[0] + s * dx - v.x, eye[2] + s * dz - v.z) < radiusAt(v.profile, clamp((eye[1] + s * dy) / v.height, 0, 1))
-          })
-          if (isHidden) hidden++
+          if (covered(world, camera, aspect, shot.focus) > 0.35) hidden++
         }
-        expect(hidden / about, `${name} ${aspect.toFixed(2)}`).toBeLessThan(0.1)
+        expect(hidden / about, `${name} ${aspect.toFixed(2)}`).toBeLessThan(0.03)
       }
   })
 
@@ -202,6 +227,35 @@ describe('the director', () => {
     }
     expect(lit).toBeGreaterThan(8)
     expect(shown / lit).toBeGreaterThan(0.6)
+  })
+
+  test('goes to whoever somebody has their hands on, burning or not, and stays with them longer than it would', () => {
+    for (const [make, patience] of [[hail, 3], [calm, 20]] as const) {
+      const world = make()
+      const { id } = world.vessels.find((v) => !v.kindled) ?? world.vessels.at(-1)!
+      const share = (handled: boolean): number => {
+        let hand: number | null = null
+        let there = NaN
+        let seen = 0
+        for (const { time, shot } of film(world, 100, WIDE, 15, () => hand)) {
+          hand = handled && time > 20 ? id : null
+          if (time <= 20 || shot.focus !== id) continue
+          seen += 1 / 15 / 80
+          if (Number.isNaN(there)) there = time - 20
+        }
+        if (handled) expect(there).toBeLessThan(patience)
+        return seen
+      }
+      const with_ = share(true)
+      expect(with_).toBeGreaterThan(0.35)
+      expect(with_).toBeGreaterThan(2 * share(false))
+    }
+  })
+
+  test('is not made restless by a hand that only passes', () => {
+    const shots = (touched?: () => number | null): number => new Set([...film(calm(), 60, WIDE, 15, touched)].map((m) => m.shot)).size
+    let k = 0
+    expect(shots(() => (k++ % 15 < 5 ? 1 + (Math.floor(k / 15) % 5) : null))).toBeLessThanOrEqual(shots() + 1)
   })
 
   test('takes no two pictures of the same kind in a row, and uses them all in time', () => {
