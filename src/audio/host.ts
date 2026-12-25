@@ -3,11 +3,14 @@ import { clamp } from '../core/math.ts'
 import { ENGINE_LATENCY } from './engine.ts'
 import { type EngineMessage, Scribe } from './messages.ts'
 import { blendShots, packShot, stillRuntime } from './snapshot.ts'
-import { Stage } from './stage.ts'
+import { Stage, type StageState } from './stage.ts'
 import workletUrl from './worklet.ts?worker&url'
 
 /** Reports kept for finding the one that is being heard right now. */
 const KEEP = 64
+const STEP = 1 / 120
+/** Milliseconds a new processor has to last before the next one is given a chance as well. */
+const PROOF = 5000
 
 /**
  * The page's side of the sound. Until the first gesture the browser allows no audio, so wheels and fire run here
@@ -21,6 +24,9 @@ export function createSoundHost(): SoundHost {
   let context: AudioContext | null = null
   let node: AudioWorkletNode | null = null
   let starting: Promise<void> | null = null
+  /** The performance as it was last written down in full. */
+  let account: StageState = stage.save()
+  let broke = -Infinity
   let queue: EngineMessage[] = []
   let volume = 1
   let last = performance.now()
@@ -64,19 +70,52 @@ export function createSoundHost(): SoundHost {
     const resumed = audio.resume()
     await audio.audioWorklet.addModule(workletUrl)
     await resumed
+    context = audio
+    advance()
+    seat(audio)
+  }
+
+  /** Hands the performance over to a processor of its own. */
+  function seat(audio: AudioContext): void {
     const processor = new AudioWorkletNode(audio, 'guraph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
-    processor.port.onmessage = ({ data }: MessageEvent<Float64Array>): void => {
+    processor.port.onmessage = ({ data }: MessageEvent<Float64Array | StageState>): void => {
+      if (!(data instanceof Float64Array)) {
+        account = data
+        return
+      }
       shots.push(data)
       if (shots.length > KEEP) shots.shift()
     }
+    processor.onprocessorerror = () => replace(audio)
     processor.connect(audio.destination)
-    context = audio
     node = processor
     if (workshop) scribe.begin(workshop.world)
     post({ kind: 'volume', volume })
-    advance()
-    post({ kind: 'resume', state: stage.save() })
+    post({ kind: 'resume', state: (account = stage.save()) })
     flush()
+  }
+
+  /**
+   * One exception on the audio thread silences a processor for good. Another carries on from the last account. Should
+   * that break at once as well, the next is not made before somebody touches something: it would go on for ever.
+   */
+  function replace(audio: AudioContext): void {
+    console.error('音の処理が止まったので、作り直します')
+    const { beat } = runtime
+    node!.port.onmessage = null
+    node!.disconnect()
+    node = null
+    queue = []
+    shots.length = 0
+    if (workshop) scribe.begin(workshop.world)
+    stage.restore(account)
+    while (stage.beat < beat) stage.advance(STEP)
+    last = performance.now()
+    const lasted = last - broke
+    broke = last
+    if (lasted > PROOF) return seat(audio)
+    context = null
+    void audio.close()
   }
 
   /** Run the silent clock up to the present. */
@@ -85,7 +124,7 @@ export function createSoundHost(): SoundHost {
     let dt = clamp((t - last) / 1000, 0, 0.25)
     last = t
     while (dt > 1e-6) {
-      const step = Math.min(dt, 1 / 120)
+      const step = Math.min(dt, STEP)
       stage.advance(step)
       dt -= step
     }
