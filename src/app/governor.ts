@@ -14,6 +14,8 @@ const ENOUGH = 0.7
 const PATIENCE = 5
 /** A step up that lasts this long has held. */
 const HELD = 8
+/** All well this long after a step down: it was a shader being compiled or another program, not the picture. */
+const HICCUP = 1.5
 
 /**
  * Trades sharpness for smoothness. The quality that turned out to be too much is remembered and tried again only
@@ -26,6 +28,8 @@ export function createGovernor(): Governor {
   let fine = 0
   let sinceRaise = Infinity
   let before = 1
+  /** What there was before the last steps down, as long as nobody has tried to go back there. */
+  let fallen = 0
   let tooMuch = Infinity
   let respect = PATIENCE
   return {
@@ -48,16 +52,21 @@ export function createGovernor(): Governor {
           tooMuch = quality
           respect = Math.min(120, respect * 2)
           quality = before
-        } else quality = clamp(quality - (average > SLOW * 1.6 ? 0.2 : 0.1), LEAST, 1)
+        } else {
+          fallen = Math.max(fallen, quality)
+          quality = clamp(quality - (average > SLOW * 1.6 ? 0.2 : 0.1), LEAST, 1)
+        }
         sinceRaise = Infinity
         slow = 0
         // The frames that led here were drawn at the old quality and must not count against the new one.
         average = SLOW * 0.95
       } else if (quality < 1) {
-        const next = Math.min(1, Math.round(quality * 20 + 1) / 20)
-        if (fine > (next >= tooMuch ? respect : PATIENCE)) {
+        const back = fallen < tooMuch ? fallen : 0
+        const next = back || Math.min(1, Math.round(quality * 20 + 1) / 20)
+        if (fine > (back ? HICCUP : next >= tooMuch ? respect : PATIENCE)) {
           before = quality
           quality = next
+          fallen = 0
           fine = 0
           sinceRaise = 0
         }

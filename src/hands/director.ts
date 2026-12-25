@@ -337,6 +337,8 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
   let lastFocus: number | null = null
   /** Whom the camera is in, or on its way into or out of. */
   let entered: number | null = null
+  /** When to look again, if no picture was to be had. */
+  let again = 0
   let lastYaw = start.yaw
   /** Who is being worked on, for how long, and whether that has been answered with a picture. */
   let hand = { on: null as number | null, seconds: 0, seen: false }
@@ -474,10 +476,12 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
     return null
   }
 
-  function change(fresh: readonly number[], runtime: Runtime): void {
+  /** Walled in, the camera is where somebody else has come to stand. */
+  function change(fresh: readonly number[], runtime: Runtime, isWalledIn: boolean): void {
     const alight = bodies.filter((b) => burning.has(b.id))
     const pace = paceOf(alight)
-    const cuts = pace > CUT
+    // To rise out through the mouth was tried: in a calm piece that shows the wall from too near for eight seconds.
+    const cuts = pace > CUT || isWalledIn
     if (fresh.length > 0) burst.left = 0
     if (burst.left > 0) burst.left--
     else if (pace > 0.75 && fresh.length === 0 && burst.rest <= 0 && rng() < 0.4) burst = { left: 3 + Math.floor(rng() * 2), beats: world.bpm > 110 ? 2 : 1, rest: 4 }
@@ -501,7 +505,10 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
       if (!view || (!cuts && !way)) refused.add(kind)
       else found = { kind, focus, view, bridge: way, seconds }
     }
-    if (!found) return void (until = beat + 4)
+    if (!found) {
+      again = time + 0.5
+      return void (until = beat + 4)
+    }
 
     const { kind, focus, view, bridge: way } = found
     const at = time
@@ -546,12 +553,13 @@ export function createDirector({ world, aspect, start, screen = aspect(), openin
       const cuts = paceOf(bodies.filter((b) => now.has(b.id))) > CUT
       const isLost = shot.focus !== null && !bodies.some((b) => b.id === shot.focus)
       if (shot.kind !== 'within' && age > shot.glide) entered = null
-      const isStuck = bodies.some((b) => b.id !== entered && gapTo(b, eyeOf(path(time))) < 0.02)
+      const eye = eyeOf(path(time))
+      const isWalledIn = bodies.some((b) => b.id !== entered && gapTo(b, eye) < 0.02)
       // What burns when the piece begins is part of the first picture.
       const isWork = on !== null && !hand.seen && hand.seconds > BUSY && bodies.some((b) => b.id === on)
       const isNews = (isWork || (fresh.length > 0 && !begins && on === null)) && age > (cuts ? 0.6 : Math.max(6, shot.glide))
       if (isNews && isWork) hand.seen = true
-      if (isNews || isLost || isStuck || beat >= until - 1e-6) change(isNews ? (isWork ? [on] : fresh) : [], runtime)
+      if (isNews || ((isLost || isWalledIn) && time >= again) || beat >= until - 1e-6) change(isNews ? (isWork ? [on] : fresh) : [], runtime, isWalledIn)
       const camera = path(time)
       const inside = shot.kind === 'within' && time - began >= shot.glide && bodies.find((b) => b.id === shot.focus)
       // The path was laid with the walls as they were; hands and wind have moved them since.

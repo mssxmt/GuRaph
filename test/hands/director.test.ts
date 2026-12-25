@@ -332,6 +332,24 @@ describe('the director', () => {
       for (const { camera } of film(world, 40, WIDE, 10)) expect([camera.distance, camera.yaw, camera.pitch, camera.fov, ...camera.target].every(Number.isFinite)).toBe(true)
   })
 
+  test('is not kept by a vessel that is put where it stands', () => {
+    let swallowed = 0
+    for (const make of [calm, tides, glow])
+      for (const when of [9, 21, 34, 47, 58]) {
+        const world = make()
+        let put: World['vessels'][number] | null = null
+        let inside = 0
+        for (const { time, camera } of film(world, when + 12, WIDE, 30)) {
+          const [x, y, z] = eyeOf(camera)
+          if (!put && time >= when && y < 1.7) world.vessels.push((put = { ...bareVessel(99, '壁', x, z, 1), height: 2.2 }))
+          else if (put && y < HOVER + put.height && Math.hypot(x - put.x, z - put.z) < radiusAt(put.profile, (y - HOVER) / put.height)) inside += 1 / 30
+        }
+        if (put) swallowed++
+        expect(inside, `${when} s`).toBeLessThan(0.7)
+      }
+    expect(swallowed).toBeGreaterThan(6)
+  })
+
   test('goes on when a vessel it was looking at is gone', () => {
     const world = hail()
     const director = createDirector({ world, aspect: () => WIDE, start: HOME })
