@@ -35,6 +35,7 @@ export type EngineMessage =
   | { kind: 'release'; id: number; finger?: number }
   | { kind: 'knock'; id: number; v: number; force: number }
   | { kind: 'ping'; id: number; force: number }
+  | { kind: 'attend'; id: number | null }
   | { kind: 'volume'; volume: number }
   | { kind: 'resume'; state: StageState }
 

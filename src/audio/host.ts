@@ -29,6 +29,7 @@ export function createSoundHost(): SoundHost {
   let broke = -Infinity
   let queue: EngineMessage[] = []
   let volume = 1
+  let attended: number | null = null
   let last = performance.now()
 
   const post = (message: EngineMessage): void => {
@@ -91,6 +92,7 @@ export function createSoundHost(): SoundHost {
     node = processor
     if (workshop) scribe.begin(workshop.world)
     post({ kind: 'volume', volume })
+    post({ kind: 'attend', id: attended })
     post({ kind: 'resume', state: (account = stage.save()) })
     flush()
   }
@@ -190,6 +192,10 @@ export function createSoundHost(): SoundHost {
     release: (id, finger) => now({ kind: 'release', id, finger }),
     knock: (id, v, force) => now({ kind: 'knock', id, v, force }),
     ping: (id, force) => now({ kind: 'ping', id, force }),
+    attend(id) {
+      attended = id
+      now({ kind: 'attend', id })
+    },
     setVolume(next) {
       volume = next
       now({ kind: 'volume', volume })

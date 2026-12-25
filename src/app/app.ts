@@ -191,6 +191,7 @@ export async function createApp(parts: Parts): Promise<App> {
     if (guide.beckons) hands.tray.wake()
   }
 
+  let wasWithin = false
   let last = performance.now() / 1000
   /** One step of everything except the picture. Returns the seconds that have really passed. */
   function advance(): number {
@@ -211,6 +212,9 @@ export async function createApp(parts: Parts): Promise<App> {
     frame.engravings = guide.engravings.length && !hands.watching ? [...guide.engravings, ...engravings] : engravings
     for (const w of work) w(dt, frame)
     if (ours) keeper.step(dt, hands.working)
+    const isWithin = hands.within !== null
+    if (isWithin && !wasWithin) menu.remark('器の中です。N か、引き続けると外に出ます')
+    wasWithin = isWithin
     return passed
   }
 
@@ -405,6 +409,7 @@ export async function createApp(parts: Parts): Promise<App> {
   menu.add('keys', { label: '計測の濃さ', note: () => `I  ${DENSITIES[trace.density]}`, stays: true, run: () => press('KeyI') })
   menu.add('keys', { label: '手元の一言', note: () => `H  ${hands.guiding ? '出したまま' : '慣れるまで'}`, stays: true, run: () => press('KeyH') })
   menu.add('keys', { label: '全体を見渡す', note: '0', run: () => press('Digit0') })
+  menu.add('keys', { label: '器の中に入る', note: () => (hands.within === null ? 'N' : 'N  もう一度で出る'), run: () => press('KeyN') })
   menu.add('keys', { label: '観る', note: 'V', run: () => press('KeyV') })
 
   let unseen = 0
