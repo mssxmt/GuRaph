@@ -36,7 +36,7 @@ interface Line {
 const isAbort = (error: unknown): boolean => error instanceof DOMException && error.name === 'AbortError'
 
 export interface Means {
-  createView(canvas: HTMLCanvasElement, workshop: Workshop): View
+  createView(canvas: HTMLCanvasElement, workshop: Workshop, longSide?: number): View
   /** The measuring layer on the screen, for the recording of a performance. */
   overlay: HTMLCanvasElement | null
 }
