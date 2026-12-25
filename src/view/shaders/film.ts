@@ -32,7 +32,7 @@ void main() {
   int i = vI;
   float near = V7[i].x;
   vec3 V = normalize(uEye.xyz - vP);
-  float nv = max(abs(V.y), .02);
+  float nv = clamp(abs(V.y), .02, 1.);
   float a = atan(vAt.x, vAt.y) / TAU;
   // the skin drains from the middle outwards and is stirred by the wheel below
   vec4 swirl = texture(uGas, vec3(vAt * .16 + vec2(.5), TIME * .02 + V3[i].y * .17));

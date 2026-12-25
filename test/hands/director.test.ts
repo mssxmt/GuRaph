@@ -1,0 +1,235 @@
+import { describe, expect, test } from 'vitest'
+import { Stage } from '../../src/audio/stage.ts'
+import { stillRuntime } from '../../src/audio/snapshot.ts'
+import type { Camera, Runtime, World } from '../../src/core/contract.ts'
+import { bareVessel, fixtureWorld } from '../../src/core/fixture.ts'
+import { eyeOf, radiusAt } from '../../src/core/geometry.ts'
+import { TAU, type Vec3, clamp, cross, dot, normalize, sub } from '../../src/core/math.ts'
+import { type Shot, createDirector } from '../../src/hands/director.ts'
+import { HOME } from '../../src/hands/rig.ts'
+import { calm } from '../../src/pieces/calm.ts'
+import { glow } from '../../src/pieces/glow.ts'
+import { hail } from '../../src/pieces/hail.ts'
+import { tides } from '../../src/pieces/tides.ts'
+
+const WIDE = 16 / 9
+const TALL = 9 / 16
+
+interface Moment {
+  time: number
+  beat: number
+  camera: Camera
+  shot: Shot
+  /** Seconds since the shot was called. */
+  age: number
+  runtime: Runtime
+}
+
+/** Performs a piece without a sound and films it. */
+function* film(world: World, seconds: number, aspect = WIDE, fps = 30): Generator<Moment> {
+  const stage = new Stage()
+  stage.bpm = world.bpm
+  stage.seed = world.seed
+  for (const v of world.vessels) stage.set(v.id, v)
+  for (const l of world.links) stage.link(l)
+  stage.play()
+  const director = createDirector({ world, aspect: () => aspect, start: HOME })
+  const runtime = stillRuntime()
+  const rest = { rate: 0, glow: 0, turnsLeft: NaN, cooling: 0, low: 0, mid: 0, high: 0, gust: { heat: 0, twist: 0, girth: 0, speed: 0 } }
+  let shot: Shot | null = null
+  let since = 0
+  for (let k = 0; k < seconds * fps; k++) {
+    // The audio thread does it in blocks; the fire then falls on the same beat whatever the picture rate.
+    for (let i = 0; i < 12; i++) stage.advance(1 / fps / 12)
+    runtime.beat = stage.beat
+    runtime.time = k / fps
+    runtime.playing = stage.playing
+    for (const w of stage.wheels) runtime.vessels.set(w.id, { ...rest, phase: w.turns, burning: w.burning, level: w.burning ? 0.4 : 0 })
+    const camera = structuredClone(director.step(1 / fps, runtime))
+    if (director.shot !== shot) {
+      shot = director.shot
+      since = k / fps
+    }
+    yield { time: k / fps, beat: stage.beat, camera, shot, age: k / fps - since, runtime }
+  }
+}
+
+const crowd = (): World => ({
+  ...fixtureWorld(), bpm: 140,
+  vessels: Array.from({ length: 12 }, (_, i) => ({ ...bareVessel(i + 1, `${i}`, (i % 4) * 2.6 - 3.9, 3 - Math.floor(i / 4) * 3, 3), height: 1 + (i % 3) * 0.6, kindled: i % 2 === 0, burn: i % 4 === 0 ? 0 : 2 + (i % 3) })),
+  links: [],
+})
+const PIECES = { calm, tides, hail, glow, crowd } as const
+
+/** Where a point lands in the picture, -1 … 1 from edge to edge. Null behind the camera. */
+function lands(c: Camera, aspect: number, p: Vec3): [number, number] | null {
+  const eye = eyeOf(c)
+  const forward = normalize(sub(c.target, eye))
+  const right = normalize(cross(forward, [0, 1, 0]))
+  const d = sub(p, eye)
+  const depth = dot(d, forward)
+  if (depth <= 0.02) return null
+  const h = depth * Math.tan((c.fov * TAU) / 2)
+  return [dot(d, right) / (h * aspect), dot(d, cross(right, forward)) / h]
+}
+
+describe('the director', () => {
+  test('begins with what is on the screen', () => {
+    const [first] = film(hail(), 1)
+    eyeOf(first!.camera).forEach((x, i) => expect(x).toBeCloseTo(eyeOf(HOME)[i]!, 1))
+  })
+
+  test('stands neither in a vessel nor under the floor', () => {
+    for (const [name, make] of Object.entries(PIECES))
+      for (const aspect of [WIDE, TALL]) {
+        const world = make()
+        for (const { time, camera, shot } of film(world, 150, aspect, 15)) {
+          const [x, y, z] = eyeOf(camera)
+          if (!(y > 0.08)) throw new Error(`${name}: under the floor at ${time.toFixed(1)} s in ${shot.kind}`)
+          for (const v of world.vessels) {
+            if (y > v.height + 0.05) continue
+            const gap = Math.hypot(x - v.x, z - v.z) - radiusAt(v.profile, Math.min(1, y / v.height))
+            if (gap < 0.05) throw new Error(`${name}: inside ${v.name} at ${time.toFixed(1)} s in ${shot.kind}`)
+          }
+        }
+      }
+  })
+
+  test('keeps whoever it is about in the picture', () => {
+    for (const make of [tides, hail, glow, crowd])
+      for (const aspect of [WIDE, TALL]) {
+        const world = make()
+        let about = 0
+        for (const { camera, shot, age, time } of film(world, 120, aspect, 15)) {
+          const v = world.vessels.find((w) => w.id === shot.focus)
+          if (!v || age < shot.glide) continue
+          about++
+          const at = lands(camera, aspect, [v.x, v.height * 0.5, v.z])
+          // Close to the comb the vessel itself may leave to the side, but not by more than its own half.
+          const room = shot.kind === 'comb' || shot.kind === 'wall' ? 2.2 : 1
+          if (!at || Math.abs(at[0]) > room || Math.abs(at[1]) > room) throw new Error(`${v.name} is out of the picture at ${time.toFixed(1)} s in ${shot.kind}`)
+        }
+        expect(about).toBeGreaterThan(200)
+      }
+  })
+
+  test('seldom lets somebody else stand in front of what it is aimed at', () => {
+    for (const [name, make] of Object.entries({ tides, hail, glow, crowd }))
+      for (const aspect of [WIDE, TALL]) {
+        const world = make()
+        let about = 0
+        let hidden = 0
+        for (const { camera, shot, age } of film(world, 150, aspect, 10)) {
+          if (shot.focus === null || age < shot.glide) continue
+          about++
+          const eye = eyeOf(camera)
+          const [dx, dy, dz] = sub(camera.target, eye)
+          const isHidden = world.vessels.some((v) => {
+            if (v.id === shot.focus) return false
+            const s = ((v.x - eye[0]) * dx + (v.z - eye[2]) * dz) / (dx * dx + dz * dz)
+            if (s < 0 || s > 1 || eye[1] + s * dy > v.height) return false
+            return Math.hypot(eye[0] + s * dx - v.x, eye[2] + s * dz - v.z) < radiusAt(v.profile, clamp((eye[1] + s * dy) / v.height, 0, 1))
+          })
+          if (isHidden) hidden++
+        }
+        expect(hidden / about, `${name} ${aspect.toFixed(2)}`).toBeLessThan(0.1)
+      }
+  })
+
+  test('cuts a hard piece, always on a beat', () => {
+    let last: Moment | null = null
+    let cuts = 0
+    const fps = 60
+    for (const m of film(hail(), 120, WIDE, fps)) {
+      if (last && Math.hypot(...sub(eyeOf(m.camera), eyeOf(last.camera))) > 0.5) {
+        cuts++
+        const off = Math.abs(m.beat - Math.round(m.beat))
+        expect(off * (60 / 148)).toBeLessThan(1.5 / fps)
+      }
+      last = m
+    }
+    expect(cuts).toBeGreaterThan(12)
+    expect(cuts).toBeLessThan(80)
+  })
+
+  test('never cuts a calm one, and never moves in a hurry there', () => {
+    let last: Moment | null = null
+    let changes = 0
+    for (const m of film(calm(), 200)) {
+      if (last) {
+        if (m.shot !== last.shot) changes++
+        // Metres per second.
+        expect(Math.hypot(...sub(eyeOf(m.camera), eyeOf(last.camera))) * 30).toBeLessThan(6)
+      }
+      last = m
+    }
+    expect(changes).toBeGreaterThan(6)
+  })
+
+  test('shows who has just caught fire', () => {
+    let last: Moment | null = null
+    let lit = 0
+    let shown = 0
+    let due: { ids: number[]; until: number } | null = null
+    let burning = new Set<number>()
+    for (const m of film(hail(), 200)) {
+      const now = new Set([...m.runtime.vessels].filter(([, v]) => v.burning).map(([id]) => id))
+      const fresh = [...now].filter((id) => !burning.has(id))
+      if (fresh.length > 0 && last) {
+        lit++
+        due = { ids: fresh, until: m.time + 0.2 }
+      }
+      if (due && m.shot.focus !== null && due.ids.includes(m.shot.focus)) {
+        shown++
+        due = null
+      } else if (due && m.time > due.until) due = null
+      burning = now
+      last = m
+    }
+    expect(lit).toBeGreaterThan(8)
+    expect(shown / lit).toBeGreaterThan(0.6)
+  })
+
+  test('takes no two pictures of the same kind in a row, and uses them all in time', () => {
+    const kinds: string[] = []
+    let shot: Shot | null = null
+    for (const m of film(hail(), 420, WIDE, 15)) {
+      if (m.shot !== shot) kinds.push(m.shot.kind)
+      shot = m.shot
+    }
+    kinds.slice(1).forEach((k, i) => expect(k).not.toBe(kinds[i]))
+    expect(new Set(kinds).size).toBeGreaterThan(7)
+  })
+
+  test('does the same again with the same piece', () => {
+    const path = (): number[] => [...film(hail(), 60, WIDE, 15)].map(({ camera }) => camera.yaw + camera.distance)
+    expect(path()).toEqual(path())
+  })
+
+  test('has something to look at when nothing burns, and in an empty room', () => {
+    const cold = hail()
+    for (const v of cold.vessels) v.kindled = false
+    for (const world of [cold, { ...hail(), vessels: [], links: [] }])
+      for (const { camera } of film(world, 40, WIDE, 10)) expect([camera.distance, camera.yaw, camera.pitch, camera.fov, ...camera.target].every(Number.isFinite)).toBe(true)
+  })
+
+  test('goes on when a vessel it was looking at is gone', () => {
+    const world = hail()
+    const director = createDirector({ world, aspect: () => WIDE, start: HOME })
+    const runtime = stillRuntime()
+    const rest = { rate: 0, glow: 1, turnsLeft: NaN, cooling: 0, low: 0, mid: 0, high: 0, gust: { heat: 0, twist: 0, girth: 0, speed: 0 } }
+    for (const v of world.vessels) runtime.vessels.set(v.id, { ...rest, phase: 0, burning: true, level: 0.4 })
+    for (let k = 0; k < 3000; k++) {
+      runtime.beat = (k / 30) * (148 / 60)
+      director.step(1 / 30, runtime)
+      const { focus } = director.shot
+      if (k % 100 === 99 && focus !== null && world.vessels.length > 1) {
+        world.vessels = world.vessels.filter((v) => v.id !== focus)
+        runtime.vessels.delete(focus)
+        director.step(1 / 30, runtime)
+        expect(director.shot.focus).not.toBe(focus)
+      }
+    }
+    expect(world.vessels.length).toBeLessThan(8)
+  })
+})

@@ -16,7 +16,7 @@ type Page = Pick<App, 'open' | 'workshop' | 'sound' | 'hands' | 'contacts' | 'en
 
 /** Lets an AI reach into the room through the server this page came from. Without one, nothing happens at all. */
 export function connectHands(app: Page, overlay: HTMLCanvasElement | null = null): void {
-  const ghost = createGhost(app.workshop)
+  const ghost = createGhost(app.workshop, app.sound)
   const spoken: { line: Engraving; age: number }[] = []
   const wanted: ((picture: string | null) => void)[] = []
 

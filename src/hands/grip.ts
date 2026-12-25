@@ -69,14 +69,21 @@ export interface Bench {
 /** Pixels a finger may tremble before it is taken to move. */
 export const SLOP = 4
 
+const unfinished = new Set<() => void>()
+
 /** Everything until the returned function is called is one step of undo. Calling it again does nothing. */
 export function openStep(workshop: Workshop): () => void {
-  let open = true
   workshop.begin()
-  return () => {
-    if (open) workshop.commit()
-    open = false
+  const close = (): void => {
+    if (unfinished.delete(close)) workshop.commit()
   }
+  unfinished.add(close)
+  return close
+}
+
+/** A stroke that failed while it was being made has nobody left who would close its step. */
+export function closeSteps(): void {
+  for (const close of [...unfinished]) close()
 }
 
 /**

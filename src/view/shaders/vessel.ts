@@ -341,7 +341,7 @@ void main() {
     float facing = max(dot(N, -fromCore), 0.), keep = 0.;
     if (part == ${PART.lip}) {
       vec3 R = reflect(-V, N);
-      float f = .05 + .95 * pow(1. - max(dot(N, V), 0.), 5.);
+      float f = .05 + .95 * pow(1. - clamp(dot(N, V), 0., 1.), 5.);
       vec3 F = bodyId == 2 ? COPPER : vec3(clamp(f * 1.6 + .05, 0., 1.));
       color += shell * lamp * facing * .10;
       color = mix(color, surroundings(vP, R, max(.06, calm(N))) + strips(R, V, .12) * (1. - melt), F * (1. - .8 * melt));
@@ -389,7 +389,7 @@ void main() {
   vec2 slope = s.slope;
   vec3 N = normalize(cross(Xu + er * slope.x, Xv + er * hv));
   N = normalize(mix(N, Nw, .72 * s.gold)); // a seam only a few columns wide would sparkle like foil
-  float nv = max(dot(N, V), 1e-3);
+  float nv = clamp(dot(N, V), 1e-3, 1.);
   if (dot(N, V) < 0.) N = normalize(N - V * dot(N, V) * 1.02);
 
   // relief shadows: walk over the skin towards the key light

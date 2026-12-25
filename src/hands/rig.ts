@@ -30,7 +30,9 @@ export interface Rig {
   /** Something flies as high as this: the eye goes up with it, on top of everything else it does, and back down for null. */
   heed(top: Vec3 | null): void
   glide(to: Partial<Camera>, seconds?: number): void
-  wander(on: boolean): void
+  /** Somebody else has the camera, until it is touched or sent somewhere. */
+  lead(by: (dt: number) => Camera): void
+  readonly isLed: boolean
   resize(height: number): void
   step(dt: number): void
 }
@@ -43,6 +45,8 @@ const FLOOR_CLEARANCE = 0.1
 /** Closest the eye comes to the thing it approaches. */
 const NEAREST = 0.14
 const FOLLOW_RATE = 22
+/** Seconds in which a camera that somebody else had comes back to where a hand can hold it: a low or a long view is out of its reach. */
+const HANDOVER = 1.1
 const FRICTION = 3.4
 const TURNS_PER_PIXEL = 0.00052
 /** Shares of the picture the vessels may fill. Names stand to the right of them, the tray lies below, the sky answers above. */
@@ -71,9 +75,9 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
   let turning = { yaw: 0, pitch: 0 }
   let held = false
   let gliding: { from: Camera; to: Camera; t: number; seconds: number } | null = null
-  let wandering = false
-  let wandered = 0
-  let base = { pitch: goal.pitch, distance: goal.distance }
+  let leader: ((dt: number) => Camera) | null = null
+  /** 1 right after a handover … 0. */
+  let foreign = 0
 
   function tidy(c: Camera): void {
     c.target[1] = clamp(c.target[1], 0, 5)
@@ -117,8 +121,9 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
 
   /** Any touch of the camera ends a glide where it is. */
   function takeOver(): void {
-    if (gliding) Object.assign(goal, copy(now))
-    gliding = null
+    if (gliding || leader) Object.assign(goal, copy(now))
+    if (leader) foreign = 1
+    gliding = leader = null
     coast = { yaw: 0, pitch: 0 }
   }
 
@@ -179,7 +184,7 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
         ),
       )
       const mean = (f: (t: Bulk) => number): number => things.reduce((sum, t) => sum + f(t), 0) / things.length
-      const to: Camera = { ...copy(goal), target: [mean((t) => t.x), 0.85, mean((t) => t.z)], pitch: clamp(now.pitch, 0.055, 0.09), distance: 12 }
+      const to: Camera = { ...copy(goal), target: [mean((t) => t.x), 0.85, mean((t) => t.z)], pitch: clamp(now.pitch, 0.055, 0.09), distance: 12, fov: HOME.fov }
       // A sphere around everything would leave most of the picture empty: vessels stand side by side on a floor seen
       // at a low angle. What counts is where they come to lie in the picture, and that has no closed form.
       for (let round = 0; round < 14; round++) {
@@ -210,15 +215,16 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       tidy(end)
       end.yaw = now.yaw + turnDelta(now.yaw, end.yaw)
       gliding = { from: copy(now), to: end, t: 0, seconds }
+      leader = null
       coast = { yaw: 0, pitch: 0 }
-      base = { pitch: end.pitch, distance: end.distance }
     },
-    wander(on) {
-      if (on && !wandering) {
-        base = { pitch: gliding?.to.pitch ?? goal.pitch, distance: gliding?.to.distance ?? goal.distance }
-        wandered = 0
-      }
-      wandering = on
+    lead(by) {
+      takeOver()
+      foreign = 0
+      leader = by
+    },
+    get isLed() {
+      return leader !== null
     },
     resize(h) {
       viewport = Math.max(1, h)
@@ -231,6 +237,11 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
   }
 
   function move(dt: number): void {
+    if (leader) {
+      Object.assign(now, copy(leader(dt)))
+      Object.assign(goal, copy(now))
+      return
+    }
     if (gliding) {
       gliding.t = Math.min(1, gliding.t + dt / gliding.seconds)
       const { from, to, t } = gliding
@@ -261,19 +272,15 @@ export function createRig(height: number, start: Readonly<Camera> = HOME): Rig {
       coast.yaw *= k
       coast.pitch *= k
     }
-    if (wandering) {
-      wandered += dt
-      const rise = 1 - Math.exp(-wandered / 3)
-      goal.yaw += 0.0055 * rise * dt
-      goal.pitch = base.pitch + 0.022 * rise * Math.sin(wandered * 0.11)
-      goal.distance = base.distance * (1 - 0.14 * rise * Math.sin(wandered * 0.073))
-    }
     tidy(goal)
-    for (const i of [0, 1, 2] as const) now.target[i] = ease(now.target[i], goal.target[i], FOLLOW_RATE, dt)
-    now.yaw = ease(now.yaw, goal.yaw, FOLLOW_RATE, dt)
-    now.pitch = ease(now.pitch, goal.pitch, FOLLOW_RATE, dt)
-    now.distance = ease(now.distance, goal.distance, FOLLOW_RATE, dt)
-    now.fov = goal.fov
+    foreign = Math.max(0, foreign - dt / HANDOVER)
+    goal.fov = HOME.fov
+    const rate = FOLLOW_RATE * (1 - 0.85 * foreign)
+    for (const i of [0, 1, 2] as const) now.target[i] = ease(now.target[i], goal.target[i], rate, dt)
+    now.yaw = ease(now.yaw, goal.yaw, rate, dt)
+    now.pitch = ease(now.pitch, goal.pitch, rate, dt)
+    now.distance = ease(now.distance, goal.distance, rate, dt)
+    now.fov = ease(now.fov, goal.fov, rate, dt)
   }
   return rig
 }

@@ -19,7 +19,7 @@ export function gripFor(bench: Bench, hit: Hit, finger: Finger): Grip {
       if (element === 'fire') return stoking(bench, hit, finger)
       return element === 'wind' ? spinning(bench, hit.id, finger, true) : wheeling(bench, hit, finger)
     case 'link':
-      return element === 'void' ? severing(bench, hit.id) : thickening(bench, hit, finger)
+      return element === 'void' ? severing(bench, hit.id, finger) : thickening(bench, hit, finger)
     case 'sky':
       return looking(bench, finger)
     case 'ground':
@@ -42,7 +42,7 @@ function onFloor(bench: Bench, x: number, z: number, finger: Finger): Grip {
     case 'wind':
       return hurrying(bench, finger)
     case 'void':
-      return severing(bench, null)
+      return severing(bench, null, finger)
   }
 }
 
@@ -62,7 +62,7 @@ function onVessel(bench: Bench, hit: VesselHit, finger: Finger): Grip {
     case 'hand':
       if (zone === 'foot') return finger.shift ? leaning(bench, id, finger) : lifting()
       if (zone === 'rim') return wringing(bench, hit, finger)
-      return hit.edge ? shaping(bench, hit) : kneading(bench, hit, finger)
+      return hit.edge ? shaping(bench, hit, finger) : kneading(bench, hit, finger)
     case 'earth':
       if (onDisc) return lifting()
       return held.mark === 'rope' ? rolling(bench, hit, finger) : held.mark === 'chatter' ? chattering(bench, hit, finger) : laying(bench, hit, finger)

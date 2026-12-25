@@ -4,7 +4,8 @@ import {
 import { HOVER } from '../core/geometry.ts'
 import { type Vec3, ease } from '../core/math.ts'
 import { type Bodies, createBodies } from './bodies.ts'
-import { type Bench, type Finger, type Grip, footprintOf } from './grip.ts'
+import { type Director, type Shot, createDirector } from './director.ts'
+import { type Bench, type Finger, type Grip, closeSteps, footprintOf } from './grip.ts'
 import { gripFor } from './grips/index.ts'
 import { looking } from './grips/look.ts'
 import { type Deed, LEARNT, deedOf, hintAt } from './hints.ts'
@@ -26,6 +27,8 @@ export interface HandsOptions {
   uses?: Uses
   /** Something has been done once more. */
   remember?(uses: Uses): void
+  /** The player asked their machine for less motion: nobody else may carry the camera around. */
+  still?(): boolean
 }
 
 /** One line beside the finger. */
@@ -86,6 +89,8 @@ export interface Hands {
   readonly mound: FrameState['mound']
   readonly whisper: Whisper
   readonly watching: boolean
+  /** The picture that is being taken while nobody but the audience is there. */
+  readonly shot: Shot | null
   /** Hints stay on even for things already learnt. */
   readonly guiding: boolean
   /** The vessel in the player's hand right now. */
@@ -103,9 +108,12 @@ const LINGER = 0.9
 /** The finger has to rest this long before anyone speaks to it. */
 const HESITATION = 0.16
 
+/** Seconds for which a camera that was touched while watching is left alone before the pictures go on. */
+const REFRAIN = 6
+
 const NOTHING: Runtime = { time: 0, beat: 0, playing: false, vessels: new Map(), embers: [], streams: new Map(), level: 0 }
 
-export function createHands({ workshop, sound, width, height, uses = {}, remember }: HandsOptions): Hands {
+export function createHands({ workshop, sound, width, height, uses = {}, remember, still = () => false }: HandsOptions): Hands {
   const held: Held = { element: 'earth', clay: 0, mark: 'line' }
   const rig = createRig(height)
   const bodies = createBodies()
@@ -123,6 +131,8 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
   let grip: Grip | null = null
   let hit: Hit | null = null
   let watching = false
+  let director: Director | null = null
+  let untouched = 0
   let guiding = false
   let probing: number | null = null
   let mound: FrameState['mound'] = null
@@ -184,6 +194,7 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       } catch (again) {
         console.error(again)
       }
+      closeSteps()
     }
   }
 
@@ -197,6 +208,12 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
   function finish(): void {
     if (grip?.shown.words || grip?.shown.figures) lingering = LINGER
     grip = null
+  }
+
+  function direct(): void {
+    const made = createDirector({ world: workshop.world, aspect: () => size.width / size.height, start: rig.camera })
+    director = made
+    rig.lead((dt) => made.step(dt, runtime))
   }
 
   function wakeSound(): void {
@@ -251,6 +268,9 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
     get watching() {
       return watching
     },
+    get shot() {
+      return rig.isLed ? (director?.shot ?? null) : null
+    },
     get guiding() {
       return guiding
     },
@@ -270,6 +290,8 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
       const face = tray.faceAt(finger.x, finger.y)
       if (face) return hands.take(face)
       guarded(() => {
+        // Something may have vanished since the last frame, and what is not there cannot be taken hold of.
+        survey()
         grip = gripFor(bench, pick(lens, scene, finger.x, finger.y), finger)
       })
     },
@@ -378,13 +400,9 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
     watch(on) {
       if (on === watching) return
       watching = on
-      if (on) {
-        hands.beholdAll()
-        rig.wander(true)
-      } else {
-        rig.wander(false)
-        tray.wake()
-      }
+      if (on && !still()) return direct()
+      hands.beholdAll()
+      if (!on) tray.wake()
     },
 
     step(dt, now, live, darkness) {
@@ -397,6 +415,8 @@ export function createHands({ workshop, sound, width, height, uses = {}, remembe
         guarded(t.work)
       }
       bodies.step(dt)
+      untouched = watching && !rig.isLed && !grip ? untouched + dt : 0
+      if (untouched > REFRAIN && !still()) direct()
       rig.heed(highestThrown())
       rig.step(dt)
       survey()

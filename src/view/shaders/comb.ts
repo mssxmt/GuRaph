@@ -35,7 +35,7 @@ void main() {
   vec3 N = normalize(vN), V = normalize(uEye.xyz - vP);
   vec3 R = reflect(-V, N);
   float day = uMood.y;
-  float f = .06 + .9 * pow(1. - max(dot(N, V), 0.), 5.);
+  float f = .06 + .9 * pow(1. - clamp(dot(N, V), 0., 1.), 5.);
   // anodised titanium: a dark body with one long highlight on the side of the panel
   float band = smoothstep(.55, .97, dot(R, normalize(vec3(-.62, .28, .55)))) * 1.5 + smoothstep(.93, .99, dot(R, normalize(vec3(.8, .1, .3)))) * .9;
   vec3 body = vKind < .5 ? vec3(.105, .112, .125) : vec3(.42, .44, .47);

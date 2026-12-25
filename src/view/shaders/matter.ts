@@ -69,11 +69,12 @@ vec3 across(int i, vec3 p, vec3 d) {
   // The profile has no closed form. Guessing the height from the last radius settles in a few rounds, as lines of sight are flat.
   for (int k = 0; k < 4; k++) {
     float r = wallAt(i, (y0 + d.y * t) / H).x - WALL * .5;
-    t = mix(t, (sqrt(max(B * B - A * (C - r * r), 0.)) - B) / A, .85);
+    t = max(mix(t, (sqrt(max(B * B - A * (C - r * r), 0.)) - B) / A, .85), 0.);
   }
-  float y = y0 + d.y * t;
-  if (y > H) return vec3((H - y0) / d.y, 1., 0.);
-  if (y < WALL) return vec3((WALL - y0) / d.y, 0., 0.);
+  // Within the thickness of the base a level line of sight never reaches the inside: dividing by its slope sent it to infinity, or behind the eye.
+  float y = y0 + d.y * t, slope = d.y < 0. ? min(d.y, -1e-5) : max(d.y, 1e-5);
+  if (y > H) return vec3(clamp((H - y0) / slope, 0., t), 1., 0.);
+  if (y < WALL) return vec3(clamp((WALL - y0) / slope, 0., t), 0., 0.);
   return vec3(t, y / H, 1.);
 }
 

@@ -113,8 +113,8 @@ export class Engine {
         return
       case 'touch': {
         const pot = this.pot(m.id)
-        if (!pot) return
-        const { finger } = pot
+        const finger = pot?.hand[m.finger ?? 0]
+        if (!pot || !finger) return
         const tooth = pot.toothAt(m.v)
         finger.fresh ||= finger.clay !== m.clay || finger.tooth !== tooth
         finger.clay = m.clay
@@ -124,8 +124,7 @@ export class Engine {
         return
       }
       case 'release': {
-        const pot = this.pot(m.id)
-        if (pot) pot.finger.clay = pot.finger.tooth = -1
+        this.pot(m.id)?.lift(m.finger)
         return
       }
       case 'knock': {
@@ -195,12 +194,12 @@ export class Engine {
 
   /** The stage lets go of the wheel. It stands still, nothing on it is struck any more, and what rings goes under. */
   private drown(pot: Pot): void {
-    const { wheel, finger } = pot
+    const { wheel } = pot
     wheel.from = wheel.to
     wheel.turnsFrom = wheel.turns
     wheel.burning = false
     wheel.sungFrom = wheel.sungTo = wheel.cooling = 0
-    finger.clay = finger.tooth = -1
+    pot.lift()
     pot.echo = -1
     pot.inL.fill(0)
     pot.inR.fill(0)
@@ -319,7 +318,7 @@ export class Engine {
       if (voice.asleep) pot.orphans.splice(o, 1)
     }
     if (pot.echo >= 0 && (pot.echo += dt) > SCAN_CLIMB + 1) pot.echo = -1
-    if (pot.finger.fresh) pot.finger.fresh = false
+    for (const f of pot.hand) f.fresh = false
     pot.throat.render(choirL, choirR, mood.heat, busL, busR)
     pot.furnace.process(busL, busR, mood.heat)
     this.cool(pot)
@@ -328,25 +327,27 @@ export class Engine {
   }
 
   private sweep(pot: Pot, clay: number, base: number, sung: boolean): void {
-    const { finger, lanes, voices, levels, mood } = pot
+    const { lanes, voices, levels, mood } = pot
     const { hits, env } = this
     const gold = clay === GOLD_LAYER
-    const touching = finger.clay === clay ? finger.tooth : -1
-    const last = Math.max(pot.used[clay]!, touching + 1)
+    let touched = -1
+    for (const f of pot.hand) if (f.clay === clay) touched = Math.max(touched, f.tooth)
+    const last = Math.max(pot.used[clay]!, touched + 1)
     const [L, R] = pot.busFor(clay)
     for (let k = 0; k < last; k++) {
       const slot = clay * MAX_TEETH + k
       const lane = lanes[slot]
       let voice = voices[slot]
       const written = lane !== null && lane !== undefined && lane.peak > 0
-      if (!written && k !== touching && (!voice || voice.asleep) && levels[slot] === 0) continue
+      const finger = k <= touched ? pot.touchOn(clay, k) : null
+      if (!written && !finger && (!voice || voice.asleep) && levels[slot] === 0) continue
       hits.n = 0
       let top = 0
       const gain = Math.min(2, pot.spec.gains[k] ?? 1) ** 0.75
       if (written && sung) top = this.read(pot, lane, slot, k, base, gain)
       else top = this.settle(slot, levels, 0)
       if (written && pot.echo >= 0) top = Math.max(top, this.answer(pot, lane, k, slot, gain))
-      if (k === touching) {
+      if (finger) {
         const press = finger.pressure * gain
         if (finger.fresh) hits.add(0, 0.35 + 0.65 * press, 0.09, slot * 31 + this.stage.seed)
         for (let i = 0; i < BLOCK; i++) env[i] = Math.max(env[i]!, press)

@@ -63,8 +63,8 @@ describe('nothing breaks it', () => {
       () => void shop.undo(),
       () => engine.post({ kind: 'hold', id: any(), held: rng() < 0.5 }),
       () => engine.post({ kind: 'scrub', id: any(), turns: rng() * 4 - 2 }),
-      () => engine.post({ kind: 'touch', id: any(), clay: Math.floor(rng() * 6) as ClayId, v: rng(), pressure: rng() }),
-      () => engine.post({ kind: 'release', id: any() }),
+      () => engine.post({ kind: 'touch', id: any(), clay: Math.floor(rng() * 6) as ClayId, v: rng(), pressure: rng(), finger: Math.floor(rng() * 6) }),
+      () => engine.post({ kind: 'release', id: any(), finger: rng() < 0.3 ? undefined : Math.floor(rng() * 6) }),
       () => engine.post({ kind: 'ping', id: any(), force: rng() }),
       () => engine.post({ kind: 'ignite', id: any(), on: rng() < 0.7 }),
     ]

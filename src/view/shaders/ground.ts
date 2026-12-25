@@ -206,7 +206,7 @@ vec3 ground(vec3 ro, vec3 rd) {
   vec3 B = normalize(vec3(b.x, dot(dip, b), b.y));
   vec3 Tn = cross(N0, B);
   vec3 N = normalize(N0 + B * side * .55);
-  float nv = max(dot(N0, V), .02);
+  float nv = clamp(dot(N0, V), .02, 1.);
 
   // Around the middle of a wheel the cuts turn so fast that their fans of light would meet in a solid cone.
   float turn = 9.;

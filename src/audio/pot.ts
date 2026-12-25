@@ -31,6 +31,17 @@ export const makeVoice = (air: Air, clay: number, hz: number, key: number): Voic
 /** A voice belongs to a pitch, not to a place on the wall, so it survives when the wall is stretched past it. */
 export const voiceKey = (hz: number): number => Math.round(Math.log2(hz) * 1200)
 
+/** A finger on the wall. */
+export interface Touch {
+  /** -1 while it is lifted. */
+  clay: ClayId | -1
+  v: number
+  tooth: number
+  pressure: number
+  /** It has only just come here. */
+  fresh: boolean
+}
+
 /** One vessel as the audio thread holds it. */
 export class Pot {
   readonly id: number
@@ -70,7 +81,7 @@ export class Pot {
   twistFrom = 0
   twistTo = 0
   girthTo = 1
-  readonly finger = { clay: -1 as ClayId | -1, v: 0, tooth: -1, pressure: 0, fresh: false }
+  readonly hand: readonly Touch[] = Array.from({ length: 5 }, () => ({ clay: -1, v: 0, tooth: -1, pressure: 0, fresh: false }))
   /** Seconds since a scan touched the foot. Negative = none. */
   echo = -1
   echoForce = 0
@@ -138,7 +149,7 @@ export class Pot {
     this.lanes = lanes
     this.used.fill(0)
     this.sieve.fit(hz)
-    if (this.finger.tooth >= 0) this.finger.tooth = this.toothAt(this.finger.v)
+    for (const f of this.hand) if (f.tooth >= 0) f.tooth = this.toothAt(f.v)
     if (whole) this.write(whole, spare)
   }
 
@@ -156,6 +167,18 @@ export class Pot {
       const layer = (slot / MAX_TEETH) | 0
       this.used[layer] = Math.max(this.used[layer]!, slot - layer * MAX_TEETH + 1)
     }
+  }
+
+  /** One finger, or without a number the whole hand. */
+  lift(finger?: number): void {
+    for (const [i, f] of this.hand.entries()) if (finger === undefined || finger === i) f.clay = f.tooth = -1
+  }
+
+  /** The finger that presses hardest on one tooth of one clay. */
+  touchOn(clay: number, tooth: number): Touch | null {
+    let hardest: Touch | null = null
+    for (const f of this.hand) if (f.clay === clay && f.tooth === tooth && f.pressure >= (hardest?.pressure ?? 0)) hardest = f
+    return hardest
   }
 
   toothAt(v: number): number {

@@ -83,7 +83,7 @@ void main() {
   float cut = clamp(fine.x * .7 + beat.x + micro.x * .4, 0., 1.);
   float side = fine.y * .7 * steady(fw, .0042) + beat.y * steady(fw, .0075) + micro.y * .4 * steady(fw, .0011);
   vec3 N = normalize(N0 + down * side * .5);
-  float nv = max(dot(N, V), .02), f5 = pow(1. - nv, 5.);
+  float nv = clamp(dot(N, V), .02, 1.), f5 = pow(1. - nv, 5.);
 
   // From the tip down the floor turns into the clay that is being asked for.
   float taken = exp(-vUp / (.10 + .34 * H)) * smoothstep(.02, .3, H);

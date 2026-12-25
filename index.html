@@ -93,18 +93,20 @@
         transition: opacity 0.7s var(--settle);
       }
       .watching .menu { opacity: 0; }
-      /* The ink follows the picture behind the title; whatever is projected on the sky further down may be of the other kind. */
+      /* The ink follows the picture behind the title; the bright edge of the planet runs right across the list below it. */
       .menu::before {
         content: "";
         position: absolute;
-        inset: -70px auto -60px -110px;
-        width: calc(var(--wide, 216px) + 230px);
+        left: -24px;
+        top: -42px;
+        width: calc(var(--wide, 216px) + 264px);
+        height: 100vh;
         z-index: -1;
-        background: radial-gradient(closest-side, var(--haze) 20%, transparent);
+        background: linear-gradient(90deg, var(--haze), color-mix(in oklab, var(--haze) 86%, transparent) calc(100% - 240px), color-mix(in oklab, var(--haze) 30%, transparent) calc(100% - 90px), transparent);
         opacity: 0;
         transition: opacity 0.4s var(--settle);
       }
-      .menu.open::before { opacity: 0.55; }
+      .menu.open::before { opacity: 0.8; }
       .menu .title {
         padding: 6px 0;
         font: 400 13px/1 var(--mono);
