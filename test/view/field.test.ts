@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { COLS, FIELD_SIZE, LAYERS, ROWS } from '../../src/core/contract.ts'
-import { packLayers, splitDirty, unionDirty } from '../../src/view/field.ts'
+import { WHOLE, holdsAny, packLayers, splitDirty, unionDirty } from '../../src/view/field.ts'
 
 const cell = (layer: number, row: number, col: number): number => (layer * ROWS + row) * COLS + col
 
@@ -64,5 +64,27 @@ describe('packLayers', () => {
     expect(Array.from(lower.subarray(4, 8)).map((x) => Math.round(x * 10))).toEqual([1, 2, 3, 4])
     expect(Array.from(upper.subarray(4, 8)).map((x) => Math.round(x * 10))).toEqual([5, 6, 7, 8])
     expect(lower[0]).toBe(0)
+  })
+})
+
+describe('holdsAny', () => {
+  const field = new Float32Array(FIELD_SIZE)
+  field[cell(3, 40, 5)] = 0.4
+
+  test('finds clay of the layers asked for, and of no other', () => {
+    expect(holdsAny(field, [0, 3], WHOLE)).toBe(true)
+    expect(holdsAny(field, [0, 1], WHOLE)).toBe(false)
+  })
+
+  test('looks only into the rectangle, also when that crosses the seam', () => {
+    expect(holdsAny(field, [3], { layers: 1 << 3, col0: COLS - 4, cols: 12, row0: 38, rows: 4 })).toBe(true)
+    expect(holdsAny(field, [3], { layers: 1 << 3, col0: 6, cols: 12, row0: 38, rows: 4 })).toBe(false)
+    expect(holdsAny(field, [3], { layers: 1 << 3, col0: 0, cols: 12, row0: 41, rows: 4 })).toBe(false)
+  })
+
+  test('takes a trace that nobody can see for nothing', () => {
+    const faint = new Float32Array(FIELD_SIZE)
+    faint[cell(0, 1, 1)] = 0.01
+    expect(holdsAny(faint, [0], WHOLE)).toBe(false)
   })
 })

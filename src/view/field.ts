@@ -66,3 +66,15 @@ export function packLayers(field: Float32Array, r: Upload): Float32Array {
   }
   return scratch.subarray(0, o)
 }
+
+/** Whether one of these layers holds any clay within the rectangle. */
+export function holdsAny(field: Float32Array, layers: readonly number[], dirty: Dirty): boolean {
+  const from = Math.max(0, dirty.row0)
+  const to = Math.min(ROWS, dirty.row0 + dirty.rows)
+  for (const layer of layers) {
+    if (((dirty.layers >> layer) & 1) === 0) continue
+    for (let row = from; row < to; row++)
+      for (let i = 0; i < dirty.cols; i++) if (field[(layer * ROWS + row) * COLS + ((((dirty.col0 + i) % COLS) + COLS) % COLS)]! > 0.02) return true
+  }
+  return false
+}

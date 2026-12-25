@@ -64,7 +64,7 @@ export class Fingers {
       touch.v = c.v
       touch.radius = c.radius
       touch.gleam = whose ? GLEAM.laser : c.element === 'void' ? GLEAM.shadow : GLEAM.skin
-      touch.color = whose ? LASER : c.element === 'earth' ? CLAY_SPECS[clay]!.light : TONES[c.element]
+      touch.color = whose ? LASER : c.element === 'earth' ? CLAY_SPECS[c.clay ?? clay]!.light : TONES[c.element]
       touch.age += dt
       this.spring(touch, c.pressure, dt)
       touch.glow = ease(touch.glow, 0.35 + 0.65 * c.pressure, 26, dt)
