@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Vessel, Workshop } from '../../src/core/contract.ts'
+import { createWorkshop, emptyWorld } from '../../src/core/workshop.ts'
 import { closeSteps } from '../../src/hands/grip.ts'
 import { CHUNK } from '../../src/kiln/engrave-voice.ts'
 import { isBare } from '../../src/kiln/engrave.ts'
@@ -415,4 +416,24 @@ describe('when something fails once while it is being written, as a picture that
     expect(workshop.undo()).toBe(true)
     expect(isBare(pot)).toBe(true)
   })
+})
+
+test('a key that is down while another piece is opened writes nothing there, and what is done there can be taken back', async () => {
+  const { workshop, raise, choose, pass, play, say } = openStudio()
+  raise('甲')
+  await choose('鍵盤で刻む')
+  say(0x90, 60, 100)
+  await pass(0.2)
+  const other = createWorkshop(emptyWorld(8))
+  other.kindle(other.raise(0, 0, 0)!.id, true)
+  workshop.load(other.world)
+  await pass(0.3)
+  say(0x80, 60, 0)
+  await pass(0.3)
+  const pot = workshop.world.vessels[0]!
+  expect(isBare(pot)).toBe(true)
+  await play(62)
+  expect(isBare(pot)).toBe(false)
+  takeBack(workshop)
+  expect(isBare(pot)).toBe(true)
 })
