@@ -1,6 +1,7 @@
 import type { App } from '../app/app.ts'
 import type { Vessel } from '../core/contract.ts'
-import { press } from './engrave.ts'
+import { openStep } from '../hands/grip.ts'
+import { asItIs, press } from './engrave.ts'
 
 /** Seconds of silence after which what was sung or played becomes one step of undo. One evening in a single step could only be kept or lost. */
 const BREATHER = 1.2
@@ -17,7 +18,7 @@ export interface Desk {
   sheet(): Vessel | null
   /** Grows one that is only there for this. Null when there is no room. */
   raise(): Vessel | null
-  /** Something is being written on it. Returns true when that lit it: without a fire nothing would ever come back. */
+  /** Something is being written on it. Returns true when it did not burn: without a fire nothing would ever come back, so now it does. */
   write(pot: Vessel): boolean
   /** Something else about it is being changed. */
   bend(): void
@@ -25,7 +26,7 @@ export interface Desk {
   rest(seconds: number): void
   /** Another piece lies on the floor, and its vessels have the same numbers. Nothing of this may reach them. */
   forget(): void
-  /** A vessel that was grown for this and got nothing goes again. */
+  /** A vessel that was grown for this goes again if nobody has done anything to it. */
   close(): void
 }
 
@@ -43,21 +44,27 @@ export function watchFloor(app: App): Floor {
   return floor
 }
 
-export function openDesk(app: App, floor: Floor, name: string): Desk {
+/** `cut` is told when what was written lately is about to be taken back: nothing that began before may be written after that. */
+export function openDesk(app: App, floor: Floor, name: string, cut: () => void): Desk {
   const { workshop, sound, hands } = app
   let last: number | null = null
-  let raised: number | null = null
-  let step: { written: boolean; quiet: number; since: number } | null = null
-  const begin = (): NonNullable<typeof step> => {
-    if (!step) workshop.begin()
-    return (step ??= { written: false, quiet: 0, since: performance.now() })
-  }
-  const commit = (): void => {
-    if (!step) return
-    if (step.written) raised = null
+  let raised: { id: number; isUnused(): boolean } | null = null
+  /** Idle: a vessel has been grown in it, and nothing else has happened. */
+  let step: { idle: boolean; quiet: number; since: number; close(): void } | null = null
+  const lose = (): void => {
     step = null
-    workshop.commit()
+    cut()
   }
+  const begin = (): NonNullable<typeof step> => (step ??= { idle: false, quiet: 0, since: performance.now(), close: openStep(workshop, lose) })
+  const commit = (): void => {
+    const done = step
+    step = null
+    done?.close()
+  }
+  // Whatever hands do before the first note would all be one single step otherwise.
+  const unsubscribe = workshop.subscribe((change) => {
+    if (step?.idle && !(change.kind === 'field' && change.passing)) commit()
+  })
   function choose(suits: (v: Vessel) => boolean): Vessel | null {
     const { camera: { target: [x, , z] }, frame: { runtime } } = app
     const away = (v: Vessel): number => Math.hypot(v.x - x, v.z - z) + (runtime.vessels.get(v.id)?.burning ? 0 : 100)
@@ -71,37 +78,45 @@ export function openDesk(app: App, floor: Floor, name: string): Desk {
     pot: () => choose(() => true),
     sheet: () => choose((v) => !floor.scanned.has(v)),
     raise() {
-      begin()
+      const now = begin()
       const pot = press(workshop, null, { kind: 'sky' }, { planes: [], body: 1, beats: ROUND }, name)
-      last = raised = pot?.id ?? null
+      last = pot?.id ?? null
+      raised = pot && { id: pot.id, isUnused: asItIs(workshop, pot) }
+      now.idle = pot !== null
       // Beside a vessel that is being scanned it may well stand outside the picture.
       if (floor.scanned.size > 0) hands.beholdAll()
       return pot
     },
     write(pot) {
-      const now = begin()
-      const lights = !now.written && !app.frame.runtime.vessels.get(pot.id)?.burning
+      Object.assign(begin(), { idle: false, quiet: 0 })
+      // Asked every time: it may burn out, be put out or be another one before there is a rest. Nobody plays in order not to be written down,
+      // so that comes before a hand that has just put it out. What was lit a moment ago is lit again for some frames, which does nothing.
+      const lights = !app.frame.runtime.vessels.get(pot.id)?.burning
       if (lights) {
-        workshop.kindle(pot.id, true)
+        if (!pot.kindled) workshop.kindle(pot.id, true)
         sound.ignite(pot.id, true)
       }
-      Object.assign(now, { written: true, quiet: 0 })
       return lights
     },
     bend() {
-      begin().quiet = 0
+      const now = begin()
+      now.idle = false
+      // A worn knob never stands still, and would keep a whole evening in one step.
+      if (performance.now() - now.since < PHRASE * 1000) now.quiet = 0
     },
     rest(seconds) {
-      if (!step || (raised !== null && !step.written)) return
+      if (!step || step.idle) return
       step.quiet += seconds
       const isPhrase = step.quiet > GAP && performance.now() - step.since > PHRASE * 1000
       if (step.quiet > BREATHER || isPhrase) commit()
     },
     forget() {
-      step = raised = last = null
+      commit()
+      last = null
     },
     close() {
-      if (raised !== null && !step?.written) workshop.sink(raised)
+      unsubscribe()
+      if (raised?.isUnused()) workshop.sink(raised.id)
       commit()
     },
   }

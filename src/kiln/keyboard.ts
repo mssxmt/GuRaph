@@ -7,6 +7,10 @@ import { type Key, Keybed, Punch, type Word } from './engrave-keys.ts'
 const SLOTS = Array.from({ length: 10 }, (_, i) => 5 + i)
 /** The wheel beside the keys, which every keyboard has under the same number. */
 const MODULATION = 1
+/** Those from here up to twice as many are the finer halves of the ones below. */
+const FINER = 32
+/** Seconds within which a knob that is being turned says something else. A keyboard that is set to another sound only says where all of them stand. */
+const TURNING = 1
 
 interface Quality {
   name: string
@@ -61,10 +65,17 @@ export function plugKeyboard(app: App, floor: Floor): void {
 
 function play(app: App, floor: Floor, access: MIDIAccess, over: () => void): Playing {
   const { workshop, sound, contacts, hands, menu } = app
-  const desk = openDesk(app, floor, '鍵')
+  /** The keys that are down are not down any more. */
+  const drop = (): void => {
+    release([...down.keys()])
+    punch.keys.length = 0
+  }
+  const desk = openDesk(app, floor, '鍵', drop)
   const punch = new Punch(workshop)
   const down = new Map<Key, { slot: number | undefined; light: Contact }>()
   const knobs = new Map<number, Quality>([[MODULATION, TWIST]])
+  /** What each of them has said last. */
+  const told = new Map<number, { at: number; time: number }>()
   let wrote = false
 
   function release(keys: readonly Key[]): void {
@@ -96,16 +107,22 @@ function play(app: App, floor: Floor, access: MIDIAccess, over: () => void): Pla
       if (slot !== undefined) sound.touch(key.vessel, key.clay, key.v, key.force, slot)
     }
   }
-  function turn(knob: number, at: number): void {
-    const pot = desk.pot()
+  /** Gives it the next quality, once it has moved as only a knob does. A switch goes from one end to the other. */
+  function meet(knob: number, at: number, time: number): Quality | undefined {
+    const before = told.get(knob)
+    if (!before || before.at === at || time - before.time > TURNING || [before.at, at].every((x) => x === 0 || x === 1)) return
+    const quality = QUALITIES.find((q) => ![...knobs.values()].includes(q))
+    if (!quality) return
+    knobs.set(knob, quality)
+    menu.remark(`このつまみは「${quality.name}」です`)
+    return quality
+  }
+  function turn(knob: number, at: number, time: number): void {
+    if (knob >= FINER && knob < 2 * FINER && told.has(knob - FINER)) return
+    const quality = knobs.get(knob) ?? meet(knob, at, time)
+    told.set(knob, { at, time })
+    const pot = quality && desk.pot()
     if (!pot) return
-    let quality = knobs.get(knob)
-    if (!quality) {
-      quality = QUALITIES.find((q) => ![...knobs.values()].includes(q))
-      if (!quality) return
-      knobs.set(knob, quality)
-      menu.remark(`このつまみは「${quality.name}」です`)
-    }
     desk.bend()
     quality.turn(workshop, pot.id, at)
   }
@@ -113,19 +130,20 @@ function play(app: App, floor: Floor, access: MIDIAccess, over: () => void): Pla
     if (word.kind === 'press') press(word.note, word.force, at)
     else if (word.kind === 'lift') release(punch.lift(word.notes, at))
     else if (word.kind === 'lean') lean(word.note, word.force)
-    else turn(word.knob, word.at)
+    else turn(word.knob, word.at, at)
   }
 
   const beds = new Map<MIDIInput, Keybed>()
   const names = (): string => [...beds.keys()].map((input) => input.name ?? '').filter(Boolean).join('・')
   function listen(): void {
     const present = [...access.inputs.values()].filter((input) => input.state === 'connected')
-    for (const input of beds.keys()) {
+    for (const [input, bed] of beds) {
       if (present.includes(input)) continue
       input.onmidimessage = null
       beds.delete(input)
       // The keys that were down on it will never come up.
-      release(punch.lift(punch.keys.map((k) => k.note), performance.now() / 1000))
+      const last = bed.leave()
+      if (last) act(last, performance.now() / 1000)
       menu.remark('鍵盤が外れました')
     }
     for (const input of present) {
@@ -147,13 +165,10 @@ function play(app: App, floor: Floor, access: MIDIAccess, over: () => void): Pla
     release([...down.keys()].filter((key) => !punch.keys.includes(key)))
     if (punch.keys.length === 0) desk.rest(dt)
   })
-  const forget = (): void => {
-    release([...down.keys()])
-    punch.keys.length = 0
-    desk.forget()
-  }
   const unsubscribe = workshop.subscribe(({ kind }) => {
-    if (kind === 'reset') forget()
+    if (kind !== 'reset') return
+    drop()
+    desk.forget()
   })
   return {
     get names() {

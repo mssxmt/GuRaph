@@ -75,6 +75,8 @@ const plain = (notes: readonly Note[], channel: number): Event[] => notes.flatMa
 function bent(notes: readonly Note[]): Event[] {
   // The channel that has been silent for longest is taken next: what still rings on it would be bent along.
   const free = new Float64Array(16).fill(-1)
+  // It belongs to the zone as well, but whoever has never heard of zones plays drums on it.
+  free[DRUMS] = Infinity
   return notes.flatMap((n) => {
     const [on, off] = span(n)
     let channel = 1

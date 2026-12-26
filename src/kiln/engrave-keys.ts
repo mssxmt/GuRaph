@@ -13,7 +13,11 @@ export type Word =
   | { kind: 'turn'; knob: number; at: number }
 
 const [OFF, ON, KEY_LEAN, KNOB, LEAN] = [0x80, 0x90, 0xa0, 0xb0, 0xd0]
-const [PEDAL, SILENCE, ALL_UP] = [64, 120, 123]
+const [PEDAL, SILENCE, AS_NEW] = [64, 120, 121]
+/** From here on it is told how to play, and has to let everything go first. */
+const ALL_UP = 123
+/** Numbers that are not up to whoever built the keyboard, and never those of a knob: banks of sounds, pedals, what is set up by number (and to what, 6 and 38), and what the keyboard itself is told. */
+const TAKEN = [[0, 0], [6, 6], [32, 32], [38, 38], [64, 69], [96, 101], [120, 127]] as const
 
 /** Follows the keys and the pedal of a keyboard. */
 export class Keybed {
@@ -42,8 +46,17 @@ export class Keybed {
       this.pedal = b >= 64
       return this.pedal ? null : this.release(this.held)
     }
-    if (a === SILENCE || a === ALL_UP) return this.release(this.down, this.held)
-    return { kind: 'turn', knob: a, at: b / 127 }
+    if (a === SILENCE || a >= ALL_UP) return this.leave()
+    if (a === AS_NEW) {
+      this.pedal = false
+      return this.release(this.held)
+    }
+    return TAKEN.some(([from, to]) => a >= from && a <= to) ? null : { kind: 'turn', knob: a, at: b / 127 }
+  }
+
+  /** Whatever is down comes up. */
+  leave(): Word | null {
+    return this.release(this.down, this.held)
   }
 
   private release(...sets: Set<number>[]): Word | null {

@@ -48,6 +48,28 @@ describe('a keyboard', () => {
     expect(bed.hear([0xfe])).toBeNull()
   })
 
+  test.each([
+    ['which bank a sound is in', [0, 32]],
+    ['the other pedals', [65, 66, 67, 68, 69]],
+    ['how something is set up that has no number of its own', [96, 97, 98, 99, 100, 101]],
+    ['how the keyboard itself is meant to behave', [120, 121, 122, 123, 124, 125, 126, 127]],
+  ])('does not take it for a knob when it is told %s', (_, numbers) => {
+    const bed = new Keybed()
+    for (const knob of numbers) for (const at of [127, 64, 0]) expect(bed.hear([KNOB, knob, at])).toBeNull()
+  })
+
+  test('lets everything go as well when it is told to play in another way, and lifts the pedal when all is set back', () => {
+    const bed = new Keybed()
+    bed.hear([ON, 60, 100])
+    expect(bed.hear([KNOB, 126, 1])).toEqual({ kind: 'lift', notes: [60] })
+    bed.hear([KNOB, 64, 127])
+    bed.hear([ON, 62, 100])
+    expect(bed.hear([OFF, 62, 0])).toBeNull()
+    expect(bed.hear([KNOB, 121, 0])).toEqual({ kind: 'lift', notes: [62] })
+    bed.hear([ON, 64, 100])
+    expect(bed.hear([OFF, 64, 0])).toEqual({ kind: 'lift', notes: [64] })
+  })
+
   test('tells how hard keys are leant on, and what is turned', () => {
     const bed = new Keybed()
     expect(bed.hear([LEAN, 127])).toEqual({ kind: 'lean', note: null, force: 1 })

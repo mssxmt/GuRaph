@@ -69,21 +69,27 @@ export interface Bench {
 /** Pixels a finger may tremble before it is taken to move. */
 export const SLOP = 4
 
-const unfinished = new Set<() => void>()
+const unfinished = new Map<() => void, (() => void) | undefined>()
 
-/** Everything until the returned function is called is one step of undo. Calling it again does nothing. */
-export function openStep(workshop: Workshop): () => void {
+/** Everything until the returned function is called is one step of undo. Calling it again does nothing. `cut` is told when somebody else has closed it. */
+export function openStep(workshop: Workshop, cut?: () => void): () => void {
   workshop.begin()
   const close = (): void => {
     if (unfinished.delete(close)) workshop.commit()
   }
-  unfinished.add(close)
+  unfinished.set(close, cut)
   return close
 }
 
-/** A stroke that failed while it was being made has nobody left who would close its step. */
+/**
+ * Closes whatever is open. A stroke that failed while it was being made has nobody left who would,
+ * and as long as anything is open nothing can be taken back.
+ */
 export function closeSteps(): void {
-  for (const close of [...unfinished]) close()
+  for (const [close, cut] of [...unfinished]) {
+    close()
+    cut?.()
+  }
 }
 
 /**

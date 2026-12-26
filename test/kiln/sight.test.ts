@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { COLS, type Vessel, type World } from '../../src/core/contract.ts'
+import { COLS, type Vessel, type Workshop, type World } from '../../src/core/contract.ts'
 import { createWorkshop, emptyWorld } from '../../src/core/workshop.ts'
 import { CHUNK } from '../../src/kiln/engrave-voice.ts'
 import type { Listener } from '../../src/kiln/microphone.ts'
 import { openRoom } from './room.ts'
 import { AH, RATE, sing } from './sounds.ts'
 
-let camera: { readyState: 'live' | 'ended' }
+let camera: { readyState: 'live' | 'ended'; stop(): void }
 /** What stands in front of the camera: a bar of light from one side to the other, or nothing at all. */
 let bar = false
 
@@ -49,7 +49,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: 0, toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   bar = false
   page = new Page()
-  const track = { label: 'desk', readyState: 'live' as const, stop: () => {}, getSettings: () => ({}), addEventListener: () => {} }
+  const track = { label: 'desk', readyState: 'live' as const, stop: vi.fn(), getSettings: () => ({}), addEventListener: () => {} }
   camera = track
   keyboard = { state: 'connected', name: '鍵盤', onmidimessage: null }
   vi.stubGlobal('navigator', {
@@ -86,6 +86,24 @@ test('a camera that was pulled out while it was getting ready leaves no vessel b
   await press('KeyC')
   expect(names()).toEqual([])
   expect(remarks).toEqual(['カメラが外れました'])
+})
+
+test('when its vessel cannot be drawn, the camera is let go of, and what is done after that can be taken back one by one', async () => {
+  const { workshop, names, press, remarks } = openRoom()
+  let fails = true
+  workshop.subscribe(({ kind }) => {
+    if (kind !== 'vessel-added' || !fails) return
+    fails = false
+    throw new Error('描けない')
+  })
+  await press('KeyC')
+  expect(remarks).toEqual(['描けない'])
+  expect(camera.stop).toHaveBeenCalled()
+  const before = names()
+  workshop.raise(0, 0, 0)
+  workshop.raise(4, 0, 0)
+  expect(workshop.undo()).toBe(true)
+  expect(names()).toHaveLength(before.length + 1)
 })
 
 describe('while a camera writes a wall', () => {
@@ -178,6 +196,17 @@ describe('while a camera writes a wall', () => {
   test('and has seen nothing, the vessel stays all the same if there is something else on its wall in the end', async () => {
     const { workshop, names, press, pot } = await scanning()
     workshop.lay(pot.id, 1, { u: 0.5, v: 0.5 }, { u: 0.6, v: 0.5 })
+    await press('KeyC')
+    expect(names()).toEqual(['眼'])
+  })
+
+  test.each<[string, (w: Workshop, id: number) => void]>([
+    ['given it another shape', (w, id) => w.setTwist(id, 0.3)],
+    ['tied it to itself', (w, id) => void w.trail(id, id)],
+    ['carried it elsewhere', (w, id) => w.move(id, 3, 3)],
+  ])('and has seen nothing, the vessel stays all the same if a hand has %s', async (_, deed) => {
+    const { workshop, names, press, pot } = await scanning()
+    deed(workshop, pot.id)
     await press('KeyC')
     expect(names()).toEqual(['眼'])
   })

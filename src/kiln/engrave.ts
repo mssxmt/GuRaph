@@ -44,6 +44,17 @@ const DRY = 0.12
 
 export const isBare = (vessel: Vessel): boolean => !vessel.field.some((x) => x !== 0)
 
+/**
+ * Whether a vessel with a bare wall is still what it was when this was called: its shape, its fire, its place and its knots.
+ * Counting who has done something to it was tried and forgot the hands. Whatever leaves nothing behind does not matter.
+ */
+export function asItIs(workshop: Workshop, pot: Vessel): () => boolean {
+  const look = (): string => JSON.stringify([{ ...pot, field: null, profile: [...pot.profile] }, workshop.world.links.filter((l) => l.from === pot.id || l.to === pot.id)])
+  const before = look()
+  // By its number alone it could be another one that was raised in its place.
+  return () => workshop.vessel(pot.id) === pot && look() === before && isBare(pot)
+}
+
 /** The vessel that is meant, or null when a new one has to be made. */
 export function vesselAt(world: World, at: Hit): Vessel | null {
   if (at.kind === 'vessel' || at.kind === 'comb' || at.kind === 'wheel') return world.vessels.find((v) => v.id === at.id) ?? null

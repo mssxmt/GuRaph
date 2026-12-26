@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import type { Link, Vessel, World } from '../../src/core/contract.ts'
+import { CLAY_SPECS, type Link, type Vessel, type World } from '../../src/core/contract.ts'
 import { bareVessel } from '../../src/core/fixture.ts'
 import { teethOf } from '../../src/core/pitch.ts'
 import { createWorkshop } from '../../src/core/workshop.ts'
@@ -162,6 +162,16 @@ describe('the file', () => {
     const pans = read(midiFile(world, notesOf(world, 4))).tracks.slice(1).map((t) => t.find((e) => (e.data[0]! & 0xf0) === 0xb0 && e.data[1] === 10)!.data[2]!)
     expect(pans[0]).toBeLessThan(50)
     expect(pans[1]).toBeGreaterThan(78)
+  })
+
+  test.each(['ritsu', 'slendro'] as const)('nothing in it is on the channel that players keep for drums, in %s', (scale) => {
+    const many = Array.from({ length: 240 }, (_, i) => ({
+      vessel: 1 + (i % 2), clay: CLAY_SPECS[(i >> 1) % 6]!.id, hz: 110 * 2 ** (i / 80), from: i / 8, to: i / 8 + 2, force: 0.5,
+    }))
+    const { tracks } = read(midiFile({ ...world, scale }, many))
+    const channels = tracks.map((t) => t.filter(({ data: [status] }) => (status! & 0xf0) === 0x90).map(({ data: [status] }) => status! & 15))
+    expect(channels.flat()).toHaveLength(240)
+    expect(channels.flat()).not.toContain(9)
   })
 
   test('a scale between the keys keeps its pitches: every note is bent on a channel of its own', () => {
