@@ -224,6 +224,17 @@ describe('of what a keyboard says besides its notes', () => {
     expect(pot).toMatchObject(rest)
   })
 
+  test('nothing is changed when it says that every note has a channel of its own, and how far each can be bent', async () => {
+    const { pot, pass, say, turn } = await knobs()
+    const before = { ...pot }
+    for (const [knob, at] of [[101, 0], [100, 6], [6, 15]]) say(0xb0, knob!, at!)
+    for (let channel = 1; channel < 16; channel++) for (const [knob, at] of [[101, 0], [100, 0], [6, 48], [38, 0]]) say(0xb0 + channel, knob!, at!)
+    await pass(0.1)
+    expect(pot).toEqual(before)
+    await turn(74, 60, 61)
+    expect(pot.heat).toBeCloseTo(61 / 127)
+  })
+
   test('nothing is changed by going from one of its sounds to the next, where it says how loud each of them is', async () => {
     const { pot, pass, turn } = await knobs()
     const before = { ...pot }

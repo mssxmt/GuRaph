@@ -16,8 +16,8 @@ const [OFF, ON, KEY_LEAN, KNOB, LEAN] = [0x80, 0x90, 0xa0, 0xb0, 0xd0]
 const [PEDAL, SILENCE, AS_NEW] = [64, 120, 121]
 /** From here on it is told how to play, and has to let everything go first. */
 const ALL_UP = 123
-/** Numbers that are not up to whoever built the keyboard, and never those of a knob: banks of sounds, pedals, what is set up by number, and what the keyboard itself is told. */
-const TAKEN = [[0, 0], [32, 32], [64, 69], [96, 101], [120, 127]] as const
+/** Numbers that are not up to whoever built the keyboard, and never those of a knob: banks of sounds, pedals, what is set up by number (and to what, 6 and 38), and what the keyboard itself is told. */
+const TAKEN = [[0, 0], [6, 6], [32, 32], [38, 38], [64, 69], [96, 101], [120, 127]] as const
 
 /** Follows the keys and the pedal of a keyboard. */
 export class Keybed {
