@@ -172,7 +172,7 @@ export async function createApp(parts: Parts): Promise<App> {
     wake: () => keeper.distrust(),
   })
   const keeper = createKeeper(workshop, async () => {
-    await home.save(await pack(), worked)
+    await home.save(pack, worked)
     homeless = false
   }, (error) => {
     console.warn('自動保存できませんでした', error)

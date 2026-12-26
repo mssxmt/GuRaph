@@ -156,8 +156,11 @@ export const PIECE = 'piece'
 
 /** Where one window puts what is on its floor. */
 export interface Home {
-  /** At the start of the next visit; or, as long as that belongs to another window, in a place of its own among the pieces set aside. */
-  save(piece: string, worked: boolean): Promise<void>
+  /**
+   * At the start of the next visit; or, as long as that belongs to another window, in a place of its own among the pieces set aside.
+   * `pack` is called at once: it may take a while until there is an answer, and by then another piece may lie on the floor.
+   */
+  save(pack: () => Promise<string>, worked: boolean): Promise<void>
   /** Among the pieces set aside, for good: another one is about to lie on this floor. */
   leave(piece: string): Promise<void>
 }
@@ -182,6 +185,15 @@ export function openHome({ shelf, attic, notes, seen, occupied, tell, wake, lock
   let ours = false
   let settled = false
   let mine: string | null = null
+  /** How many pieces have been taken off this floor. */
+  let left = 0
+  let turn: Promise<unknown> = Promise.resolve()
+  /** One after the other: two that lay the same piece aside at once would clear away each other's copy. */
+  const inTurn = (work: () => Promise<void>): Promise<void> => {
+    const done = turn.then(work)
+    turn = done.catch(() => {})
+    return done
+  }
   let asked: Promise<void> | null = null
   // Asking as soon as the window opens was rejected: one that only shows what it was opened with inherited the place when
   // the one that is worked in was loaded again, and put the state of yesterday there.
@@ -199,30 +211,45 @@ export function openHome({ shelf, attic, notes, seen, occupied, tell, wake, lock
       }, locks)
     }))
   return {
-    async save(piece, worked) {
+    async save(pack, worked) {
+      const before = left
+      const piece = await pack()
       await ask()
-      if (!ours) {
-        if (worked) mine = await attic.hold(piece, mine)
-        return
-      }
-      if (!settled) {
-        // Whatever another window has left there since makes room, but it does not vanish.
-        const theirs = await shelf.read(PIECE)
-        if (theirs && theirs !== seen && notes.read('worked', true)) {
-          await attic.put(theirs)
-          tell('moved')
+      await inTurn(async () => {
+        // It has been set aside for good. Held here as well, it would pass for the beginning of the piece that lies on the floor now, and vanish with its next save.
+        if (left !== before) return
+        if (!ours) {
+          if (worked) mine = await attic.hold(piece, mine)
+          return
         }
-        settled = true
-        seen = null
-      }
-      await shelf.write(PIECE, piece)
-      notes.write('worked', worked)
-      if (mine) await attic.drop(mine)
-      mine = null
+        if (!settled) {
+          // Whatever another window has left there since makes room, but it does not vanish.
+          const theirs = await shelf.read(PIECE)
+          if (theirs && theirs !== seen && notes.read('worked', true)) {
+            await attic.put(theirs)
+            tell('moved')
+          }
+          settled = true
+          seen = null
+        }
+        await shelf.write(PIECE, piece)
+        notes.write('worked', worked)
+        if (mine) await attic.drop(mine)
+        mine = null
+      })
     },
     async leave(piece) {
-      await attic.put(piece, mine)
-      mine = null
+      left++
+      try {
+        await inTurn(async () => {
+          await attic.put(piece, mine)
+          mine = null
+        })
+      } catch (error) {
+        // It stays on the floor, and whatever was about to save it has just been told that it is gone.
+        wake()
+        throw error
+      }
     },
   }
 }

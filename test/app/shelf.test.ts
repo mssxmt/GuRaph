@@ -250,14 +250,14 @@ describe('what is made in several windows', () => {
   test('is where the next visit begins, even if another window has shown an older state all the while', async () => {
     const { open, start, titles } = browser()
     const first = await open()
-    await soon(first.home.save(piece('朝'), true))
+    await soon(first.home.save(async () => piece('朝'), true))
     const watching = await open()
-    await soon(first.home.save(piece('夜'), true))
+    await soon(first.home.save(async () => piece('夜'), true))
     first.close()
     await vi.advanceTimersByTimeAsync(10_000)
     expect(await start()).toBe('夜')
     const again = await open()
-    await soon(again.home.save(piece('翌朝'), true))
+    await soon(again.home.save(async () => piece('翌朝'), true))
     expect(await start()).toBe('翌朝')
     expect([again.said, watching.said, await titles()]).toEqual([[], [], []])
   })
@@ -265,12 +265,12 @@ describe('what is made in several windows', () => {
   test('is set aside before somebody goes on in a window that showed an older state', async () => {
     const { open, start, titles } = browser()
     const first = await open()
-    await soon(first.home.save(piece('朝'), true))
+    await soon(first.home.save(async () => piece('朝'), true))
     const old = await open()
-    await soon(first.home.save(piece('夜'), true))
+    await soon(first.home.save(async () => piece('夜'), true))
     first.close()
-    await soon(old.home.save(piece('朝から分かれた'), true))
-    await soon(old.home.save(piece('朝から分かれた続き'), true))
+    await soon(old.home.save(async () => piece('朝から分かれた'), true))
+    await soon(old.home.save(async () => piece('朝から分かれた続き'), true))
     expect(await start()).toBe('朝から分かれた続き')
     expect(await titles()).toEqual(['夜'])
     expect(old.said).toEqual(['moved'])
@@ -279,26 +279,60 @@ describe('what is made in several windows', () => {
   test('has a place of its own in the second one, and becomes the start when the first is closed', async () => {
     const { open, start, titles } = browser()
     const [first, second] = [await open(), await open()]
-    await soon(first.home.save(piece('一枚目'), true))
-    await soon(second.home.save(piece('二枚目'), true))
+    await soon(first.home.save(async () => piece('一枚目'), true))
+    await soon(second.home.save(async () => piece('二枚目'), true))
     expect([await start(), await titles(), second.said]).toEqual(['一枚目', ['二枚目'], ['second']])
     first.close()
     await vi.advanceTimersByTimeAsync(100)
     expect(second.said).toEqual(['second', 'heir', 'wake'])
-    await soon(second.home.save(piece('二枚目'), true))
+    await soon(second.home.save(async () => piece('二枚目'), true))
     expect([await start(), await titles()]).toEqual(['二枚目', ['一枚目']])
   })
 
   test('is not cleared away while its window is open, however many pieces the other one sets aside', async () => {
     const { open, titles } = browser()
     const [first, second] = [await open(), await open()]
-    await soon(first.home.save(piece('始め'), true))
-    await soon(second.home.save(piece('二枚目'), true))
+    await soon(first.home.save(async () => piece('始め'), true))
+    await soon(second.home.save(async () => piece('二枚目'), true))
     for (let i = 1; i <= 12; i++) await soon(first.home.leave(piece(`一枚目 ${i}`)))
     expect(await titles()).toEqual([12, 11, 10, 9, 8, 7, 6, 5].map((i) => `一枚目 ${i}`).concat('二枚目'))
     second.close()
     await soon(first.home.leave(piece('一枚目 13')))
     expect(await titles()).toEqual([13, 12, 11, 10, 9, 8, 7, 6].map((i) => `一枚目 ${i}`))
+  })
+
+  test('stays among the pieces set aside when another one is opened before its window has learnt where it may save', async () => {
+    const { open, titles } = browser()
+    const [first, second] = [await open(), await open()]
+    await soon(first.home.save(async () => piece('一枚目'), true))
+    const waiting = second.home.save(async () => piece('二枚目'), true)
+    await vi.advanceTimersByTimeAsync(500)
+    await second.home.leave(piece('二枚目'))
+    await soon(waiting)
+    await soon(second.home.save(async () => piece('手を入れたお手本'), true))
+    expect(await titles()).toEqual(['手を入れたお手本', '二枚目'])
+  })
+
+  test('is not joined by an earlier state of itself that was still being packed when it was set aside', async () => {
+    const { open, titles } = browser()
+    const [first, second] = [await open(), await open()]
+    await soon(first.home.save(async () => piece('一枚目'), true))
+    await soon(second.home.save(async () => piece('二枚目'), true))
+    let packed = (_text: string): void => {}
+    const late = second.home.save(() => new Promise<string>((done) => (packed = done)), true)
+    await second.home.leave(piece('二枚目、仕上げ'))
+    packed(piece('二枚目、途中'))
+    await soon(late)
+    expect(await titles()).toEqual(['二枚目、仕上げ'])
+  })
+
+  test('is saved again when there was no room to set it aside', async () => {
+    const { shelf, open } = browser()
+    const only = await open()
+    await soon(only.home.save(async () => piece('一枚目'), true))
+    vi.spyOn(shelf, 'write').mockRejectedValueOnce(new Error('full'))
+    await expect(only.home.leave(piece('一枚目'))).rejects.toThrow('full')
+    expect(only.said).toEqual(['wake'])
   })
 })
 
