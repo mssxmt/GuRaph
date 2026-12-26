@@ -135,4 +135,20 @@ describe('初めての人への手引き', () => {
   test('二度目からは何も出ない', () => {
     expect(run(createGuide(true), progress(), 5)).toEqual([])
   })
+
+  test('何もない部屋から曲を開いたら、床ではなく器のことを教える', () => {
+    const g = createGuide(false)
+    expect(run(g, progress({ vessels: 0 }), 4)).toEqual(['床をすくい上げる'])
+    expect(run(g, progress({ lit: true, vessels: 7, tied: true }), 5)).toEqual(['回る壁に触れる'])
+  })
+
+  test('器がいくつもあるときは、いちばん手前の器の前に刻む', () => {
+    const full = { ...emptyWorld(1), vessels: [bareVessel(1, '奥', 0, -3, 0), bareVessel(2, '手前', 1, 2, 0), bareVessel(3, '中', -2, 0, 0)] }
+    const g = createGuide(false)
+    for (let i = 0; i < 4 * 60; i++) g.step(FRAME, full, progress({ vessels: 3 }), 'earth', 0)
+    const [word] = g.engravings
+    expect(word!.text).toBe('口に触れる')
+    expect(word!.x).toBeCloseTo(1, 5)
+    expect(word!.z).toBeGreaterThan(2)
+  })
 })

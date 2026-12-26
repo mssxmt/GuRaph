@@ -290,6 +290,17 @@ flat in vec3 vEye; // where the eye is for somebody who sits on the shard
 
 // What the fire leaves in a wall once it has gone.
 vec3 afterglow(int i, float share) { return incandescent(.33 + .36 * V6[i].w * share) * (1. - V1[i].z); }
+// The glaze pings while it cools (engine.ts): one plate after another lets go of its neighbours.
+vec3 pinging(int i, vec3 m, vec2 uv, float R, float pixel) {
+  int clay = int(V3[i].x + .5);
+  float cooling = V6[i].w, H = V0[i].z, rise = (uv.y - CORE_V) * H / max(R, .3), around = floor(TAU * V4[i].w / .17 + .5);
+  vec2 plate = plates(vec2(uv.x * around, uv.y * H / .17) + (texture(uGas, m * 1.3).gb - .5) * .3, around);
+  float after = plate.y * .94 - cooling, ping = after > 0. ? exp(-after * 26.) : 0.;
+  float fine = max(.0018, pixel * .8), crack = exp(-sq(plate.x * TAU * R / around / fine)) * .0018 / fine;
+  // Kept low: a wall that glows all over is the same orange pot whatever it is made of, and glass would turn into brick.
+  vec3 warm = incandescent(.33 + ((clay == 0 || clay == 5 ? .24 : .34) / (1. + 1.4 * rise * rise) + (texture(uGas, m * .5).r - .5) * .34) * cooling);
+  return (warm + vec3(1., .62, .30) * (crack * (3.2 * ping + .30 * cooling) + .10 * ping * exp(-plate.x * 9.))) * (1. - V1[i].z);
+}
 
 void main() {
   int i = uIndex;
@@ -407,7 +418,7 @@ void main() {
       if (walls) {
         cave = walled(i, p, core, sun_, hot, seed);
         if (part == ${PART.inside}) scored(i, p, core, sun_, hot, seed, 1., cave.rgb, cave.a);
-        cave.rgb += afterglow(i, .8);
+        if (V6[i].w > .004) cave.rgb += pinging(i, p.m, p.uv, w.x, pixel);
         if (uWithin > .99 && !PROBED(i)) {
           color = squash(max(cave.rgb, 0.));
           oColor = vec4(color, 1. - cave.a * (1. - max3(color)));
@@ -463,7 +474,11 @@ void main() {
       }
       keep *= 1. - min(max3(fire.light), 1.);
     }
-    if (part != ${PART.base}) color += afterglow(i, part == ${PART.lip} ? .62 : part == ${PART.inside} ? 1. - .45 * v : 1.);
+    vec3 left = part == ${PART.base} ? vec3(0) : afterglow(i, part == ${PART.lip} ? .62 : part == ${PART.inside} ? 1. - .45 * v : 1.);
+#ifdef WITHIN
+    if (among && !walls && V6[i].w > .004) left = mix(left, pinging(i, p.m, p.uv, w.x, pixel), uWithin);
+#endif
+    color += left;
 #ifdef WITHIN
     if (among && walls) {
       color = mix(color, cave.rgb, uWithin);
@@ -781,16 +796,8 @@ void main() {
   color += fire.light * (1. - cover);
   keep *= 1. - min(max3(fire.light) * 1.5, 1.);
 
-  // The fire has gone and the glaze pings: heat lingers in the wall around the star, and one plate after another lets go of its neighbours.
-  float cooling = V6[i].w;
-  if (uPlain == 0 && cooling > .004) {
-    float rise = (v - CORE_V) * H / max(w.x, .3), around = floor(TAU * V4[i].w / .17 + .5);
-    vec2 plate = plates(vec2(u * around, v * H / .17) + (texture(uGas, m * 1.3).gb - .5) * .3, around);
-    float after = plate.y * .94 - cooling, ping = after > 0. ? exp(-after * 26.) : 0.;
-    float fine = max(.0018, pixel * .8), crack = exp(-sq(plate.x * TAU * w.x / around / fine)) * .0018 / fine;
-    // Kept low: a wall that glows all over is the same orange pot whatever it is made of, and glass would turn into brick.
-    vec3 warm = (1. - glow) * (incandescent(.33 + ((bodyId == 0 || bodyId == 5 ? .24 : .34) / (1. + 1.4 * rise * rise) + (texture(uGas, m * .5).r - .5) * .34) * cooling)
-      + vec3(1., .62, .30) * (crack * (3.2 * ping + .30 * cooling) + .10 * ping * exp(-plate.x * 9.)));
+  if (uPlain == 0 && V6[i].w > .004) {
+    vec3 warm = pinging(i, m, vec2(u, v), w.x, pixel);
     color += warm;
     keep *= 1. - min(max3(warm) * 1.5, 1.);
   }

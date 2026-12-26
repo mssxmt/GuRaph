@@ -247,6 +247,9 @@ vec3 material(int c, vec3 p, vec3 rd, vec3 n, vec2 at, float ao) {
     vec3 seen = around(pose * R, .05);
     vec3 F = mix(vec3(.05), iris * .30, .55 * smoothstep(.35, .95, nv)) + .80 * f5;
     vec3 o = min(seen, vec3(6.)) * F + GLAZE[3] * E + hot * .6;
+    // By night black glass on a black floor was two thin lines. Each flat takes a little of the sky, or nobody finds it in the tray.
+    float flat_ = max(dot(pose * n, KEY), 0.);
+    o += mix(vec3(.010, .012, .020), vec3(.030, .020, .052), 1. - nv) * (.06 + 1.1 * flat_ * flat_ + .40 * (1. - nv)) * uMood.x;
     // light that is caught inside leaves where the flake is thin; the body stays black
     Passage s = passage(p, rd, n, 1.5);
     float thin = exp(-s.len * 5.) + .55 * pow(1. - nv, 3.);
