@@ -310,6 +310,20 @@ describe('what was played or sung a moment ago', () => {
     expect(remarks.at(-1)).toBe('声を刻みました')
   })
 
+  test('may be followed by the vessel itself: then the microphone is let go of, and that is said', async () => {
+    const { workshop, names, raise, remarks, hush, press, sing } = openStudio()
+    raise('甲')
+    await press('KeyU')
+    await sing(0.8)
+    takeBack(workshop)
+    await hush(0.1)
+    while (names().length > 0) takeBack(workshop)
+    await hush(0.1)
+    expect(remarks.at(-1)).toBe('器がなくなりました。声を刻みました')
+    await sing(0.8)
+    expect(names()).toEqual([])
+  })
+
   test('does not keep what was there before from being taken back as well', async () => {
     const { workshop, raise, names, press, sing } = openStudio()
     raise('甲')

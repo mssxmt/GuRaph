@@ -93,7 +93,7 @@ async function sing(app: App, floor: Floor, over: () => void): Promise<Singing> 
     const pot = desk.sheet() ?? (isCalled ? desk.raise() : null)
     if (!pot && grows === 'sung' && !isCalled) return void (heard = [])
     grows = 'never'
-    if (!pot) return void end()
+    if (!pot) return app.menu.remark(`${isCalled ? 'これ以上は置けません' : '器がなくなりました'}。${end()}`)
     if (pot.id !== finger.vessel || !stylus) {
       settle()
       stylus = new Stylus(workshop, pot.id)
