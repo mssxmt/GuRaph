@@ -68,16 +68,19 @@ export function createGuide(finished: boolean): Guide {
         const about = foremost(world, yaw)
         written.push({ lesson: current, yaw, about, engraving: { ...placeFor(current, world, yaw, about), text: LESSONS[current]!, size: 0.085, align: 'center', alpha: 0, yaw } })
       }
+      // Words cut while there was nothing would lie under whatever has grown there: they fade and are cut anew beside it.
+      const holds = (w: (typeof written)[number]): boolean => w.lesson === current && (empty || w.about.length > 0)
       for (const w of written) {
-        if (w.lesson === current) {
+        const stays = holds(w)
+        if (stays) {
           if (!w.about.every((id) => world.vessels.some((v) => v.id === id))) w.about = foremost(world, w.yaw)
           // Cut once, it stays: walking around the vessel does not drag the words along.
           Object.assign(w.engraving, placeFor(current, world, w.yaw, w.about))
         }
-        w.engraving.alpha = ease(w.engraving.alpha, w.lesson === current ? 1 : 0, w.lesson === current ? 1.6 : 3.2, dt)
+        w.engraving.alpha = ease(w.engraving.alpha, stays ? 1 : 0, stays ? 1.6 : 3.2, dt)
       }
       const before = written.length
-      written = written.filter((w) => w.lesson === current || w.engraving.alpha > 0.02)
+      written = written.filter((w) => holds(w) || w.engraving.alpha > 0.02)
       if (written.length < before) waited = 0
       const needs = current >= 0 ? NEEDS[current]! : null
       beckons = needs !== null && needs !== holding ? needs : null

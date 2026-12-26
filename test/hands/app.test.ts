@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { Runtime, VesselRuntime } from '../../src/core/contract.ts'
 import { bareVessel } from '../../src/core/fixture.ts'
+import { wheelRadius } from '../../src/core/geometry.ts'
 import { emptyWorld } from '../../src/core/workshop.ts'
 import { AT_REST, createDusk, duskWanted } from '../../src/app/dusk.ts'
 import { createGovernor } from '../../src/app/governor.ts'
@@ -140,6 +141,16 @@ describe('初めての人への手引き', () => {
     const g = createGuide(false)
     expect(run(g, progress({ vessels: 0 }), 4)).toEqual(['床をすくい上げる'])
     expect(run(g, progress({ lit: true, vessels: 7, tied: true }), 5)).toEqual(['回る壁に触れる'])
+  })
+
+  test('何もない部屋に刻まれた言葉は、そこに器が生えたら脇へ退く', () => {
+    const bare = { ...emptyWorld(1), vessels: [] }
+    const g = createGuide(false)
+    const done = { lit: true, laid: true }
+    for (let i = 0; i < 4 * 60; i++) g.step(FRAME, bare, progress({ ...done, vessels: 0 }), 'earth')
+    expect(run(g, progress(done), 5)).toEqual(['床をすくい上げる'])
+    const [word] = g.engravings
+    expect(Math.hypot(word!.x, word!.z)).toBeGreaterThan(wheelRadius(4) + 0.5)
   })
 
   test('器がいくつもあるときは、いちばん手前の器の前に刻む', () => {
