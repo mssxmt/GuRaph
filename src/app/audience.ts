@@ -72,6 +72,7 @@ function show(app: App, { createView, createTrace }: Means, seat: Window, left: 
     ;[width, height, dpr] = [Math.max(1, seat.innerWidth), Math.max(1, seat.innerHeight), seat.devicePixelRatio]
     trace.size = letterScale(width, height)
     view.resize(width, height, dpr)
+    governor.moved()
   }
   fit()
   const direct = (): Director => createDirector({
@@ -110,6 +111,15 @@ function show(app: App, { createView, createTrace }: Means, seat: Window, left: 
   const fill = (): void => void (page.fullscreenElement ? page.exitFullscreen() : page.documentElement.requestFullscreen()).catch(() => {})
   seat.addEventListener('resize', fit)
   seat.addEventListener('dblclick', fill)
+  // Whoever has just moved it to the projector still has the keyboard there.
+  const relay = (event: KeyboardEvent): void => {
+    // Loaded again it would be an empty window: everything in it has been put there from here.
+    const isReload = event.code === 'F5' || (event.code === 'KeyR' && (event.metaKey || event.ctrlKey))
+    if (isReload || !dispatchEvent(new KeyboardEvent(event.type, event))) event.preventDefault()
+  }
+  seat.addEventListener('keydown', relay)
+  seat.addEventListener('keyup', relay)
+  seat.addEventListener('contextmenu', (event) => event.preventDefault())
   stage.addEventListener('webglcontextlost', (event) => {
     event.preventDefault()
     view.dispose()

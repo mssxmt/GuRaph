@@ -205,6 +205,7 @@ export function createLamps(
         sift.use()
         sift.f('uPart', size[0] / from.width, size[1] / from.height, (apart?.[0] ?? 0) / from.width, (apart?.[1] ?? 0) / from.height)
         sift.f('uClear', clear ? 1 : 0)
+        sift.f('uJoin', apart ? 0 : 1)
       } else {
         bind(units.work, levels[k - 1]!.texture)
         if (k === first + 1) halve.use()

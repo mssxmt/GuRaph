@@ -12,6 +12,8 @@ function explain(name: string, source: string, log: string): Error {
 
 export interface Program {
   readonly handle: WebGLProgram
+  /** Whether it can be used without waiting for the compiler. */
+  readonly ready: boolean
   use(): void
   i(name: string, value: number): void
   f(name: string, ...values: number[]): void
@@ -54,8 +56,10 @@ export function createProgram(gl: GL, name: string, vertex: string, fragment: st
     if (loc === undefined) cache.set(key, (loc = gl.getUniformLocation(handle, key)))
     return loc
   }
+  const parallel = gl.getExtension('KHR_parallel_shader_compile')
   return {
     handle,
+    get ready() { return settled || !parallel || gl.getProgramParameter(handle, parallel.COMPLETION_STATUS_KHR) === true },
     use: () => (settled ? gl.useProgram(handle) : settle()),
     i: (key, value) => gl.uniform1i(at(key), value),
     f: (key, ...v) => {

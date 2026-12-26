@@ -1,4 +1,5 @@
 import type { Workshop } from '../core/contract.ts'
+import type { Notes } from './notes.ts'
 
 /** A place in the browser where one text per name survives until the next visit. */
 export interface Shelf {
@@ -58,11 +59,16 @@ export interface Attic {
   list(): Promise<Kept[]>
   /** Returns the name it now lies under. `instead` is the name of an earlier state of the same piece, which makes room for it. */
   put(piece: string, instead?: string | null): Promise<string | null>
+  /** The same for a piece that is still on the floor of this window: as long as that is open, nobody clears it away to make room. */
+  hold(piece: string, instead?: string | null): Promise<string | null>
+  /** Takes away what was held. */
+  drop(name: string): Promise<void>
   get(kept: Kept): Promise<string | null>
 }
 
 const ASIDE = 'aside'
 const MOST = 8
+const HELD = 'guraph held '
 
 export const aboutPiece = (piece: string): { title: string; vessels: number } => {
   const { world } = JSON.parse(piece) as { world: { title: string; vessels: unknown[] } }
@@ -74,7 +80,13 @@ export const aboutPiece = (piece: string): { title: string; vessels: number } =>
  * something twice would push the player's own out. What there is to say about each is in its name, so that no list of
  * them has to be kept in step by several windows.
  */
-export function openAttic(shelf: Shelf, now: () => number = Date.now): Attic {
+export function openAttic(shelf: Shelf, now: () => number = Date.now, locks: Locks | undefined = navigator.locks): Attic {
+  /** What this window holds. A mark on the shelf was rejected: whoever crashes would leave it there for good. */
+  const held = new Map<string, () => void>()
+  const letGo = (name: string): void => {
+    held.get(name)?.()
+    held.delete(name)
+  }
   const attic: Attic = {
     async list() {
       const names = await shelf.names(`${ASIDE}.`)
@@ -83,34 +95,46 @@ export function openAttic(shelf: Shelf, now: () => number = Date.now): Attic {
         return { name, at: Number(at), vessels: Number(vessels), title: title.join('.') }
       }).toSorted((a, b) => b.at - a.at)
     },
-    async put(piece, instead = null) {
-      const { title, vessels } = aboutPiece(piece)
-      if (vessels === 0) return instead
-      const all = await attic.list()
-      // Never two at the same moment: the second would take the place of the first.
-      const at = Math.max(now(), (all[0]?.at ?? 0) + 1)
-      const name = [ASIDE, at, vessels, title].join('.')
-      await shelf.write(name, piece)
-      if (instead) await shelf.remove(instead)
-      for (const [i, old] of all.filter((k) => k.name !== instead).entries())
-        if (i >= MOST - 1 || (old.vessels === vessels && old.title === title && (await shelf.read(old.name)) === piece)) await shelf.remove(old.name)
-      return name
+    put: (piece, instead = null) => lay(piece, instead, false),
+    hold: (piece, instead = null) => lay(piece, instead, true),
+    async drop(name) {
+      await shelf.remove(name)
+      letGo(name)
     },
     get: (kept) => shelf.read(kept.name),
   }
+  async function lay(piece: string, instead: string | null, isHeld: boolean): Promise<string | null> {
+    const { title, vessels } = aboutPiece(piece)
+    if (vessels === 0) return instead
+    const all = await attic.list()
+    // Never two at the same moment: the second would take the place of the first.
+    const at = Math.max(now(), (all[0]?.at ?? 0) + 1)
+    const name = [ASIDE, at, vessels, title].join('.')
+    if (isHeld && locks)
+      held.set(name, await new Promise<() => void>((granted) => void locks.request(HELD + name, {}, () => new Promise<void>((free) => granted(free)))))
+    await shelf.write(name, piece)
+    if (instead) await attic.drop(instead)
+    const inUse = new Set((await locks?.query())?.held?.map((lock) => lock.name))
+    const others = all.filter((k) => k.name !== instead && !inUse.has(HELD + k.name))
+    for (const [i, old] of others.entries())
+      if (i >= MOST - 1 || (old.vessels === vessels && old.title === title && (await shelf.read(old.name)) === piece)) await shelf.remove(old.name)
+    return name
+  }
   return attic
 }
+
+type Locks = Pick<LockManager, 'request' | 'query'>
 
 /**
  * Of several windows only one saves by itself. The others would put back what they have been showing since yesterday.
  * `waits` is called when another one is open, `granted` when this one may: at once, or when the other has been closed.
  */
-export async function claimShelf(granted: (late: boolean) => void, waits: () => void): Promise<void> {
-  if (!navigator.locks) return granted(false)
+export async function claimShelf(granted: (late: boolean) => void, waits: () => void, locks: Locks | undefined = navigator.locks): Promise<void> {
+  if (!locks) return granted(false)
   /** False if another window has it. Otherwise it is held for as long as this page lives. */
   const grab = (late: boolean, options: LockOptions): Promise<boolean> =>
     new Promise((answer) => {
-      void navigator.locks.request('guraph', options, (lock) => {
+      void locks.request('guraph', options, (lock) => {
         answer(lock !== null)
         if (!lock) return
         granted(late)
@@ -125,6 +149,82 @@ export async function claimShelf(granted: (late: boolean) => void, waits: () => 
   }
   waits()
   await grab(true, {})
+}
+
+/** Where the next visit begins. */
+export const PIECE = 'piece'
+
+/** Where one window puts what is on its floor. */
+export interface Home {
+  /** At the start of the next visit; or, as long as that belongs to another window, in a place of its own among the pieces set aside. */
+  save(piece: string, worked: boolean): Promise<void>
+  /** Among the pieces set aside, for good: another one is about to lie on this floor. */
+  leave(piece: string): Promise<void>
+}
+
+export interface HomeParts {
+  shelf: Shelf
+  attic: Attic
+  /** Hold whether the piece at the start of the next visit is anybody's work. */
+  notes: Pick<Notes, 'read' | 'write'>
+  /** What lay at the start of the next visit when this window looked there. */
+  seen: string | null
+  /** It may still lie there unread, so nothing is to be put there. */
+  occupied: boolean
+  /** `second`: the start belongs to another window. `heir`: it has been closed. `moved`: what another one had put there has been set aside. */
+  tell(what: 'second' | 'heir' | 'moved'): void
+  /** Something has to be saved although nobody has changed anything. */
+  wake(): void
+  locks?: Locks
+}
+
+export function openHome({ shelf, attic, notes, seen, occupied, tell, wake, locks }: HomeParts): Home {
+  let ours = false
+  let settled = false
+  let mine: string | null = null
+  let asked: Promise<void> | null = null
+  // Asking as soon as the window opens was rejected: one that only shows what it was opened with inherited the place when
+  // the one that is worked in was loaded again, and put the state of yesterday there.
+  const ask = (): Promise<void> =>
+    (asked ??= occupied ? Promise.resolve() : new Promise((known) => {
+      void claimShelf((late) => {
+        ours = true
+        known()
+        if (!late) return
+        tell('heir')
+        wake()
+      }, () => {
+        known()
+        tell('second')
+      }, locks)
+    }))
+  return {
+    async save(piece, worked) {
+      await ask()
+      if (!ours) {
+        if (worked) mine = await attic.hold(piece, mine)
+        return
+      }
+      if (!settled) {
+        // Whatever another window has left there since makes room, but it does not vanish.
+        const theirs = await shelf.read(PIECE)
+        if (theirs && theirs !== seen && notes.read('worked', true)) {
+          await attic.put(theirs)
+          tell('moved')
+        }
+        settled = true
+        seen = null
+      }
+      await shelf.write(PIECE, piece)
+      notes.write('worked', worked)
+      if (mine) await attic.drop(mine)
+      mine = null
+    },
+    async leave(piece) {
+      await attic.put(piece, mine)
+      mine = null
+    },
+  }
 }
 
 export interface Keeper {

@@ -65,11 +65,12 @@ describe('描画の質', () => {
     return g.quality
   }
 
-  test('重い状態が続くと下がり、下限で止まる', () => {
+  test('粗くするほど速くなる重い絵では下がり、それでも足りなければ下限で止まる', () => {
     const g = createGovernor()
     expect(run(g, 60, 5)).toBe(1)
     expect(run(g, 40, 2)).toBeLessThan(1)
-    expect(run(g, 25, 20)).toBe(0.5)
+    for (let t = 0; t < 20; t += g.quality / 22) g.step(g.quality / 22)
+    expect(g.quality).toBe(0.5)
   })
 
   test('一瞬のつかえや、隠れていた時間では下がらない', () => {
