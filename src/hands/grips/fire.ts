@@ -37,7 +37,7 @@ export function flaming(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       const { stance, at } = now
       motion.add(f.x, f.y, f.t)
       shown.contact = contactOf(stance, at, 0.05, 'fire', f)
-      if (motion.reach <= SLOP + 2) return
+      if (motion.reach <= TOUCH) return
       const dx = f.x - finger.x
       const dy = f.y - finger.y
       if (!heating) heating = hit.zone !== 'foot' && Math.abs(dy) > Math.abs(dx) * 1.1
@@ -52,13 +52,15 @@ export function flaming(bench: Bench, hit: VesselHit, finger: Finger): Grip {
     },
     end(f) {
       if (heating) bench.did('heat')
-      else if (motion.reach <= SLOP + 2 && motion.age(f.t) < 0.9) toggleFire(bench, id)
+      else if (motion.reach <= TOUCH && motion.age(f.t) < 0.9) toggleFire(bench, id)
       commit()
     },
     cancel: commit,
   })
 }
 
+/** Pixels within which a flame has only touched something. */
+const TOUCH = SLOP + 2
 /** Tells arriving at a vessel from passing over the ring around it. */
 const ARRIVED = 0.08
 
@@ -71,7 +73,11 @@ function orAcross(bench: Bench, from: number, lifted: number, first: Finger, com
   const walked = [first]
   let way: Grip | null = null
   let there = 0
+  let reach = 0
   const isOnAnother = (f: Finger): boolean => {
+    // Where one stands in front of another, a finger that only trembles touches both of them.
+    reach = Math.max(reach, Math.hypot(f.x - first.x, f.y - first.y))
+    if (reach <= TOUCH) return false
     const hit = pick(bench.lens, bench.scene, f.x, f.y)
     return 'id' in hit && hit.kind !== 'link' && hit.id !== from && bench.workshop.vessel(from) !== undefined
   }

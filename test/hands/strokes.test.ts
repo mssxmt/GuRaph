@@ -728,6 +728,27 @@ describe('火', () => {
     expect(s.open()).toBe(0)
   })
 
+  test('手前の器のきわに軽く触れたときは、指がぶれて奥の器にかかっても、火の有無が変わるだけ', () => {
+    const s = behind()
+    const [near, far] = [s.wall(1, 0, 0.5), s.wall(2, 0, 0.8)]
+    const between = (k: number) => ({ x: near.x + (far.x - near.x) * k, y: near.y + (far.y - near.y) * k })
+    const over = (id: number) => ({ x, y }: { x: number; y: number }): boolean => {
+      const hit = s.hands.at(x, y)
+      return 'id' in hit && hit.id === id
+    }
+    const edge = Array.from({ length: 1000 }, (_, i) => between(i / 1000)).findLast(over(1))!
+    const beyond = { x: edge.x, y: edge.y - 4 }
+    expect(over(2)(beyond)).toBe(true)
+    const { kindled } = s.workshop.vessel(1)!
+    s.press(edge)
+    s.slide(beyond, 0.05)
+    s.wait(0.12)
+    s.lift()
+    expect(s.workshop.world.links).toEqual([])
+    expect(s.workshop.vessel(1)!.kindled).toBe(!kindled)
+    expect(s.open()).toBe(0)
+  })
+
   test('奥の器を通り過ぎて引き上げ続ければ、道は消えて灼ける', () => {
     const s = behind()
     const { heat } = s.workshop.vessel(1)!
