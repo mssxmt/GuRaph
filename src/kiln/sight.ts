@@ -1,5 +1,5 @@
 import type { App } from '../app/app.ts'
-import { COLS, ROWS, type Runtime } from '../core/contract.ts'
+import { COLS, ROWS, type Runtime, type Vessel, type Workshop } from '../core/contract.ts'
 import { clamp } from '../core/math.ts'
 import type { Floor } from './desk.ts'
 import { SLOW, STRAIGHT } from './engrave-image.ts'
@@ -82,6 +82,19 @@ export function plugSight(app: App, floor: Floor, overlay: HTMLCanvasElement | n
   }
 }
 
+/** It burns, because without a fire nothing would pass the comb. */
+function grow(workshop: Workshop, name: string): Vessel {
+  workshop.begin()
+  try {
+    const pot = press(workshop, null, { kind: 'sky' }, { planes: [], body: 0, beats: SLOW, profile: [...STRAIGHT] }, name)
+    if (!pot) throw new Error('これ以上は置けません')
+    workshop.kindle(pot.id, true)
+    return pot
+  } finally {
+    workshop.commit()
+  }
+}
+
 async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLCanvasElement | null, over: () => void): Promise<Scanning> {
   const { workshop, sound, hands } = app
   // Both need the click that led here, so neither waits for the other.
@@ -94,11 +107,13 @@ async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLC
     track.stop()
     video.srcObject = null
   }
+  let pot: Vessel
   try {
     Object.assign(video, { srcObject: stream, muted: true, playsInline: true })
     await Promise.all([video.play(), sounding])
     // Pulled out in the meantime: nobody was listening yet when it said so.
     if (track.readyState === 'ended') throw new Error('カメラが外れました')
+    pot = grow(workshop, source.name)
   } catch (error) {
     close()
     throw error
@@ -107,14 +122,6 @@ async function scan(app: App, { scanned }: Floor, source: Source, overlay: HTMLC
   const { facingMode } = track.getSettings()
   const mirrored = source.code !== undefined && facingMode !== 'environment' && !/desk|デスク/i.test(track.label)
 
-  workshop.begin()
-  const pot = press(workshop, null, { kind: 'sky' }, { planes: [], body: 0, beats: SLOW, profile: [...STRAIGHT] }, source.name)
-  if (pot) workshop.kindle(pot.id, true)
-  workshop.commit()
-  if (!pot) {
-    close()
-    throw new Error('これ以上は置けません')
-  }
   const isUnused = asItIs(workshop, pot)
   scanned.add(pot)
   sound.ignite(pot.id, true)
