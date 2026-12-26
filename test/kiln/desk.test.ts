@@ -213,6 +213,17 @@ describe('of what a keyboard says besides its notes', () => {
     expect(pot.heat).toBeCloseTo(61 / 127)
   })
 
+  test('nothing is changed by the finer half of what a knob says that is told in two halves', async () => {
+    const { pot, turn } = await knobs()
+    const { twist: _, ...rest } = pot
+    for (const [at, fine] of [[10, 90], [11, 20], [12, 77]]) {
+      await turn(1, at!)
+      await turn(33, fine!)
+    }
+    expect(pot.twist).toBeCloseTo(12 / 127)
+    expect(pot).toMatchObject(rest)
+  })
+
   test('nothing is changed by going from one of its sounds to the next, where it says how loud each of them is', async () => {
     const { pot, pass, turn } = await knobs()
     const before = { ...pot }

@@ -7,6 +7,8 @@ import { type Key, Keybed, Punch, type Word } from './engrave-keys.ts'
 const SLOTS = Array.from({ length: 10 }, (_, i) => 5 + i)
 /** The wheel beside the keys, which every keyboard has under the same number. */
 const MODULATION = 1
+/** Those from here up to twice as many are the finer halves of the ones below. */
+const FINER = 32
 /** Seconds within which a knob that is being turned says something else. A keyboard that is set to another sound only says where all of them stand. */
 const TURNING = 1
 
@@ -72,8 +74,8 @@ function play(app: App, floor: Floor, access: MIDIAccess, over: () => void): Pla
   const punch = new Punch(workshop)
   const down = new Map<Key, { slot: number | undefined; light: Contact }>()
   const knobs = new Map<number, Quality>([[MODULATION, TWIST]])
-  /** What was last heard from those that may not be any. */
-  const strangers = new Map<number, { at: number; time: number }>()
+  /** What each of them has said last. */
+  const told = new Map<number, { at: number; time: number }>()
   let wrote = false
 
   function release(keys: readonly Key[]): void {
@@ -107,8 +109,7 @@ function play(app: App, floor: Floor, access: MIDIAccess, over: () => void): Pla
   }
   /** Gives it the next quality, once it has moved as only a knob does. A switch goes from one end to the other. */
   function meet(knob: number, at: number, time: number): Quality | undefined {
-    const before = strangers.get(knob)
-    strangers.set(knob, { at, time })
+    const before = told.get(knob)
     if (!before || before.at === at || time - before.time > TURNING || [before.at, at].every((x) => x === 0 || x === 1)) return
     const quality = QUALITIES.find((q) => ![...knobs.values()].includes(q))
     if (!quality) return
@@ -117,7 +118,9 @@ function play(app: App, floor: Floor, access: MIDIAccess, over: () => void): Pla
     return quality
   }
   function turn(knob: number, at: number, time: number): void {
+    if (knob >= FINER && knob < 2 * FINER && told.has(knob - FINER)) return
     const quality = knobs.get(knob) ?? meet(knob, at, time)
+    told.set(knob, { at, time })
     const pot = quality && desk.pot()
     if (!pot) return
     desk.bend()
