@@ -343,3 +343,40 @@ test('pulling out one keyboard lifts the keys that are down on it, and none of a
   sayOn('2', 0x80, 67, 0)
   expect(app.contacts).toEqual([])
 })
+
+describe('when something fails once while it is being written, as a picture that cannot be drawn', () => {
+  function brittle() {
+    const studio = openStudio()
+    let fails = true
+    studio.workshop.subscribe(({ kind }) => {
+      if (kind !== 'field' || !fails) return
+      fails = false
+      throw new Error('描けない')
+    })
+    return { ...studio, pot: studio.raise('甲') }
+  }
+
+  test('what is played can be taken back after the next rest all the same', async () => {
+    const { workshop, pot, choose, pass, play, say } = brittle()
+    await choose('鍵盤で刻む')
+    say(0x90, 60, 100)
+    await expect(pass(0.2)).rejects.toThrow('描けない')
+    say(0x80, 60, 0)
+    await play(62)
+    await pass(1.5)
+    expect(isBare(pot)).toBe(false)
+    expect(workshop.undo()).toBe(true)
+    expect(isBare(pot)).toBe(true)
+  })
+
+  test('so can what is sung', async () => {
+    const { workshop, pot, hush, press, sing } = brittle()
+    await press('KeyU')
+    await expect(sing(0.5)).rejects.toThrow('描けない')
+    await sing(0.5)
+    await hush(2)
+    expect(isBare(pot)).toBe(false)
+    expect(workshop.undo()).toBe(true)
+    expect(isBare(pot)).toBe(true)
+  })
+})
