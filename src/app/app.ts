@@ -63,6 +63,8 @@ export interface App {
   onPaint(work: () => void): () => void
   /** Runs when another piece is about to take the place of this one, before this one is set aside: the last moment to put away what is not part of it. Returns how to stop it. */
   onLeave(work: () => void): () => void
+  /** Leaves most of the graphics card to a film that is being made: nobody waits for this room, but somebody waits for that. Returns how to have it back. */
+  makeWay(): () => void
   /** Puts another piece on the floor. The one that was there is kept, and the menu can bring it back; if it cannot be kept, nothing happens. */
   open(world: World): Promise<void>
   /** Whether anybody has changed the piece since it was opened. Only such a piece is set aside for the next one. */
@@ -77,6 +79,8 @@ const FILE = '.guraph'
 const LAYING: readonly Deed[] = ['lay', 'chord', 'rope', 'chatter']
 /** Nothing is drawn while the page is hidden, but the AI may still be working and has to be heard. */
 const HIDDEN_MS = 100
+/** Sharpness of the room while a film is being made. */
+const ASIDE = 0.5
 
 interface Opening {
   world: World
@@ -241,12 +245,14 @@ export async function createApp(parts: Parts): Promise<App> {
     return passed
   }
 
+  let films = 0
   let cursor = ''
   let night = ''
   let title = ''
   function paint(passed: number): void {
     if (devicePixelRatio !== dpr) fit()
-    const quality = governor.step(passed)
+    // How slow it is beside a film says nothing about this machine. The governor would believe it for minutes.
+    const quality = films > 0 ? ASIDE : governor.step(passed)
     if (view.quality !== quality) view.quality = quality
     view.render(frame)
     gauge.read(frame.dt, width, height)
@@ -339,6 +345,14 @@ export async function createApp(parts: Parts): Promise<App> {
     onFrame(each) {
       work.add(each)
       return () => void work.delete(each)
+    },
+    makeWay() {
+      films++
+      let isOver = false
+      return () => {
+        if (!isOver) films--
+        isOver = true
+      }
     },
     onPaint(coat) {
       varnish.add(coat)
@@ -464,9 +478,18 @@ export async function createApp(parts: Parts): Promise<App> {
   addEventListener('pagehide', () => void keeper.flush())
 
   if (workshop.world.vessels.length > 1) hands.beholdAll()
+  let isOdd = false
+  let owed = 0
   const loop = (): void => {
     requestAnimationFrame(loop)
-    paint(advance())
+    const passed = advance()
+    owed += frame.dt
+    isOdd = !isOdd
+    if (films > 0 && isOdd && !hands.working) return
+    // The picture has to catch up on the time of those that were left out.
+    frame.dt = Math.min(0.1, owed)
+    owed = 0
+    paint(passed)
   }
   requestAnimationFrame(loop)
   return app

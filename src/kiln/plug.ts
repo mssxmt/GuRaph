@@ -75,6 +75,7 @@ function plugBaking(app: App, draw: Means['createView'], tape: MenuLine): void {
     async bake({ world, length, title }, signal, tell) {
       const start = structuredClone(app.camera)
       const place = await choosePlace(`${title}${ending}.mp4`, 'video/mp4')
+      const giveBack = app.makeWay()
       try {
         await bakeFilm({
           world, length, width, height, start, screen: innerWidth / innerHeight, density: app.trace.density,
@@ -84,6 +85,8 @@ function plugBaking(app: App, draw: Means['createView'], tape: MenuLine): void {
       } catch (error) {
         await place.drop()
         throw error
+      } finally {
+        giveBack()
       }
     },
   }))
