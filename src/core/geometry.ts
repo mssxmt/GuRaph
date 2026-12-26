@@ -6,7 +6,10 @@ export const RELIEF_CLAY = 0.055
 export const RELIEF_GOLD = 0.014
 export const RELIEF_PRESS = -0.05
 /** Gap between the floor and the foot: vessels levitate above their wheels. */
-export const HOVER = 0.08
+export const HOVER = 0.2
+/** Both ends are fitted with metal. By the collar around the mouth a body is wrung and drawn out, by the outlet below it is carried. */
+export const COLLAR = 0.945
+export const OUTLET = 0.066
 /** Radial offset of the whole vessel at lean = 1. */
 export const LEAN_OFFSET = 0.14
 /** Ground distance an ember covers in one beat. */
@@ -14,8 +17,24 @@ export const UNITS_PER_BEAT = 0.5
 /** Radius of the wheel under a vessel: longer loops sit on larger wheels. */
 export const wheelRadius = (beats: number): number => 0.62 + 0.2 * Math.sqrt(beats)
 
-/** Wall radius at height v, linear between samples. */
-export function radiusAt(profile: Float32Array, v: number): number {
+/** What is left of the width at the very bottom and at the mouth, and how round it draws together: 2 is an egg, 1 a cone. */
+const [TIP, MOUTH, ROUND] = [0.05, 0.17, 1.7]
+/** 1 half way up, where the wall has the width it was given, less towards both ends. */
+const closing = (v: number): number => {
+  const end = v < 0.5 ? TIP : MOUTH
+  return end + (1 - end) * (1 - Math.abs(2 * clamp(v, 0, 1) - 1) ** ROUND) ** (1 / ROUND)
+}
+
+/**
+ * Radius of the body at height v, as it is seen and touched. It draws together towards both ends whatever width the wall
+ * was given: with an open top on a flat foot every one of them was a pot, and with round shoulders a pot with a lid.
+ * Nothing that ends in a point can be put down, so it has to float. Closing the profile itself was rejected, because that
+ * is the EQ as well, and the lowest and the highest notes of everything ever made would have fallen silent.
+ */
+export const radiusAt = (profile: Float32Array, v: number): number => widthAt(profile, v) * closing(v)
+
+/** Width the wall was given at height v, linear between samples: what is heard of it. */
+export function widthAt(profile: Float32Array, v: number): number {
   const x = clamp(v, 0, 1) * (PROFILE_N - 1)
   const i = Math.min(PROFILE_N - 2, Math.floor(x))
   const t = x - i

@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
-import { COLS, type Link } from '../../src/core/contract.ts'
+import { COLS, type Link, type World } from '../../src/core/contract.ts'
 import { dab } from '../../src/core/fixture.ts'
 import { UNITS_PER_BEAT, columnAt, radiusAt, wheelRadius } from '../../src/core/geometry.ts'
 import { turnDelta } from '../../src/core/math.ts'
@@ -281,13 +281,13 @@ describe('手', () => {
     s.lift()
     const { shift } = s.workshop.vessel(1)!
     expect(shift).toBeGreaterThan(0)
-    // ritsu on D: every step of the comb is a distance between two of its degrees.
-    const degrees = [0, 2, 5, 7, 9]
+    // dorian on D: every step of the comb is a distance between two of its degrees.
+    const degrees = [0, 2, 3, 5, 7, 9, 10]
     const steps = new Set(degrees.flatMap((a) => degrees.map((b) => (((b - a) % 12) + 12) % 12)))
     expect(steps.has(shift % 12)).toBe(true)
-    expect(s.workshop.world.scale).toBe('ritsu')
+    expect(s.workshop.world.scale).toBe('dorian')
     s.tap(at)
-    expect(s.workshop.world.scale).toBe('hirajoshi')
+    expect(s.workshop.world.scale).toBe('just')
   })
 
   test('ろくろの外周を外へ引くと、円盤の大きさに合う拍数になる', () => {
@@ -681,9 +681,9 @@ describe('火', () => {
   test('足元から奥へ描いた遠回りも、指の下にそのまま残る', () => {
     const s = createStage(pair())
     s.hold('fire')
-    s.press(s.wall(1, 0.05, 0.02))
+    s.press(s.wall(1, 0.05, 0.06))
     s.slide(s.floor(0, -2.4), 0.5)
-    s.slide(s.wall(2, 0, 0.02), 0.5)
+    s.slide(s.wall(2, 0, 0.06), 0.5)
     s.lift()
     const { path } = s.workshop.world.links[0]!
     expect(Math.min(...path.filter((_, i) => i % 2))).toBeLessThan(-1.9)
@@ -925,7 +925,8 @@ describe('空', () => {
   })
 
   test('削られる跡は、消える前に一度だけ鳴る', () => {
-    const w = world(jar())
+    // Wide gaps between the notes, so that one mark is one note.
+    const w: World = { ...world(jar()), scale: 'ritsu' }
     for (let i = 0; i < 8; i++) dab(w.vessels[0]!.field, 3, i / 8, 0.5, 0.9, 0.02)
     const s = createStage(w)
     s.hold('void')

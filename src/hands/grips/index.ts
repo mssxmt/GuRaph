@@ -61,7 +61,8 @@ function onVessel(bench: Bench, hit: VesselHit, finger: Finger): Grip {
   switch (held.element) {
     case 'hand':
       if (zone === 'foot') return finger.shift ? leaning(bench, id, finger) : lifting()
-      if (zone === 'rim') return wringing(bench, hit, finger)
+      // The mouth is small. A tap that lands beside it was meant for it, and it is the first thing anybody is asked to do.
+      if (zone === 'rim') return tapping(finger, () => toggleFire(bench, id), () => wringing(bench, hit, finger), { over: { vessel: id, zone } }, id)
       return hit.edge ? shaping(bench, hit, finger) : kneading(bench, hit, finger)
     case 'earth':
       if (onDisc) return lifting()

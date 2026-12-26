@@ -44,12 +44,12 @@ export interface ClaySpec {
 }
 
 export const CLAY_SPECS: readonly ClaySpec[] = [
-  { id: 0, key: 'glass', name: '硝子', voice: '鐘', glaze: [0.88, 0.93, 0.95], light: [0.96, 0.97, 1.0] },
-  { id: 1, key: 'jade', name: '翠晶', voice: '息と合唱', glaze: [0.2, 0.58, 0.47], light: [0.3, 1.0, 0.74] },
-  { id: 2, key: 'copper', name: '熔銅', voice: '弓と低音', glaze: [0.6, 0.16, 0.05], light: [1.0, 0.3, 0.07] },
-  { id: 3, key: 'obsidian', name: '黒曜', voice: '打つ', glaze: [0.012, 0.011, 0.016], light: [0.66, 0.42, 1.0] },
-  { id: 4, key: 'smoke', name: '凍煙', voice: '塵と風', glaze: [0.5, 0.57, 0.63], light: [0.62, 0.74, 0.86] },
-  { id: 5, key: 'volt', name: '電藍', voice: '電気', glaze: [0.015, 0.05, 0.5], light: [0.1, 0.3, 1.0] },
+  { id: 0, key: 'glass', name: 'GLASS', voice: '鐘', glaze: [0.88, 0.93, 0.95], light: [0.96, 0.97, 1.0] },
+  { id: 1, key: 'jade', name: 'HALO', voice: '息と合唱', glaze: [0.34, 0.6, 0.76], light: [0.44, 0.85, 1.0] },
+  { id: 2, key: 'copper', name: 'COPPER', voice: '弓と低音', glaze: [0.6, 0.16, 0.05], light: [1.0, 0.3, 0.07] },
+  { id: 3, key: 'obsidian', name: 'ONYX', voice: '打つ', glaze: [0.012, 0.011, 0.016], light: [0.66, 0.42, 1.0] },
+  { id: 4, key: 'smoke', name: 'VAPOR', voice: '塵と風', glaze: [0.5, 0.57, 0.63], light: [0.62, 0.74, 0.86] },
+  { id: 5, key: 'volt', name: 'VOLT', voice: '電気', glaze: [0.015, 0.05, 0.5], light: [0.1, 0.3, 1.0] },
 ]
 
 /** The five elements plus the bare hand: everything the player can hold. */

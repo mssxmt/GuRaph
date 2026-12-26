@@ -1,5 +1,5 @@
 import { COMB_ANGLE, type Link, type Vessel, type Zone } from '../core/contract.ts'
-import { HOVER, type Ray, columnAt, wheelRadius } from '../core/geometry.ts'
+import { COLLAR, HOVER, OUTLET, type Ray, columnAt, wheelRadius } from '../core/geometry.ts'
 import { TAU, type Vec3, clamp } from '../core/math.ts'
 import type { Lens, Spot } from './lens.ts'
 import { type Stance, axisOf, combPoint, combReach, linkCurve, radiusOf, wallOf } from './stance.ts'
@@ -29,7 +29,6 @@ const TOUCHING_PX = 4
 /** Half the drawn thickness of hairlines. */
 const HAIR_PX = 3
 const HORIZON = 60
-const FOOT_SHARE = 0.07
 
 interface Claim {
   hit: Hit
@@ -328,9 +327,9 @@ function claimBody(lens: Lens, s: Stance, ray: Ray, x: number, y: number, claims
 
   const miss = crossing.gap * lens.scale(depth)
   if (miss > OUTSIDE_PX) return
-  if (v < clamp(12 / (s.height * px), FOOT_SHARE, 0.18)) return claim('foot', 0, angle, v, p, depth, miss)
-  // Without a visible rim line (the eye is too close to it) the last of the wall stands in for it.
-  if (v > 0.985) return claim('rim', 0, angle, 1, p, depth, miss)
+  // What looks like a handle is one, no less and no more: whatever these two take of the wall is taken from the bass and the treble.
+  if (v < clamp(12 / (s.height * px), OUTLET, 0.18)) return claim('foot', 0, angle, v, p, depth, miss)
+  if (v > COLLAR) return claim('rim', 0, angle, v, p, depth, miss)
   claim('body', edgeAt(lens, s, v, x), angle, v, p, depth, miss)
 }
 
@@ -420,7 +419,8 @@ function claimComb(lens: Lens, s: Stance, ray: Ray, x: number, y: number, claims
   if (v < 0 || v > 1) return
   const out = (p[0] - vessel.x) * sin + (p[2] - vessel.z) * cos
   const depth = lens.spot(p).depth
-  if (out < radiusOf(s, v) + 8 / lens.scale(depth) || out > combReach(vessel)) return
+  // The outline is a handle as far as this, and seen from above it lies a little outside of the wall at the comb.
+  if (out < radiusOf(s, v) + 12 / lens.scale(depth) || out > combReach(vessel)) return
   claims.push({ hit: { kind: 'comb', id: vessel.id, v }, depth, miss: 0 })
 }
 

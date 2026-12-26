@@ -28,3 +28,21 @@ export function silhouette(radii: readonly number[]): Float32Array {
     return clamp(r, GIRTH_MIN, GIRTH_MAX)
   })
 }
+
+const ridge = (v: number, at: number, wide: number): number => Math.exp(-(((v - at) / wide) ** 2))
+/**
+ * Widths of bodies nobody has a word for; `a` from 0 to 1 is what makes one differ from the next. Rejected, because everybody
+ * has a word for them: two lobes (a gourd), several plates (a pagoda), a plate near the top (a hat).
+ */
+const BODIES: readonly ((v: number, a: number) => number)[] = [
+  (v, a) => 0.6 + 0.24 * Math.sin(Math.PI * v ** (0.7 + 0.6 * a)),
+  (v, a) => 0.34 + 0.26 * Math.sin(Math.PI * v) ** 1.4 + 0.42 * ridge(v, 0.42 + 0.12 * a, 0.03),
+  (v, a) => 0.2 + 0.74 * Math.abs(v / (0.44 + 0.12 * a) - 1) ** 1.2,
+  (_, a) => 0.36 + 0.1 * a,
+]
+export const SEED = 0
+/** `kind` counts through the bodies there are, however large it is. */
+export function unknown(kind: number, a: number, girth = 1): Float32Array {
+  const body = BODIES[Math.floor(kind) % BODIES.length]!
+  return Float32Array.from({ length: PROFILE_N }, (_, i) => clamp(girth * body(i / (PROFILE_N - 1), a), GIRTH_MIN, GIRTH_MAX))
+}

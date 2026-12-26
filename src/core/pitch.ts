@@ -1,6 +1,6 @@
 import { PROFILE_N, type ScaleId, type Vessel, type World } from './contract.ts'
 import { clamp } from './math.ts'
-import { radiusAt } from './geometry.ts'
+import { widthAt } from './geometry.ts'
 
 /** C1: what the foot of an untransposed vessel sounds. */
 export const FOOT_HZ = 32.70319566257483
@@ -84,6 +84,6 @@ export function nearestTooth(teeth: Teeth, v: number): number {
 export const NEUTRAL_RADIUS = 0.6
 /** The silhouette is the EQ curve: a belly lifts the notes at its height, a neck holds them back. Linear gain. */
 export const girthGain = (radius: number): number => clamp((radius / NEUTRAL_RADIUS) ** 2, 0.02, 4)
-export const girthGainAt = (profile: Float32Array, v: number): number => girthGain(radiusAt(profile, v))
+export const girthGainAt = (profile: Float32Array, v: number): number => girthGain(widthAt(profile, v))
 
 export const profileIndex = (v: number): number => Math.round(clamp(v, 0, 1) * (PROFILE_N - 1))

@@ -87,7 +87,7 @@ describe('道具の板', () => {
     expect(upper().every((t) => t.alpha > 0.9)).toBe(true)
     const row = tray.tiles.find((t) => t.glyph === '土')!
     expect(upper().every((t) => t.y + t.h < row.y)).toBe(true)
-    expect(tray.tiles.find((t) => t.glyph === '黒曜')!.selected).toBeGreaterThan(0.95)
+    expect(tray.tiles.find((t) => t.glyph === 'ONYX')!.selected).toBeGreaterThan(0.95)
     run(tray, 1.5)
     expect(upper().every((t) => t.alpha < 0.05)).toBe(true)
   })
@@ -165,8 +165,8 @@ describe('添える数値', () => {
   })
 
   test('ゆっくりなら一周の秒数、速ければ毎秒の回転数で言う', () => {
-    expect(turning(0.4)).toBe('2.50 秒/回')
-    expect(turning(55)).toBe('55.0 回/秒')
+    expect(turning(0.4)).toBe('2.50 s/rev')
+    expect(turning(55)).toBe('55.0 rev/s')
     expect(turning(0)).toBe('止')
   })
 

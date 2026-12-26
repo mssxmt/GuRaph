@@ -84,7 +84,7 @@ vec4 walled(int i, Place p, vec3 core, vec3 star, float hot, float seed) {
     // one moves. Drawn as the borders between them they were a net of cells; each is a plane that shines at one end and fades to the other.
     vec4 cloud = texture(uGas, (p.m + dm * .10) * .62), wisp = texture(uGas, (p.m + dm * .30) * 1.7 + (cloud.gbr - .5) * .2);
     float dense = smoothstep(.30, .72, cloud.r * .62 + wisp.r * .38), around = floor(TAU * V4[i].w / .46 + .5), tall = H / .46;
-    vec3 stone = mix(vec3(.13, .70, .36), vec3(.05, .62, .55), smoothstep(.34, .66, cloud.b * .7 + wisp.b * .3)), deep = pow(stone, vec3(.70 + 2.9 * dense));
+    vec3 stone = mix(vec3(.14, .48, .86), vec3(.30, .76, .94), smoothstep(.34, .66, cloud.b * .7 + wisp.b * .3)), deep = pow(stone, vec3(.70 + 2.9 * dense));
     vec2 bend = (textureLod(uGas, (p.m + dm * .10) * .62, 3.).rb - .5) * 1.6; // coarse: with all of the noise in them the edges were torn like paper
     vec3 c0 = cellAt(vec2((p.uv.x + par.x * .03) * around, (p.uv.y + par.y * .03) * tall) + bend, around);
     vec3 c1 = cellAt(vec2((p.uv.x + par.x * .17) * around * 2., (p.uv.y + par.y * .17) * tall * 1.7) + bend * 1.6, around * 2.);
@@ -93,11 +93,11 @@ vec4 walled(int i, Place p, vec3 core, vec3 star, float hot, float seed) {
     vec3 n0 = normalize(N + (p.tu * d0.x + p.tv * d0.y) * (.12 + .5 * c0.z)), n1 = normalize(N + (p.tu * d1.x + p.tv * d1.y) * (.2 + .7 * c1.z));
     float g0 = pow(max(dot(reflect(-V, n0), L), 0.), 40.), g1 = pow(max(dot(reflect(-V, n1), L), 0.), 18.);
     skin = deep * lamp * (.014 + .075 * nl) * (.40 + 1.1 * v1) * (.75 + .9 * v0);
-    skin += lamp * (vec3(.42, 1., .80) * g0 * .22 * v0 + sqrt(deep) * g1 * .16 * v1);
+    skin += lamp * (vec3(.70, .94, 1.) * g0 * .22 * v0 + sqrt(deep) * g1 * .16 * v1);
     // light that has gone in close to the star comes out all around it
-    skin += pow(vec3(.12, .72, .50), vec3(1. + 1.6 * dense)) * star * .13 * exp(-sq(length(cross(L, V)) * dw / .30));
-    skin += vec3(.40, 1., .80) * lamp * pow(wisp.g, 7.) * .10;
-    skin += vec3(.0014, .0070, .0056) * night * (.15 + 1.7 * wisp.r * wisp.r + .9 * v1 * wisp.r) + p.room * .5 + pow(vec3(.30, .86, .66), vec3(.9 + 1.7 * dense)) * (.6 + .5 * v1) * .30 * day;
+    skin += pow(vec3(.20, .58, .88), vec3(1. + 1.6 * dense)) * star * .13 * exp(-sq(length(cross(L, V)) * dw / .30));
+    skin += vec3(.66, .92, 1.) * lamp * pow(wisp.g, 7.) * .10;
+    skin += vec3(.0020, .0054, .0080) * night * (.15 + 1.7 * wisp.r * wisp.r + .9 * v1 * wisp.r) + p.room * .5 + pow(vec3(.42, .78, .97), vec3(.9 + 1.7 * dense)) * (.6 + .5 * v1) * .30 * day;
   } else if (stuff == 2) {
     // Beaten metal: every blow of the hammer left a hollow, and in every hollow hangs a small star.
     vec4 rust = texture(uGas, p.m * .8);
@@ -180,7 +180,7 @@ void scored(int i, Place p, vec3 core, vec3 star, float hot, float seed, float w
 
   // the marks glow into the wall around them, as far as it lets light travel
   vec3 spill = textureLod(uLamp, vec3(p.uv.x + .5 / COLS, p.uv.y, layer), 3.2).rgb;
-  skin += spill * star * fall * whole * (stuff == 1 ? vec3(.05, .20, .13) : stuff == 4 ? vec3(.10) : stuff == 0 ? vec3(.012) : vec3(.030));
+  skin += spill * star * fall * whole * (stuff == 1 ? vec3(.07, .15, .23) : stuff == 4 ? vec3(.10) : stuff == 0 ? vec3(.012) : vec3(.030));
 
   // ---- the lines of the scale run around like those of a stave, brightest where the comb reads
   vec3 tooth = toothAt(p.uv.y, layer);

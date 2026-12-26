@@ -65,11 +65,14 @@ export function createTiles(gl: GL, program: (name: string, vertex: string, frag
         pieces.push(t.x, t.y, t.w, t.h, ...specimenOf(t.face, held), t.selected, t.hover, t.alpha, seed)
         widest = Math.max(widest, t.w)
         const small = t.w < t.h * 0.78 && t.glyph.length > 1
-        const size = t.w * (small ? 0.262 : 0.30)
+        const size = t.w * (t.face.kind === 'clay' ? 0.205 : small ? 0.262 : 0.30)
         const alpha = t.alpha * Math.min(1, 0.66 + 0.34 * t.selected + 0.24 * t.hover)
-        const name = letters.word(t.glyph, `300 ${(size * k).toFixed(1)}px ${GOTHIC}`)
         const key = letters.word(keyOf(t.face), `500 ${(Math.max(9, t.w * 0.175) * k).toFixed(1)}px ${MONO}`)
         const gap = t.w * 0.085 * k
+        // A name in the alphabet can be longer than its tile, and next to each other they ran into one another.
+        const room = t.w * 1.1 * k - gap - key.w
+        const fits = Math.min(1, room / letters.widthOf(t.glyph, `300 ${(size * k).toFixed(1)}px ${GOTHIC}`))
+        const name = letters.word(t.glyph, `300 ${(size * fits * k).toFixed(1)}px ${GOTHIC}`)
         const base = (t.y + t.h - t.w * 0.045) * k
         const x = (t.x + t.w / 2) * k - (name.w + gap + key.w) / 2
         labels.push(Math.round(x), Math.round(base - name.rise), name.w, name.h, name.x, name.y, name.w, name.h, alpha)

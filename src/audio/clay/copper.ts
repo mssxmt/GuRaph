@@ -4,7 +4,7 @@ import { type Hits, type Mood, type Voice, chance } from '../voice.ts'
 
 const PART = 16
 
-/** 熔銅 — two strings and the weight under them; the thicker the mark, the wider the filter opens. */
+/** COPPER — two strings and the weight under them; the thicker the mark, the wider the filter opens. */
 export class CopperVoice implements Voice {
   asleep = true
   private readonly air: Air

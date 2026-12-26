@@ -23,12 +23,14 @@ export function toggleFire(bench: Bench, id: number): void {
 export function flaming(bench: Bench, hit: VesselHit, finger: Finger): Grip {
   const { workshop } = bench
   const { id } = hit
+  // The foot counts as the floor. Seen from above, the belly hides it, and a way that began there was drawn too high.
+  const lifted = hit.zone === 'foot' ? 0 : hit.point[1]
   const commit = openStep(workshop)
   const motion = createMotion(finger.x, finger.y, finger.t)
   const { heat } = workshop.vessel(id)!
   const shown: Partial<Shown> = { over: { vessel: id, zone: hit.zone }, words: isBurning(bench, id) ? PUT_OUT : wordsFor('kindle') }
   let heating = false
-  return orAcross(bench, id, hit.point[1], finger, commit, () => workshop.heat(id, heat), {
+  return orAcross(bench, id, lifted, finger, commit, () => workshop.heat(id, heat), {
     shown,
     vessel: id,
     step(f) {
@@ -44,7 +46,7 @@ export function flaming(bench: Bench, hit: VesselHit, finger: Finger): Grip {
       const led = Math.abs(dx) > Math.abs(dy) && at.over > 24
       if (!heating || led) {
         workshop.heat(id, heat)
-        return tracing(bench, id, hit.point[1], [finger], commit)
+        return tracing(bench, id, lifted, [finger], commit)
       }
       workshop.heat(id, clamp(heat - dy / 280, 0, 1))
       shown.words = wordsFor('heat')

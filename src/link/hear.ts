@@ -266,7 +266,7 @@ function advise(world: World, take: Take, h: Heard): string[] {
   const said: string[] = []
   if (rumble > 0.45) said.push('60 Hz より下に力が集まっています。小さなスピーカーでは聞こえず、ほかの音を押しのけます。低い音を減らすか、1 オクターブ上げるか、輪郭の足元を細くしてください')
   else if (rumble + low > 0.86) said.push('低音に偏っています。中ほどから上の音を足すか、低い器の輪郭の足元を細くしてください')
-  if (rumble + low < 0.02) said.push('低い支えがありません。意図でなければ、熔銅か黒曜を低い所に少し置くと落ち着きます')
+  if (rumble + low < 0.02) said.push('低い支えがありません。意図でなければ、COPPER か ONYX を低い所に少し置くと落ち着きます')
   if (high + air > 0.4) said.push('高い音が強く、耳に刺さります。高い所の盛りを薄くするか、輪郭の口元を細くしてください')
   if (h.onsetsPerBeat > 9) said.push('打点が詰まりすぎて、一つ一つが聞こえません。間を空けると、残した音が際立ちます')
   const shares = [...take.given].sort((a, b) => b[1] - a[1])

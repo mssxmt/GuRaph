@@ -9,7 +9,7 @@ const FLOOR: Hit = { kind: 'ground', x: 1, z: -0.5 }
 const relief = (over: Partial<Relief> = {}): Relief => {
   const data = new Float32Array(ROWS * COLS)
   data.fill(0.8, 40 * COLS + 100, 40 * COLS + 300)
-  return { planes: [{ clay: 1, data }], body: 1, beats: 8, profile: [0.5, 0.7, 0.6], tuning: { scale: 'dorian', root: 4 }, tempo: 132, ...over }
+  return { planes: [{ clay: 1, data }], body: 1, beats: 8, profile: [0.5, 0.7, 0.6], tuning: { scale: 'just', root: 4 }, tempo: 132, ...over }
 }
 const markAt = (shop: Workshop, id: number, row = 40, col = 200, clay = 1): number => shop.vessel(id)!.field[(clay * ROWS + row) * COLS + col]!
 
@@ -29,10 +29,10 @@ describe('something from outside, dropped into the room', () => {
     press(shop, null, FLOOR, relief())
     shop.undo()
     expect(shop.world.vessels).toHaveLength(0)
-    expect(shop.world.scale).toBe('ritsu')
+    expect(shop.world.scale).toBe('dorian')
     shop.redo()
     expect(markAt(shop, shop.world.vessels[0]!.id)).toBeCloseTo(0.8)
-    expect(shop.world.scale).toBe('dorian')
+    expect(shop.world.scale).toBe('just')
   })
   test('on a bare vessel it is that vessel that takes on its length', () => {
     const shop = createWorkshop(emptyWorld(1))
@@ -60,10 +60,10 @@ describe('something from outside, dropped into the room', () => {
     const shop = createWorkshop(emptyWorld(1))
     expect(wallOf(shop.world, null).open).toBe(true)
     press(shop, null, FLOOR, relief())
-    expect(shop.world).toMatchObject({ scale: 'dorian', root: 4, bpm: 132 })
+    expect(shop.world).toMatchObject({ scale: 'just', root: 4, bpm: 132 })
     expect(wallOf(shop.world, null).open).toBe(false)
     press(shop, null, { kind: 'sky' }, relief({ tuning: { scale: 'whole', root: 1 }, tempo: 90 }))
-    expect(shop.world).toMatchObject({ scale: 'dorian', root: 4, bpm: 132 })
+    expect(shop.world).toMatchObject({ scale: 'just', root: 4, bpm: 132 })
   })
   test('nothing stands inside something else', () => {
     const shop = createWorkshop(emptyWorld(1))

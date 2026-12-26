@@ -3,7 +3,7 @@ import {
 } from '../core/contract.ts'
 import { HOVER, eyeOf, wheelRadius } from '../core/geometry.ts'
 import { TAU, type Vec3, clamp, cross, frac, lookAt, multiply, normalize, perspective, scale, smoothstep, sub } from '../core/math.ts'
-import { FOOT_HZ, teethOf } from '../core/pitch.ts'
+import { FOOT_HZ, octaves, teethOf } from '../core/pitch.ts'
 import { type Stance, combPoint, combReach, stanceOf } from '../hands/stance.ts'
 import { Fingers, MAX_TOUCHES } from './fingers.ts'
 import { createEngravings } from './engravings.ts'
@@ -12,7 +12,7 @@ import { type Fracture, createFractures } from './fracture.ts'
 import { WHOLE, holdsAny, packLayers, smear, smearOf, splitDirty, unionDirty } from './field.ts'
 import { Batch, GpuTimer, type Program, type Target, createProgram, createTarget, createTexture, instanced, post } from './gl.ts'
 import { createLamps } from './lamps.ts'
-import { coreOf, insideOf, isUnderLip, outlineOf, peepsOver, unfolded, wallAtComb } from './layout.ts'
+import { coreOf, flatness, insideOf, isUnderLip, outlineOf, peepsOver, platesOf, unfolded, wallAtComb } from './layout.ts'
 import { type Grid, sweepGrid } from './mesh.ts'
 import { Needles } from './needles.ts'
 import { CORE_V, LUT_N, elevationTable } from './rays.ts'
@@ -560,6 +560,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, film?:
       put(6, run?.low ?? 0, run?.mid ?? 0, run?.high ?? 0, run?.cooling ?? 0)
       put(7, eager[0]!, eager[1]!, eager[2]!, eager[3]!)
       put(8, eager[4]!, eager[5]!, Math.min(slot.probed, 99), slot.echo)
+      put(9, platesOf(vessel.beats), octaves(vessel.height), (workshop.world.root - vessel.shift) / 12, flatness(run?.rate ?? 0))
     })
     touches.forEach((t, i) => {
       const o = TOUCH_START + i * 4
@@ -622,7 +623,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, film?:
         const shine = e * e * (3 + 9 * night) * crowd
         const rest = night * (0.07 * glow + 0.55 * reached)
         posts.push(px, y - 0.0028, pz, 0.0165 + 0.004 * reached, r * shine + 0.7 * rest, g * shine + 0.85 * rest, b * shine + rest, 0.0056, 1)
-        const tip = wallAtComb(at, v, needles.relief[i]!)
+        const tip = wallAtComb(at, v, needles.relief[i]!, flatness(run?.rate ?? 0))
         const idle = night * (0.05 * (0.25 + glow) + 0.34 * reached)
         // In daylight a beam cannot outshine the room, so it is drawn as ink: a hair of grey that takes on colour when struck.
         // Teeth closer together than a few pixels would add up to a grey board with a hard upper edge.
@@ -671,7 +672,7 @@ export function createView(canvas: HTMLCanvasElement, workshop: Workshop, film?:
       }
       const v = actor.slot.needles.teeth.v[arc.tooth]!
       const from = coreOf(actor.at)
-      const to = wallAtComb(actor.at, v, 0)
+      const to = wallAtComb(actor.at, v, 0, flatness(actor.run?.rate ?? 0))
       const flicker = Math.floor(time * 48)
       const n = 44
       const gain = arc.strength * night * (1 - age) ** 1.4 * (0.7 + 0.6 * hash(flicker + arc.seed))

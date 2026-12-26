@@ -162,7 +162,8 @@ describe('while somebody plays without a rest', () => {
       await play(57, 60)
     }
     expect(b.kindled).toBe(true)
-    expect(amountOf(b)).toBeCloseTo(amountOf(a), 0)
+    // No two of them have the same shape, so the strokes are alike and not equal.
+    expect(amountOf(b) / amountOf(a)).toBeCloseTo(1, 2)
   })
 })
 

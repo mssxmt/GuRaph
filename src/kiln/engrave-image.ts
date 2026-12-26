@@ -274,7 +274,9 @@ export function gauss(x: Float32Array, w: number, h: number, sigma: number): Flo
 // Clay
 // ---------------------------------------------------------------------------------------------------------------------
 
-const GLAZES = CLAY_SPECS.map(({ glaze }) => toLab(...glaze))
+/** None of the glazes is green: by distance alone every leaf in a photograph would turn into black glass. */
+const LEAF = { clay: 1, colour: toLab(0.2, 0.56, 0.42) }
+const GLAZES = [...CLAY_SPECS.map(({ glaze }, clay) => ({ clay, colour: toLab(...glaze) })), LEAF]
 /** Hue says more about a material than how brightly it happens to be lit. */
 const LIGHTNESS = 0.55
 /** Colourfulness of the clays that have any. */
@@ -292,17 +294,17 @@ function claysOf({ l, a, b }: Lab, { lines, ink }: Drawing, w: number, h: number
   const top = chroma.toSorted((x, y) => x - y)[Math.floor(0.9 * (chroma.length - 1))] ?? 0
   const lift = clamp(VIVID / (top + 1e-6), 0.7, 2.5)
 
-  const votes = GLAZES.map(() => new Float32Array(lines.length))
+  const votes = CLAY_SPECS.map(() => new Float32Array(lines.length))
   for (let i = 0; i < lines.length; i++) {
     if (lines[i] === 0) continue
     let [best, apart] = [0, Infinity]
-    GLAZES.forEach((g, clay) => {
-      const d = (LIGHTNESS * (soft[0][i]! - g[0])) ** 2 + (lift * soft[1][i]! - g[1]) ** 2 + (lift * soft[2][i]! - g[2]) ** 2
+    for (const { clay, colour } of GLAZES) {
+      const d = (LIGHTNESS * (soft[0][i]! - colour[0])) ** 2 + (lift * soft[1][i]! - colour[1]) ** 2 + (lift * soft[2][i]! - colour[2]) ** 2
       if (d < apart) {
         apart = d
         best = clay
       }
-    })
+    }
     votes[best]![i] = lines[i]!
   }
   const counted = votes.map((v) => (v.some((x) => x > 0) ? gauss(v, w, h, 3) : v))

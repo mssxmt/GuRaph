@@ -139,8 +139,8 @@ describe('the director', () => {
 
   test('is not left outside when the wind presses the belly in with every beat', () => {
     const world = hail()
-    // 底 is what the kick blows at.
-    const blown = world.vessels.find((v) => v.name === '底')!
+    // FLOOR is what the kick blows at.
+    const blown = world.vessels.find((v) => v.name === 'FLOOR')!
     const gust = (id: number, beat: number): number => (id === blown.id ? -0.64 * Math.exp(-3 * (beat % 1)) : 0)
     let inside = 0
     for (const { camera, shot, age, beat } of film(world, 240, WIDE, 30, undefined, gust)) {

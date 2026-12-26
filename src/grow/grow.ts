@@ -50,8 +50,8 @@ interface Form {
 
 const FORMS: readonly Form[] = [
   {
-    mood: 0.06, bpm: [46, 70], scales: ['just', 'ritsu', 'ryukyu', 'slendro', 'dorian', 'miyako', 'hirajoshi'], shapes: ['wide', 'ninth', 'seventh', 'held'], space: [0.7, 0.92],
-    titles: '朝凪 夕凪 薄明 白夜 水鏡 遠浅 夜露 淡雪 冬眠 星霜 浮標 無音 遠景 浅瀬 灯影 余白 残雪 霧笛 静水 月暈 氷湖 幽光 深雪 羽衣 春霞 遠鐘 天水 白露 眠り 無重力',
+    mood: 0.06, bpm: [46, 70], scales: ['just', 'whole', 'ryukyu', 'slendro', 'dorian', 'miyako', 'hirajoshi'], shapes: ['wide', 'ninth', 'seventh', 'held'], space: [0.7, 0.92],
+    titles: 'STILLNESS HUSH DORMANT AFTERGLOW WHITEOUT DRIFTWOOD SNOWFIELD SLOWLIGHT DEEPFIELD UNDERTOW ZERO-G MOONDOG FOGHORN LOWTIDE PALEBLUE HIBERNATE FARSIDE SILENCE AIRGLOW THAW',
     plan(air) {
       const { dice, harmony } = air
       const p = new Plan()
@@ -76,8 +76,8 @@ const FORMS: readonly Form[] = [
     },
   },
   {
-    mood: 0.38, bpm: [98, 126], scales: ['dorian', 'ritsu', 'hirajoshi', 'slendro', 'miyako'], shapes: ['seventh', 'ninth', 'fourths', 'held'], space: [0.5, 0.78],
-    titles: '潮騒 夜行 回廊 満潮 巡航 浮力 漂流 夜汽車 水脈 環礁 遊星 群青 反復 海溝 灯台 航路 周回 潜航 夜光 干潟 地下鉄 旋回 引潮 自転 公転 列島 暗渠 給水塔 低軌道 往還',
+    mood: 0.38, bpm: [98, 126], scales: ['dorian', 'just', 'hirajoshi', 'slendro', 'miyako'], shapes: ['seventh', 'ninth', 'fourths', 'held'], space: [0.5, 0.78],
+    titles: 'NIGHTLINE LOW-ORBIT CIRCUIT SLIPSTREAM ATOLL PERISCOPE UNDERPASS ROTATION WATERTOWER CRUISE TRENCH LIGHTHOUSE SHUTTLE RETURN CURRENT LAGOON NIGHTTRAIN FLOAT COURSE SUBWAY',
     plan(air) {
       const { dice, harmony } = air
       const p = new Plan()
@@ -106,7 +106,7 @@ const FORMS: readonly Form[] = [
   },
   {
     mood: 0.7, bpm: [128, 172], scales: ['dorian', 'whole', 'hirajoshi', 'chromatic', 'miyako', 'bohlen'], shapes: ['fourths', 'seventh', 'ninth', 'rough'], space: [0.24, 0.5],
-    titles: '断線 乱数 破線 剥離 誤差 閃絡 演算 断層 痙攣 多面体 逆相 解像 落雷 欠片 変拍 走査線 分岐 再帰 誤作動 割込 量子化 螺旋 短絡 雑踏 跳躍 逸脱 端数 位相差 零除算 電磁音',
+    titles: 'GLITCH RANDOM DROPOUT FAULT SPASM POLYGON ANTIPHASE SHARD SCANLINE FORK RECURSE MISFIRE INTERRUPT QUANTIZE SPIRAL SHORT LEAP REMAINDER OFFSET DIV-ZERO',
     plan(air) {
       const { dice, harmony } = air
       const p = new Plan()
@@ -135,7 +135,7 @@ const FORMS: readonly Form[] = [
   },
   {
     mood: 0.96, bpm: [56, 96], scales: ['harmonic', 'bohlen', 'chromatic', 'just', 'whole'], shapes: ['wide', 'rough', 'fourths'], space: [0.45, 0.8],
-    titles: '臨界 炉心 磁気嵐 溶断 過電流 噴流 焦土 雷鳴 暴風 灼熱 飽和 崩壊 降灰 熱核 発振 黒点 溶鉱炉 爆縮 紅炎 火砕流 衝撃波 超新星 沸点 地鳴り 濁流 熱雲 輻射 灰燼 鳴動 特異点',
+    titles: 'CRITICAL REACTOR MELTDOWN OVERLOAD PLUME SCORCH SATURATE COLLAPSE ASHFALL IGNITION FEEDBACK SUNSPOT FLASHOVER IMPLODE PROMINENCE SHOCKWAVE SUPERNOVA BOILING RUMBLE SINGULARITY',
     plan(air) {
       const { dice } = air
       const p = new Plan()

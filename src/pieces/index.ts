@@ -14,8 +14,8 @@ export interface Piece {
 
 /** From smooth to rough. */
 export const PIECES: readonly Piece[] = [
-  { id: 'calm', title: '凪', note: '息と硝子', make: calm },
-  { id: 'tides', title: '潮汐', note: '遅れてくる和音', make: tides },
-  { id: 'hail', title: '電霰', note: '割れた拍', make: hail },
-  { id: 'glow', title: '白熱', note: '雑音', make: glow },
+  { id: 'calm', title: 'CALM', note: '息とガラス', make: calm },
+  { id: 'tides', title: 'TIDES', note: '遅れてくる和音', make: tides },
+  { id: 'hail', title: 'HAIL', note: '割れた拍', make: hail },
+  { id: 'glow', title: 'GLOW', note: '雑音', make: glow },
 ]

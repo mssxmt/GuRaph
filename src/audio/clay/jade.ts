@@ -4,7 +4,7 @@ import { type Hits, type Mood, type Voice, chance } from '../voice.ts'
 
 const cents = (c: number): number => 2 ** (c / 1200)
 
-/** 翠晶 — three singers a hair apart, and their breath. They never start or stop at once. */
+/** HALO — three singers a hair apart, and their breath. They never start or stop at once. */
 export class JadeVoice implements Voice {
   asleep = true
   private readonly air: Air

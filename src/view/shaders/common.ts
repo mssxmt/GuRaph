@@ -1,5 +1,5 @@
 import { COLS, COMB_ANGLE, MAX_VESSELS, PROFILE_N, ROWS } from '../../core/contract.ts'
-import { HOVER, RELIEF_CLAY, RELIEF_GOLD, RELIEF_PRESS, UNITS_PER_BEAT } from '../../core/geometry.ts'
+import { COLLAR, HOVER, OUTLET, RELIEF_CLAY, RELIEF_GOLD, RELIEF_PRESS, UNITS_PER_BEAT } from '../../core/geometry.ts'
 import { MAX_TOUCHES } from '../fingers.ts'
 import { CORE_V } from '../rays.ts'
 
@@ -21,7 +21,7 @@ export const WAVE_SPEED = 2.4
  * Everything the shaders share about one frame. Vessels are compacted into 0..count-1; V3.y says which texture
  * layer belongs to each, because layers must not move when another vessel is removed.
  */
-const VESSEL_ROWS = 9
+const VESSEL_ROWS = 10
 export const HEAD_FLOATS = 16 + 4 * 9
 export const TOUCH_START = HEAD_FLOATS + MAX_VESSELS * 4 * VESSEL_ROWS
 export const MAX_EMBERS = 8
@@ -45,6 +45,8 @@ const float COLS = ${float(COLS)};
 const float ROWS = ${float(ROWS)};
 const float COMB_ANGLE = ${float(COMB_ANGLE)};
 const float HOVER = ${float(HOVER)};
+const float COLLAR = ${float(COLLAR)};
+const float OUTLET = ${float(OUTLET)};
 const float RELIEF_CLAY = ${float(RELIEF_CLAY)};
 const float RELIEF_GOLD = ${float(RELIEF_GOLD)};
 const float RELIEF_PRESS = ${float(RELIEF_PRESS)};
@@ -77,6 +79,7 @@ layout(std140) uniform Scene {
   vec4 V6[MAXV]; // low, mid, high, cooling
   vec4 V7[MAXV]; // how near a hand is to the mouth, the rim, the body, the foot
   vec4 V8[MAXV]; // to the comb, to the wheel; seconds since a scan reached the foot, and how strong it was
+  vec4 V9[MAXV]; // the hull: plates around, octaves from foot to lip, octaves from the lowest root down to the foot, flatness
   vec4 T0[MAXT]; // fingers: vessel, world angle, v, radius in world units
   vec4 T1[MAXT]; // colour of their light, kind (fingers.ts GLEAM)
   vec4 T2[MAXT]; // press, glow, seconds on the clay, free
@@ -134,6 +137,14 @@ uniform sampler2D uProfile;
 vec2 wallAt(int i, float v) {
   return texture(uProfile, vec2((clamp(v, 0., 1.) * ${float(PROFILE_N - 1)} + .5) / ${float(PROFILE_N)}, (V3[i].y + .5) / float(MAXV))).xy;
 }
+// Radians from the middle of the plate that column u lies on.
+float askew(int i, float u) { return (fract(u * V9[i].x) - .5) / V9[i].x * TAU; }
+// Factor on the round radius there (layout.ts).
+float plated(int i, float u) {
+  float c = cos(TAU * .5 / V9[i].x);
+  return mix(1., 2. * c / ((1. + c) * cos(askew(i, u))), V9[i].w);
+}
+vec3 swung(vec3 n, float a) { float s = sin(a), c = cos(a); return vec3(c * n.x + s * n.z, n.y, c * n.z - s * n.x); }
 // A jelly stands still at its foot (stance.ts bendAt).
 vec2 axisAt(int i, float v) { return V0[i].xy + V4[i].xy * v * v; }
 // How far the fingers push the wall outwards here (inwards, mostly), with the slopes of that per turn and per height.

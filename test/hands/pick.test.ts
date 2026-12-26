@@ -63,7 +63,7 @@ describe('器の壁を指す', () => {
   test('壁の下の方は足、口縁の線のそばは縁、上から覗いた内側は口になる', () => {
     const { lens, scene } = stage([bareVessel(1, '薄氷', 0, 0, 0)])
     const s = scene.stances[0]!
-    expect(vesselHit(at(lens, scene, wallOf(s, 0, 0.02))).zone).toBe('foot')
+    expect(vesselHit(at(lens, scene, wallOf(s, 0, 0.06))).zone).toBe('foot')
     expect(vesselHit(at(lens, scene, wallOf(s, 0, 1))).zone).toBe('rim')
     expect(vesselHit(at(lens, scene, wallOf(s, 0, 1), 0, 10)).zone).toBe('rim')
     expect(vesselHit(at(lens, scene, wallOf(s, 0.5, 1), 0, -10)).zone).toBe('rim')

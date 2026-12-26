@@ -47,7 +47,8 @@ export function stanceOf(vessel: Vessel, runtime?: VesselRuntime, pose: Readonly
     twist: vessel.twist + (runtime?.gust.twist ?? 0),
     phase,
     burning: runtime?.burning ?? false,
-    girth,
+    // Between two samples the wall stands out a little farther, and a ray that began right there began inside of it.
+    girth: girth * 1.002,
   }
 }
 

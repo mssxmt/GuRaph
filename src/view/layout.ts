@@ -1,5 +1,6 @@
 import { COMB_ANGLE, PROFILE_N } from '../core/contract.ts'
-import { TAU, type Vec3, clamp, lerp, smoothstep } from '../core/math.ts'
+import { columnAt } from '../core/geometry.ts'
+import { TAU, type Vec3, clamp, frac, lerp, smoothstep } from '../core/math.ts'
 import { type Stance, axisOf, radiusOf } from '../hands/stance.ts'
 import { CORE_V } from './rays.ts'
 
@@ -9,8 +10,27 @@ export function coreOf(s: Stance): Vec3 {
   return [x, s.y + CORE_V * s.height, z]
 }
 
-export function wallAtComb(s: Stance, v: number, relief: number): Vec3 {
-  const r = radiusOf(s, clamp(v, 0, 1)) + relief
+/**
+ * Plates a body is clad in: the beats of its turn, doubled where they are few and taken together where they are many. Loops
+ * of different length are bodies of different shape that way, and a joint is a place in time.
+ */
+export function platesOf(beats: number): number {
+  let n = Math.max(1, Math.round(beats))
+  while (n < 6) n *= 2
+  for (const k of [2, 3]) while (n > 13 && n % k === 0 && n / k >= 6) n /= k
+  return n
+}
+/** How flat the plates are. What spins too fast to be followed is round again, or it would flicker. */
+export const flatness = (rate: number): number => 0.92 * (1 - smoothstep(3, 6, Math.abs(rate)))
+/** Factor on the round radius at column u. Hands keep to the round one: it runs half way between joint and plate. Shaders repeat it: common.ts plated. */
+export function plated(plates: number, flat: number, u: number): number {
+  const c = Math.cos(Math.PI / plates)
+  return lerp(1, (2 * c) / ((1 + c) * Math.cos(((frac(u * plates) - 0.5) / plates) * TAU)), flat)
+}
+
+export function wallAtComb(s: Stance, v: number, relief: number, flat = 0): Vec3 {
+  const u = columnAt(COMB_ANGLE, v, s.twist, s.phase)
+  const r = radiusOf(s, clamp(v, 0, 1)) * plated(platesOf(s.vessel.beats), flat, u) + relief
   const [x, z] = axisOf(s, v)
   return [x + Math.sin(COMB_ANGLE * TAU) * r, s.y + v * s.height, z + Math.cos(COMB_ANGLE * TAU) * r]
 }
@@ -25,7 +45,8 @@ export function insideOf(s: Stance, eye: Vec3): number {
   const [x, z] = axisOf(s, Math.min(v, 1))
   const wide = radiusOf(s, Math.min(v, 1))
   const above = (Math.max(v - 1, 0) * s.height) / wide
-  return smoothstep(0, 0.07 + 0.3 * above, wide - Math.hypot(eye[0] - x, eye[2] - z)) * (1 - smoothstep(0.8, 1.7, above))
+  // In shares of the radius: as a length the margin was wider than a narrow mouth, and nobody ever got in through one.
+  return smoothstep(0, 0.12 + 0.55 * above, 1 - Math.hypot(eye[0] - x, eye[2] - z) / wide) * (1 - smoothstep(0.8, 1.7, above))
 }
 /** From down here nothing is seen of a vessel but its inner side. */
 export const isUnderLip = (s: Stance, eye: Vec3): boolean => insideOf(s, eye) === 1 && eye[1] < s.y + s.height

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { Camera } from '../../src/core/contract.ts'
 import { bareVessel } from '../../src/core/fixture.ts'
-import { eyeOf, radiusAt } from '../../src/core/geometry.ts'
+import { HOVER, eyeOf, radiusAt } from '../../src/core/geometry.ts'
 import type { Vec3 } from '../../src/core/math.ts'
 import { createLens } from '../../src/hands/lens.ts'
 import { pick } from '../../src/hands/pick.ts'
@@ -65,18 +65,19 @@ describe('視点', () => {
     rig.release()
     settle(rig)
     const jar = bareVessel(1, '薄氷', 0, 0, 0)
+    const lip = HOVER + jar.height
     const scene = { stances: [stanceOf(jar)], links: [] }
     for (let i = 0; i < 60; i++) {
       const lens = lensOf(rig)
-      const mouth = lens.spot([0, 2.08, 0])
+      const mouth = lens.spot([0, lip, 0])
       const hit = pick(lens, scene, mouth.x, mouth.y)
-      rig.zoom(0.85, hit.kind === 'vessel' ? hit.point : [0, 2, 0])
+      rig.zoom(0.85, hit.kind === 'vessel' ? hit.point : [0, lip, 0])
       settle(rig, 0.2)
-      if (eyeOf(rig.camera)[1] < 2) break
+      if (eyeOf(rig.camera)[1] < lip - 0.1) break
     }
     const [x, y, z] = eyeOf(rig.camera)
-    expect(y).toBeLessThan(2.08)
-    expect(Math.hypot(x, z)).toBeLessThan(radiusAt(jar.profile, (y - 0.08) / 2))
+    expect(y).toBeLessThan(lip)
+    expect(Math.hypot(x, z)).toBeLessThan(radiusAt(jar.profile, (y - HOVER) / jar.height))
   })
 
   test('回して放すと惰性で回り続け、やがて静かに止まる', () => {

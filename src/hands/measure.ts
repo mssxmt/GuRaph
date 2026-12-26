@@ -35,7 +35,7 @@ export const beatAt = (u: number, of: number): string => `${beats(frac(u) * of)}
 
 /** Slow wheels in seconds per turn, fast ones in turns per second: whichever a person can picture. */
 export const turning = (rate: number): string =>
-  rate <= 1e-4 ? '止' : rate < 0.5 ? `${(1 / rate).toFixed(2)} 秒/回` : `${rate.toFixed(rate < 10 ? 2 : 1)} 回/秒`
+  rate <= 1e-4 ? '止' : rate < 0.5 ? `${(1 / rate).toFixed(2)} s/rev` : `${rate.toFixed(rate < 10 ? 2 : 1)} rev/s`
 
 export function figuresAt(hit: Hit, held: Held, world: World, runtime: Runtime, lens: Lens): string {
   switch (hit.kind) {

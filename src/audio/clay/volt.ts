@@ -6,7 +6,7 @@ import { type Hits, type Mood, type Voice, chance } from '../voice.ts'
 const RATIOS = [1, 2, 3, 0.5, 7, 1.414, 4, 5.19, 2.5, 9, 1, 3.732]
 const LEAPS = [1, 1, 1, 2, 1, 0.5, 1, 4, 1, 1.5, 1, 1]
 
-/** 電藍 — current. It bends itself harder the thicker the mark, and every new mark is wired differently. */
+/** VOLT — current. It bends itself harder the thicker the mark, and every new mark is wired differently. */
 export class VoltVoice implements Voice {
   asleep = true
   private readonly air: Air

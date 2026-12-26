@@ -135,7 +135,7 @@ void main() {
     bulk = smoothstep(.80, .56, f) * smoothstep(-.40, -.30, f);
   }
   float u = turn - COMB_ANGLE - V0[i].w * (v - .5) + V1[i].x;
-  float r = wallAt(i, v).x, y = v * H;
+  float r = wallAt(i, v).x * plated(i, u), y = v * H;
   if (part == ${PART.outside}) {
     // The grid cannot follow the edge of a bead: it would come out serrated. It carries the bulk, the edge is drawn per
     // pixel. Seen squarely the bulk is left out as well, since rows that far apart would make the marks wobble as they pass.
@@ -209,7 +209,7 @@ out vec4 oColor;
 const vec3 SHELL[6] = vec3[6](${SHELL.map(vec3).join(', ')});
 const vec3 GLAZE[6] = vec3[6](${CLAY_SPECS.map((c) => vec3(c.glaze)).join(', ')});
 // What the cut edge of a wall lets out of the light that runs inside it.
-const vec3 TRIM[6] = vec3[6](vec3(.86, .94, 1.), vec3(.30, 1., .66), vec3(1., .40, .14), vec3(.52, .28, 1.), vec3(.66, .80, 1.), vec3(.16, .36, 1.));
+const vec3 TRIM[6] = vec3[6](vec3(.86, .94, 1.), vec3(.50, .89, 1.), vec3(1., .40, .14), vec3(.52, .28, 1.), vec3(.66, .80, 1.), vec3(.16, .36, 1.));
 const vec3 KEY = vec3(-.735, .655, .175); // raking from the side of the comb, so that relief reads as relief
 
 // The lamps of the room cool as they are turned down.
@@ -273,6 +273,37 @@ void handled(int i, float turn, float v, float r, float pixel, out vec3 light, o
   }
 }
 
+struct Hull {
+  float gap;   // 1 where two plates part
+  float light; // what comes out between them
+  float line;  // what is ruled into them
+  float vent;  // slats, on a few
+  float tone;  // no two plates are quite alike
+};
+// Whether there is a joint at all. Were they all there it would be the grid of a globe; the downbeat always has one.
+float parts(float k, float band, float n, float seed) { k = mod(k, n); return k < .5 ? 1. : step(.36, hash12(vec2(k * 3.1 + seed, band * 7.7))); }
+// Plates are as long as a few beats and as high as an octave, so the joints are a scale one can read. Most of them are shut
+// for good, and only every third opens as the body plays: with light in all of them it was a paper lantern.
+Hull hullAt(int i, vec2 uv, float R, float pixel, float open) {
+  vec4 p = V9[i];
+  float seed = V3[i].y * 5.3 + 1., o = uv.y * p.y - p.z, band = floor(o), rise = V0[i].z / p.y, wide = TAU * R / p.x;
+  float a = uv.x * p.x, k = floor(a), low = fract(o) * rise, first = k;
+  float left = mix(9., fract(a) * wide, parts(k, band, p.x, seed)), right = mix(9., (1. - fract(a)) * wide, parts(k + 1., band, p.x, seed));
+  for (int q = 0; q < 3; q++) first -= 1. - parts(first, band, p.x, seed);
+  float ring = min(low, rise - low), side = min(left, right), d = min(side, ring), id = hash12(vec2(mod(first, p.x) * 1.7 + seed, band * 3.3 + 2.));
+  float name = ring < side ? hash12(vec2(mod(k, p.x) * 2.3 + seed, (low < rise - low ? band : band + 1.) * 5.1 + 7.)) : hash12(vec2(mod(left < right ? k : k + 1., p.x) * 4.3 + seed, band * 9.1 + 4.));
+  float slit = step(.66, name), w = .0019 + (.002 + .0075 * open) * slit, least = pixel * .7, eff = max(w, least), fine = max(.0011, least), thin = min(1., .0015 / fine);
+  Hull h;
+  h.gap = smoothstep(eff + pixel, eff - pixel, d) * min(1., w / least);
+  h.light = slit * (exp(-sq(d / (eff * .8))) * min(1., w / least) + .09 * open * exp(-d / .035));
+  // A second line runs around inside of some, and along the root of every octave stand the quarters of the beats.
+  float beats = V2[i].y, q4 = beats * 4., tick = abs(fract(uv.x * q4 + .5) - .5) / q4 * TAU * R, whole = step(abs(fract(uv.x * beats + .5) - .5) * 8., .5);
+  h.line = max(exp(-sq((d - .026) / fine)) * step(.52, id), exp(-sq(tick / fine)) * step(low, .012 + .014 * whole) * step(pixel, .006)) * thin;
+  h.vent = step(.80, id) * step(.036, d) * smoothstep(.0045, .0018, pixel) * smoothstep(-.35, .35, cos(low * TAU / .0135));
+  h.tone = id;
+  return h;
+}
+
 float thicknessAt(vec2 uv, float layer) {
   vec3 q = vec3(uv.x + .5 / COLS, uv.y, layer);
   return reliefOf(textureLod(uFieldA, q, 0.), textureLod(uFieldB, q, 0.));
@@ -296,10 +327,10 @@ vec3 pinging(int i, vec3 m, vec2 uv, float R, float pixel) {
   float cooling = V6[i].w, H = V0[i].z, rise = (uv.y - CORE_V) * H / max(R, .3), around = floor(TAU * V4[i].w / .17 + .5);
   vec2 plate = plates(vec2(uv.x * around, uv.y * H / .17) + (texture(uGas, m * 1.3).gb - .5) * .3, around);
   float after = plate.y * .94 - cooling, ping = after > 0. ? exp(-after * 26.) : 0.;
-  float fine = max(.0018, pixel * .8), crack = exp(-sq(plate.x * TAU * R / around / fine)) * .0018 / fine;
+  float fine = max(.0012, pixel * .7), crack = exp(-sq(plate.x * TAU * R / around / fine)) * .0014 / fine;
   // Kept low: a wall that glows all over is the same orange pot whatever it is made of, and glass would turn into brick.
   vec3 warm = incandescent(.33 + ((clay == 0 || clay == 5 ? .24 : .34) / (1. + 1.4 * rise * rise) + (texture(uGas, m * .5).r - .5) * .34) * cooling);
-  return (warm + vec3(1., .62, .30) * (crack * (3.2 * ping + .30 * cooling) + .10 * ping * exp(-plate.x * 9.))) * (1. - V1[i].z);
+  return (warm + vec3(.70, .89, 1.) * (crack * (3.2 * ping + .30 * cooling) + .10 * ping * exp(-plate.x * 9.))) * (1. - V1[i].z);
 }
 
 void main() {
@@ -447,7 +478,7 @@ void main() {
       cover *= part == ${PART.bottom} ? 0. : before;
       vec4 veins = texture(uGas, m * .42);
       if (bodyId == 0) { color += print + (shine + here * .010) * mix(.25, 1., before); keep = .84 * (1. - .85 * cover); }
-      else if (bodyId == 1) color += pow(vec3(.22, .86, .56), vec3(.6 + 1.5 * veins.r)) * here * .15 + shine + print * .5;
+      else if (bodyId == 1) color += pow(vec3(.32, .74, 1.), vec3(.6 + 1.5 * veins.r)) * here * .15 + shine + print * .5;
       else if (bodyId == 2) color += COPPER * (here * .045 + shine * 3.) + print * .4;
       else if (bodyId == 3) color += shine * 1.6 + vec3(.30, .10, .62) * here * .010 + print;
       else if (bodyId == 4) {
@@ -522,6 +553,15 @@ void main() {
   vec2 slope = s.slope;
   vec3 N = normalize(cross(Xu + er * slope.x, Xv + er * hv));
   N = normalize(mix(N, Nw, .72 * s.gold)); // a seam only a few columns wide would sparkle like foil
+  float bare = (1. - cover) * (1. - s.gold), level_ = smoothstep(.03, .55, level) * glow;
+  Hull hull = Hull(0., 0., 0., 0., .5);
+  if (uPlain == 0) {
+    hull = hullAt(i, vec2(u, v), w.x, pixel, level_);
+    // Flat plates lie a hair out of true, or two of them would mirror the same.
+    N = normalize(N + (ea * (fract(hull.tone * 17.) - .5) + vec3(0., fract(hull.tone * 31.) - .5, 0.)) * .10 * bare);
+  }
+  N = swung(N, -askew(i, u) * V9[i].w);
+  Nw = swung(Nw, -askew(i, u) * V9[i].w);
   float nv = clamp(dot(N, V), 1e-3, 1.);
   if (dot(N, V) < 0.) N = normalize(N - V * dot(N, V) * 1.02);
 
@@ -627,13 +667,13 @@ void main() {
       matt = GLAZE[5] * .4;
     }
   } else if (bodyId == 1) {
-    // Nephrite lets light in a long way and never lets it out where it went in.
+    // It lets light in a long way and never lets it out where it went in.
     vec4 veins = texture(uGas, m * .36), fine = texture(uGas, m * 1.9);
     float path = (.55 + 2.1 * smoothstep(.28, .78, veins.r * .68 + fine.r * .32)) / max(nv0, .26);
-    vec3 deep = pow(vec3(.12, .72, .52), vec3(path));
+    vec3 deep = pow(vec3(.26, .62, .92), vec3(path));
     beneath = deep * (star * (.19 / (dw * dw + .10)) * (.35 + .65 * max(dot(Nw, fromCore), 0.)) * .5 + dozing * .04 / (dw * dw + .1));
-    beneath += sqrt(deep) * vec3(1., 1., .84) * (star * (pow(toward, 70.) * 1.2 + pow(toward, 10.) * .24) + dozing * vec3(.6, 1., 1.) * pow(toward, 26.) * .30);
-    beneath += (vec3(.005, .024, .018) * (.22 + 1.6 * pow(out_, 5.)) * night + GLAZE[1] * E * day * .85) * (.6 + .8 * veins.b);
+    beneath += sqrt(deep) * vec3(.94, 1., 1.) * (star * (pow(toward, 70.) * 1.2 + pow(toward, 10.) * .24) + dozing * vec3(.6, 1., 1.) * pow(toward, 26.) * .30);
+    beneath += (vec3(.007, .018, .027) * (.22 + 1.6 * pow(out_, 5.)) * night + GLAZE[1] * E * day * .85) * (.6 + .8 * veins.b);
     bareRough = .13;
     bareF *= 2.2;
     matt = deep * (.16 + .30 * pow(out_, 3.));
@@ -742,6 +782,27 @@ void main() {
   float leaf = pow(vnoise(vec2(u * 150., v * 38.)), 3.);
   shining = mix(shining, vec3(1., .42, .095) * (lg * (.035 + .22 * leaf) * (1. + 1.6 * hot) + (1. - glow) * night * (.03 + .10 * leaf)), s.gold);
   keep *= (1. - cover) * (1. - s.gold) * (1. - clamp(max3(F), 0., 1.));
+
+  // ---- the hull: closed lines while it sleeps, and the light inside gets out between the plates as it plays
+  if (uPlain == 0) {
+    float shut = hull.gap * bare * (bodyId == 4 ? .35 : 1.);
+    vec3 leak = TRIM[bodyId] * (star * (.12 + 1.1 * level_ + 1.6 * hit) * (1. + hot) + vec3(.07) * (1. - glow) * night);
+    F *= mix(1., .55 + .9 * hull.tone, bare) * (1. - .92 * shut) * (1. - .55 * hull.vent * bare);
+    rough = mix(rough, rough + .16 * fract(hull.tone * 7.), bare * step(1., float(bodyId)));
+    color *= (1. - .80 * shut) * (1. - .45 * hull.vent * bare);
+    shining *= mix(1., .80 + .40 * hull.tone, bare) * (1. - .85 * shut) * (1. - .60 * hull.vent * bare);
+    shining += leak * hull.light * bare + TRIM[bodyId] * hull.line * bare * (.018 * night + star * .035);
+    color *= 1. - .35 * hull.line * bare * day;
+    keep *= 1. - .75 * shut;
+    // The point it hangs on is an outlet, and the mouth sits in a collar: turned metal, whatever the rest is made of.
+    float cap = (smoothstep(OUTLET, OUTLET - .006, v) + smoothstep(COLLAR, COLLAR + .006, v)) * bare * (bodyId == 4 ? 0. : 1.);
+    float groove = .5 + .5 * cos(y * TAU * 46.);
+    shining = mix(shining, vec3(.010, .012, .016) * night, .88 * cap);
+    F = mix(F, vec3(.34, .37, .42) * (.45 + .55 * groove), cap);
+    rough = mix(rough, .20, cap);
+    keep *= 1. - cap;
+    shining += TRIM[bodyId] * (star * (.35 + 1.6 * level_) + vec3(.05) * (1. - glow) * night) * (exp(-v * 95.) * 1.6 + exp(-sq((v - OUTLET + .003) / .0030)) + .6 * exp(-sq((v - COLLAR - .003) / .0026))) * bare;
+  }
 
   // Water on the wall is a skin that never stops running down. It darkens the clay and mirrors whatever is around. Drops
   // would say more plainly that it is wet, but drops of glass are notes here.

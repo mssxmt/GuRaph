@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { PROFILE_N } from '../../src/core/contract.ts'
 import { bareVessel } from '../../src/core/fixture.ts'
 import { axisOf, radiusOf, stanceOf, wallOf } from '../../src/hands/stance.ts'
-import { UNFOLDING, coreOf, insideOf, isUnderLip, outlineOf, peepsOver, spireAt, unfolded, wallAtComb } from '../../src/view/layout.ts'
+import { coreOf, flatness, insideOf, isUnderLip, outlineOf, peepsOver, plated, platesOf, spireAt, unfolded, UNFOLDING, wallAtComb } from '../../src/view/layout.ts'
 
 const pressed = stanceOf(bareVessel(1, '器', 1, 2, 0), undefined, { lift: 0.3, bendX: 0.2, bendZ: -0.1, squash: 0.25 })
 
@@ -57,7 +57,8 @@ describe('an eye that goes into a vessel', () => {
   test('sees a neighbour over the lip only if that one is tall or close enough', () => {
     const standing = (x: number, height: number) => stanceOf(Object.assign(bareVessel(1, '器', x, 0, 0), { height }), undefined)
     const at = standing(0, 1.5)
-    const inside = { at, eye: [0, at.y + 0.75, 0] as [number, number, number] }
+    // The mouth is narrow: from farther down there is nothing in it but sky.
+    const inside = { at, eye: [0, at.y + at.height - 0.05, 0] as [number, number, number] }
     expect(peepsOver(standing(3, 1.5), inside)).toBe(false)
     expect(peepsOver(standing(3, 6), inside)).toBe(true)
     expect(peepsOver(standing(1.4, 2.4), inside)).toBe(true)
@@ -89,5 +90,17 @@ describe('a vessel that is being born', () => {
 
   test('never closes up entirely', () => {
     for (let age = 0; age < UNFOLDING; age += 0.05) expect(Math.min(...outlineOf(pressed, unfolded(age)))).toBeGreaterThan(0.01)
+  })
+})
+
+describe('the plates a body is clad in', () => {
+  test('are as many as its turn has beats, or that many times two, or a few beats long each', () => {
+    expect([3, 4, 5, 7, 8, 13, 16, 24, 32].map(platesOf)).toEqual([6, 8, 10, 7, 8, 13, 8, 12, 8])
+  })
+
+  test('stand as far out at their joints as they lie back in the middle, and are round where nobody could follow them', () => {
+    for (const n of [6, 8, 13]) expect(plated(n, 1, 0) - 1).toBeCloseTo(1 - plated(n, 1, 0.5 / n), 6)
+    expect(plated(8, flatness(54), 0.03)).toBe(1)
+    expect(plated(8, flatness(0.4), 0)).toBeGreaterThan(1.03)
   })
 })

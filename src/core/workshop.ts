@@ -2,14 +2,14 @@ import {
   type At, CLAYS, type Change, type ClayId, type Dirty, FIELD_SIZE, type LayOptions, type Link, type LinkKind, MAX_LINKS, MAX_VESSELS,
   PROFILE_N, ROWS, type Vessel, type Workshop, type World, type Zone,
 } from './contract.ts'
-import { UNITS_PER_BEAT, colsPerRow, defaultProfile, wheelRadius } from './geometry.ts'
+import { UNITS_PER_BEAT, colsPerRow, wheelRadius } from './geometry.ts'
 import { History } from './history.ts'
 import { clamp } from './math.ts'
 import { nameFor } from './names.ts'
 import { octaves, scaleSpec, teethOf } from './pitch.ts'
 import { createRng } from './rng.ts'
 import { isNowhere, wholeWall } from './tools/area.ts'
-import { reshape, silhouette } from './tools/form.ts'
+import { reshape, silhouette, unknown } from './tools/form.ts'
 import { graft, gripDistance, gripWeight } from './tools/graft.ts'
 import { Grab, fold } from './tools/knead.ts'
 import { shatter } from './tools/shatter.ts'
@@ -35,7 +35,7 @@ const unit = (x: number, fallback = 0): number => within(x, [0, 1], fallback)
 
 export function emptyWorld(seed = Math.floor(Math.random() * 2 ** 31)): World {
   return {
-    version: 1, seed, title: '', bpm: 96, scale: 'ritsu', root: 2, space: 0.5, dusk: null, vessels: [], links: [],
+    version: 1, seed, title: '', bpm: 96, scale: 'dorian', root: 2, space: 0.5, dusk: null, vessels: [], links: [],
   }
 }
 
@@ -147,11 +147,7 @@ export function createWorkshop(initial: World = emptyWorld()): Workshop {
   function mould(x: number, z: number, clay: ClayId, height: number | undefined): Vessel {
     const id = nextId(world.vessels)
     const rng = createRng(world.seed * 31 + id * 7919)
-    const lean = rng() - 0.5
-    const belly = rng() - 0.5
-    const profile = defaultProfile(0.92 + 0.2 * rng())
-    reshape(profile, 0.35 + 0.35 * rng(), 0.22 * belly, 0.16)
-    reshape(profile, 0.95, 0.24 * lean, 0.1)
+    const profile = unknown(rng() * 1e3, rng(), 0.92 + 0.2 * rng())
     const [atX, atZ] = onFloor(x, z)
     return {
       id, name: nameFor(world.seed * 17 + id * 104729, new Set(world.vessels.map((v) => v.name))), body: clay,

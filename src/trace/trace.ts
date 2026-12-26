@@ -303,17 +303,17 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
       }
       if (now.burning) {
         const here = frac(now.phase) * vessel.beats
-        row(`${beats(here)} / ${vessel.beats}${Number.isFinite(now.turnsLeft) ? `  残 ${now.turnsLeft.toFixed(1)}` : ''}`)
+        row(`${beats(here)} / ${vessel.beats}${Number.isFinite(now.turnsLeft) ? `  T-${now.turnsLeft.toFixed(1)}` : ''}`)
         const top = ear.sounding(vessel.id)[0]
         if (top) {
           pen.fillStyle = light(top.clay, 0.95 * shown)
           write(`${noteName(top.hz)}  ${hertz(top.hz)} Hz`, x, at, 10, align)
         }
         at += 13
-      } else if (now.cooling > 0) row(`冷却 ${(now.cooling * 100).toFixed(0)} %`)
+      } else if (now.cooling > 0) row(`COOL ${(now.cooling * 100).toFixed(0)} %`)
       if (full) {
-        row(`${Math.abs(now.rate).toFixed(3)} 回/秒   ${now.level > QUIET ? decibels(now.level) : '—'} dB`)
-        row(`熱 ${(vessel.heat + now.gust.heat).toFixed(2)}   濡 ${vessel.wet.toFixed(2)}`)
+        row(`${Math.abs(now.rate).toFixed(3)} rev/s   ${now.level > QUIET ? decibels(now.level) : '—'} dB`)
+        row(`HEAT ${(vessel.heat + now.gust.heat).toFixed(2)}   WET ${vessel.wet.toFixed(2)}`)
         meters(now, x, at - 6, side, shown)
         at += 10
       }
@@ -380,7 +380,7 @@ export function createTrace(canvas: HTMLCanvasElement, workshop: Workshop): Trac
     const row = arriving.get(to.id) ?? 0
     arriving.set(to.id, row + 1)
     const flow = frame.runtime.streams.get(link.id) ?? 0
-    const what = { mouth: '熱', rim: 'ねじれ', body: '胴', foot: '回転' }[link.zone]
+    const what = { mouth: 'HEAT', rim: 'TWIST', body: 'BODY', foot: 'SPIN' }[link.zone]
     inkFor(p.x, p.y - 38 - row * 14)
     pen.fillStyle = ink(0.6)
     note(

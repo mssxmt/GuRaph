@@ -17,9 +17,10 @@ describe('elevationTable', () => {
   })
 
   test('rays above the lip leave through the mouth, rays under the foot are stopped by the base', () => {
-    const table = elevationTable(vessel.profile, vessel.height)
+    // Low and wide, so that there is a base to hit: most bodies end below in little more than a point.
+    const table = elevationTable(vessel.profile.map((r) => 2 * r), vessel.height / 3)
     expect(sampleElevation(table, 0.99).v).toBeGreaterThan(1)
-    expect(sampleElevation(table, -0.99).v).toBeLessThan(0)
+    expect(sampleElevation(table, -0.999).v).toBeLessThan(0)
   })
 
   test('grows without gaps from the foot to the mouth', () => {

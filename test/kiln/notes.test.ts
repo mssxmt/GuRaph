@@ -136,7 +136,7 @@ describe('the file', () => {
 
   test('has a track for every sound a vessel is made of, under its name', () => {
     const { tracks } = read(midiFile(world, notesOf(world, 4)))
-    expect(tracks.slice(1).map((t) => text(t.find((e) => e.data[1] === 3)!.data))).toEqual(['息 翠晶', '骨 硝子', '骨 黒曜'])
+    expect(tracks.slice(1).map((t) => text(t.find((e) => e.data[1] === 3)!.data))).toEqual(['息 HALO', '骨 GLASS', '骨 ONYX'])
   })
 
   test('keeps tempo, beat, pitch and force, and lets go of every note', () => {

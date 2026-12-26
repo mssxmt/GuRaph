@@ -51,11 +51,13 @@ class Player {
   app = <T>(look: (app: App) => T | Promise<T>): Promise<T> => this.page.evaluate(`(${look.toString()})(window.guraph)`) as Promise<T>
   see = (p: Vec3): Promise<Point> => this.page.evaluate((q) => window.guraph.hands.lens.spot(q), p)
   wall = (id: number, v: number, aside = 0): Promise<Point> =>
-    this.page.evaluate(([i, h, dx]) => {
+    this.page.evaluate(async ([i, h, dx]) => {
       const { lens, stance } = window.guraph.hands
       const s = stance(i!)!
       const facing = Math.atan2(lens.eye[0] - s.x, lens.eye[2] - s.z) + dx! * 6.2832
-      const r = s.vessel.profile[Math.round(h! * 63)]! * s.spread
+      // Asked of the page itself: what is seen and touched is narrower towards the ends than the width that is stored.
+      const { radiusAt } = (await import('/src/core/geometry.ts' as string)) as typeof import('../../src/core/geometry.ts')
+      const r = radiusAt(s.vessel.profile, h!) * s.spread
       return lens.spot([s.x + Math.sin(facing) * r, s.y + h! * s.height, s.z + Math.cos(facing) * r])
     }, [id, v, aside])
   mouth = (id: number): Promise<Point> =>
@@ -607,7 +609,7 @@ scene('目次と保存', 'first', async (p, check) => {
   check('前の作品が棚に残る', (await kept.count()) === 1)
   await kept.first().click()
   await p.wait(0.6)
-  check('前の作品に戻れる', (await p.world((w) => w.vessels[0]?.name)) === '薄氷')
+  check('前の作品に戻れる', (await p.world((w) => w.vessels[0]?.name)) === 'VEGA')
   await p.page.keyboard.press('Escape')
   await p.app((a) => a.workshop.rename(1, '試し'))
   await p.wait(2.2)

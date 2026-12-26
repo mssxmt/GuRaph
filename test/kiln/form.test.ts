@@ -83,7 +83,8 @@ describe('a vessel as something to hold', () => {
     const full = Math.PI * 36 * 36 * 120
     const clay = volume(formOf(v))
     expect(clay).toBeLessThan(full * 0.25)
-    expect(clay).toBeGreaterThan(2 * Math.PI * 34 * 118 * WALL_MM)
+    // It draws together at both ends, so there is less of it than of a tube.
+    expect(clay).toBeGreaterThan(0.75 * 2 * Math.PI * 34 * 118 * WALL_MM)
   })
 
   test('has walls that can be printed, on steep shoulders and in deep dents too', () => {

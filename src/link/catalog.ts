@@ -72,7 +72,7 @@ export const TOOLS: readonly ToolSpec[] = [
   },
   {
     name: 'lay', title: '盛る', changes: true,
-    about: '器に音を盛る。lines は譜をそのまま書く方法で、送った高さの行だけがその土で置き換わる（全部 "." なら消える）。notes は一つずつ足す方法で、滑る音も書ける。硝子と黒曜は打った瞬間が鳴って尾を引き、翠晶・熔銅・凍煙・電藍は盛ってある間ずっと鳴る。',
+    about: '器に音を盛る。lines は譜をそのまま書く方法で、送った高さの行だけがその土で置き換わる（全部 "." なら消える）。notes は一つずつ足す方法で、滑る音も書ける。GLASS と ONYX は打った瞬間が鳴って尾を引き、HALO・COPPER・VAPOR・VOLT は盛ってある間ずっと鳴る。',
     params: {
       vessel, clay,
       lines: {
@@ -189,7 +189,7 @@ export const TOOLS: readonly ToolSpec[] = [
   },
   {
     name: 'connect', title: '結ぶ', changes: true,
-    about: '器と器を結ぶ。fire 燃え尽きた火が beats 拍かけて次の器へ移る（曲の構成になる。輪にすれば巡る）／water 音を注ぐ（注がれた器の凹凸が、流れ込む音のふるいになる。滑らかな器なら壺の響き、刻みのある器ならゲート）／wind 吹く側の強弱が、受ける側を揺らす。',
+    about: '器と器を結ぶ。fire 燃え尽きた火が beats 拍かけて次の器へ移る（曲の構成になる。輪にすれば巡る）／water 音を注ぐ（注がれた器の凹凸が、流れ込む音のふるいになる。滑らかな器なら空洞の響き、刻みのある器ならゲート）／wind 吹く側の強弱が、受ける側を揺らす。',
     params: {
       kind: { type: 'choice', of: ['fire', 'water', 'wind'], about: '結び方' },
       from: { ...vessel, about: '元の器' } as Param,
@@ -286,9 +286,9 @@ export const INSTRUCTIONS = `GuRaph は、宙に浮いて回る器の表面を�
 - 一つの器に役割を一つ。低音、和音、旋律、打点を別の器に分ける。3〜5 個で足りる
 - 低い音は少なく、短く。C2 より下で同時に鳴る音は一つまで
 - 何もない刻みを残す。強さに差を付ける（9 ばかりにしない）
-- 静かな曲: 遅い bpm（50〜80）、翠晶の輪、硝子をまばらに、space 0.6 以上、wet 0.5 以上
-- 激しい曲: 黒曜と電藍、chatter と knead の fold・shatter、heat 0.5 以上、短い器（1・3・0.5 拍）、space は低く
-- ノイズ: speed を 100 以上に、heat を 0.9 に、凍煙と電藍を厚く、water で互いに注ぎ合う
+- 静かな曲: 遅い bpm（50〜80）、HALO の輪、GLASS をまばらに、space 0.6 以上、wet 0.5 以上
+- 激しい曲: ONYX と VOLT、chatter と knead の fold・shatter、heat 0.5 以上、短い器（1・3・0.5 拍）、space は低く
+- ノイズ: speed を 100 以上に、heat を 0.9 に、VAPOR と VOLT を厚く、water で互いに注ぎ合う
 
 人への配慮
 - あなたの操作は、床の上で指が動く様子として人に見える。人が触っている間は、手を離すまで待つ
